@@ -93,9 +93,11 @@ export default defineConfig({
 
   webServer: {
     // Test the production build: the CSS and asset pipeline is part of the app.
-    command: "pnpm build && pnpm preview --port 4173 --strictPort",
+    // Bind explicitly to IPv4: `vite preview` defaults to `localhost`, which can
+    // resolve to ::1 in a container while Playwright polls 127.0.0.1.
+    command: "pnpm preview --host 127.0.0.1 --port 4173 --strictPort",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
+    timeout: 120_000,
   },
 });

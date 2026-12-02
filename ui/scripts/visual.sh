@@ -46,4 +46,5 @@ exec "$ENGINE" run --rm --ipc=host \
     npm install -g pnpm@12.25.1 --silent
     pnpm install --frozen-lockfile --silent
     if [ "$VISUAL_MODE" = "release" ]; then pnpm exec playwright install firefox >/dev/null; fi
+    pnpm build
     exec pnpm exec playwright test "$@"' bash "$@"
