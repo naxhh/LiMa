@@ -1745,6 +1745,8 @@ export interface components {
             keep_id: string;
             remove: components["schemas"]["RemoveMode"];
             remove_ids: string[];
+            /** @description Also copy this project's files and metadata onto the kept one before removing it. */
+            update_from_id?: string | null;
         };
         ResolveDuplicatesResponse: {
             /** @description Projects that couldn't be removed. */
@@ -1757,6 +1759,8 @@ export interface components {
             removed: number;
             /** @description Trash items created, to restore from. */
             trash_ids: string[];
+            /** @description What `update_from_id` changed in the kept project, when one was given. */
+            updated?: null | components["schemas"]["UpdatedFiles"];
         };
         /** @description What a restore did (or would do, for a dry run). */
         RestoreReport: {
@@ -1838,6 +1842,8 @@ export interface components {
             resume_job_id?: string | null;
             /** @description Defaults to the model tags. */
             tags?: string[] | null;
+            /** @description Apply the import to this project instead of creating a copy (the duplicate dialog's "Update existing project"). */
+            update_project_id?: string | null;
             url: string;
         };
         StartImportResponse: {
@@ -1989,6 +1995,14 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
             trashed_at: string;
+        };
+        UpdatedFiles: {
+            /** Format: int64 */
+            added: number;
+            /** Format: int64 */
+            replaced: number;
+            /** Format: int64 */
+            unchanged: number;
         };
         UpdateCollectionSourceRequest: {
             keep_in_sync: boolean;

@@ -136,6 +136,7 @@ use crate::{archive, collection_sync, routes};
         routes::duplicates::RemoveMode,
         routes::duplicates::ResolveDuplicatesRequest,
         routes::duplicates::ResolveDuplicatesResponse,
+        routes::duplicates::UpdatedFiles,
         routes::duplicates::MergedMetadata,
         routes::duplicates::DismissDuplicatesRequest,
         routes::project_delete::DeleteProjectResponse,

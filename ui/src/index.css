@@ -16,6 +16,12 @@
   --chart-3: #a86500;
   --chart-4: #7c3aed;
   --chart-5: #c62828;
+
+  /* Dialog motion, defined once for every modal (see components/ui/dialog.tsx). */
+  --motion-dialog-content: 150ms;
+  --motion-dialog-overlay: 180ms;
+  --motion-dialog-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --motion-dialog-reduced: 80ms;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -149,8 +155,34 @@
 .pulse-signal {
   animation: signal-pulse 2s infinite;
 }
+
+/* Shared dialog motion: tw-animate reads these custom properties. */
+.dialog-motion-overlay {
+  --tw-duration: var(--motion-dialog-overlay);
+  --tw-ease: var(--motion-dialog-ease);
+}
+.dialog-motion-content {
+  --tw-duration: var(--motion-dialog-content);
+  --tw-ease: var(--motion-dialog-ease);
+  --tw-enter-scale: 0.97;
+  --tw-exit-scale: 0.98;
+  --tw-enter-translate-y: 0.25rem;
+  --tw-exit-translate-y: 0.25rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pulse-signal {
     animation: none;
+  }
+  .dialog-motion-overlay,
+  .dialog-motion-content {
+    --tw-duration: var(--motion-dialog-reduced);
+  }
+  /* Keep only a short fade: no scale or slide. */
+  .dialog-motion-content {
+    --tw-enter-scale: 1;
+    --tw-exit-scale: 1;
+    --tw-enter-translate-y: 0;
+    --tw-exit-translate-y: 0;
   }
 }
