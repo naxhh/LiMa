@@ -2,3 +2,7 @@
 allowBuilds:
   esbuild: true
   msw: false
+minimumReleaseAgeExclude:
+  - '@playwright/test@1.65.2'
+  - playwright-core@1.65.2
+  - playwright@1.65.2
