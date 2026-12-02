@@ -48,6 +48,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - run: pnpm build
+
       - run: pnpm exec playwright test
 
       - if: failure()
@@ -55,4 +57,5 @@ jobs:
         with:
           name: visual-diff-${{ github.ref_name }}
           path: ui/test-results
+          if-no-files-found: ignore
           retention-days: 7
