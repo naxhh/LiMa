@@ -1,0 +1,58 @@
+name: Visual regression
+
+# Normal (every PR and push to main): Chromium at 1440 and 390.
+# Release (tags v*): Chromium and Firefox at 390, 768, 1024 and 1440.
+# No path filter on purpose: a path-skipped required check stays pending forever.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Which matrix to run
+        type: choice
+        options: [normal, release]
+        default: normal
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    # Same image as ui/scripts/visual.sh: the browser build and system fonts
+    # decide the pixels, so local baselines and CI must share them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --ipc=host
+    defaults:
+      run:
+        working-directory: ui
+    env:
+      # `github.event.inputs` is safe for every event; the `inputs` context is
+      # only defined for workflow_dispatch/workflow_call and invalidates the
+      # whole workflow otherwise.
+      VISUAL_MODE: ${{ github.event.inputs.mode || (github.ref_type == 'tag' && 'release') || 'normal' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node 25+ dropped corepack; the image ships Node without it.
+      - run: npm install -g pnpm@12.25.1
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm exec playwright test
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff-${{ github.ref_name }}
+          path: ui/test-results
+          retention-days: 7

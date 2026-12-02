@@ -3,11 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "packageManager": "pnpm@12.25.1",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test:visual": "./scripts/visual.sh",
+    "test:visual:update": "./scripts/visual.sh --update-snapshots",
+    "test:visual:release": "VISUAL_MODE=release ./scripts/visual.sh",
+    "test:visual:release:update": "VISUAL_MODE=release ./scripts/visual.sh --update-snapshots",
+    "test:visual:local": "playwright test",
     "gen:api": "openapi-typescript http://localhost:6767/openapi.json -o src/gen/openapi.ts",
     "sync:design": "node scripts/sync-design.mjs"
   },
@@ -37,6 +43,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/vite": "^4.1.18",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.7",

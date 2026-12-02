@@ -2,6 +2,22 @@
 
 React + TypeScript + Vite front end.
 
+## Visual regression tests
+
+`e2e/` holds Playwright screenshots of every route, diffed pixel by pixel
+against the committed baselines. They run against mocked API data, so no Rust
+server or library is needed.
+
+```bash
+pnpm test:visual                   # normal: Chromium, 1440 + 390 (runs in the Playwright image)
+pnpm test:visual:update            # rewrite those baselines (review the PNG diffs!)
+pnpm test:visual:release           # release: Chromium + Firefox, 390/768/1024/1440
+pnpm test:visual:release:update    # rewrite the release baselines before tagging
+pnpm test:visual:local             # fast loop on this host; may false-fail vs CI baselines
+```
+
+See [`e2e/README.md`](e2e/README.md).
+
 ## Design system
 
 The visual tokens come from the Tolstoy design system

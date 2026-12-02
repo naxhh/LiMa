@@ -693,7 +693,7 @@ function FilesTable({
           No files yet. Use “Add files” to upload some.
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border">
+        <div className="relative overflow-x-auto rounded-xl border">
           <table className="w-full min-w-[640px] border-collapse text-left">
             <thead>
               <tr className="font-mono text-[10px] tracking-[0.1em] text-dim">

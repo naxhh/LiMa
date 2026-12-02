@@ -1,0 +1,55 @@
+import { test } from "@playwright/test";
+
+import { stats } from "./fixtures";
+import { expectScreenshots, visit } from "./helpers";
+
+/**
+ * Route-level snapshots. These run at every viewport in every mode: a layout
+ * break is as likely at 768 as at 1440, only the release matrix is wider.
+ */
+
+const libraryReady = 'a[href^="/projects/"]';
+
+test("library: populated", async ({ page }) => {
+  await visit(page, "/", { theme: "light", ready: libraryReady });
+  await expectScreenshots(page, "library.png");
+});
+
+test("library: empty", async ({ page }) => {
+  await visit(page, "/", {
+    theme: "light",
+    mock: { projects: [], stats: { ...stats, projects: 0 } },
+    ready: "text=The bay is empty",
+  });
+  await expectScreenshots(page, "library-empty.png");
+});
+
+test("tags", async ({ page }) => {
+  await visit(page, "/tags", { theme: "light", ready: "text=functional" });
+  await expectScreenshots(page, "tags.png");
+});
+
+test("collections", async ({ page }) => {
+  await visit(page, "/collections", { theme: "light", ready: "text=Garden" });
+  await expectScreenshots(page, "collections.png");
+});
+
+test("collection detail", async ({ page }) => {
+  await visit(page, "/collections/col-garden", { theme: "light", ready: "text=Aeroponic tower" });
+  await expectScreenshots(page, "collection-detail.png");
+});
+
+test("project detail", async ({ page }) => {
+  await visit(page, "/projects/p-aeroponic", { theme: "light", ready: "text=Aeroponic tower" });
+  await expectScreenshots(page, "project-detail.png");
+});
+
+test("admin: trash", async ({ page }) => {
+  await visit(page, "/admin/trash", { theme: "light", ready: "text=Spool holder v1" });
+  await expectScreenshots(page, "admin-trash.png");
+});
+
+test("admin: duplicates", async ({ page }) => {
+  await visit(page, "/admin/duplicates", { theme: "light", ready: "text=Bambu spool holder" });
+  await expectScreenshots(page, "admin-duplicates.png");
+});
