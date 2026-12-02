@@ -37,14 +37,14 @@ function mergedSummary(m: ResolveResponse["merged"]): string {
   return parts.length ? `Merged ${parts.join(", ")}.` : "Nothing new to merge.";
 }
 
-type ResolveVars = { keep: DuplicateProject; removeIds: string[]; remove: RemoveMode };
+type ResolveVars = { keep: DuplicateProject; removeIds: string[]; remove: RemoveMode; updateFromId?: string };
 
 /** "Keep this one": merges the others' metadata into it, then trashes or unlists them. */
 export function useResolveDuplicates() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ keep, removeIds, remove }: ResolveVars) =>
-      apiJson<ResolveResponse>("POST", "/duplicates/resolve", { keep_id: keep.id, remove_ids: removeIds, remove }),
+    mutationFn: ({ keep, removeIds, remove, updateFromId }: ResolveVars) =>
+      apiJson<ResolveResponse>("POST", "/duplicates/resolve", { keep_id: keep.id, remove_ids: removeIds, remove, update_from_id: updateFromId }),
     onMutate: async ({ keep }) => {
       // The group disappears right away; it comes back if the request fails.
       await qc.cancelQueries({ queryKey: DUPLICATES_KEY });
@@ -67,10 +67,13 @@ export function useResolveDuplicates() {
         remove === "trash" && res.trash_ids.length ? " to the trash" : ""
       }.`;
       const failed = res.failed.length ? ` ${res.failed.length} couldn't be removed.` : "";
+      const updated = res.updated
+        ? ` Updated files: ${res.updated.added} added, ${res.updated.replaced} replaced.`
+        : "";
       const trashIds = res.trash_ids;
       const notify = res.failed.length ? toast.warning : toast.success;
       notify(`Kept “${keep.name}”`, {
-        description: `${mergedSummary(res.merged)} ${removed}${failed}`,
+        description: `${mergedSummary(res.merged)}${updated} ${removed}${failed}`,
         duration: trashIds.length ? 10_000 : undefined,
         action: trashIds.length ? { label: "Undo", onClick: () => void restoreMany(qc, trashIds).then(() => refresh(qc)) } : undefined,
       });

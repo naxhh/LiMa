@@ -77,6 +77,8 @@ pub(crate) struct Scanner<'a> {
     mode: SyncMode,
     /// Only these project folders (watcher runs). `None` = whole library.
     scope: Option<HashSet<String>>,
+    /// Stored thumbnails were made with an older size/encoding: regenerate them all.
+    refresh_thumbs: bool,
     stats: SyncStats,
     /// Thumbnails render in the background while the scan moves on.
     thumb_tasks: JoinSet<ThumbOutcome>,
@@ -111,6 +113,7 @@ impl<'a> Scanner<'a> {
             run_id,
             mode,
             scope,
+            refresh_thumbs: thumbnails::needs_refresh(thumbs_root),
             stats: SyncStats::default(),
             thumb_tasks: JoinSet::new(),
             thumb_permits: Arc::new(Semaphore::new(workers)),
@@ -124,6 +127,14 @@ impl<'a> Scanner<'a> {
         self.drain_thumbs(true).await;
         if result.is_ok() {
             self.event("info", "run_finished", json!({ "stats": self.stats })).await;
+            // Only a whole-library run has seen every thumbnail. Scoped runs leave the
+            // other folders on the old format until the next full scan.
+            if self.scope.is_none()
+                && self.refresh_thumbs
+                && let Err(e) = thumbnails::mark_refreshed(self.thumbs_root)
+            {
+                tracing::warn!("Could not record the thumbnail format: {e}");
+            }
         }
         if let Err(e) = &result {
             self.event("error", "run_failed", json!({ "error": e.to_string() })).await;
@@ -415,11 +426,12 @@ impl<'a> Scanner<'a> {
         for job in jobs {
             let dest = thumbnails::thumb_path(self.thumbs_root, project_id, &job.asset_id);
             let permits = self.thumb_permits.clone();
+            let refresh = self.refresh_thumbs;
             self.thumb_tasks.spawn(async move {
                 let _permit = permits.acquire_owned().await;
                 let source = job.source.clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    if !job.force && thumbnails::is_done(&dest) {
+                    if !job.force && !refresh && thumbnails::is_done(&dest) {
                         return None;
                     }
                     Some(thumbnails::generate_any(&job.source, &dest))

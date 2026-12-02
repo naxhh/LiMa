@@ -10,9 +10,14 @@ use std::path::{Path, PathBuf};
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
-/// Longest side of a generated thumbnail, in pixels.
-pub const THUMB_MAX_SIZE: u32 = 512;
-const JPEG_QUALITY: u8 = 82;
+/// Longest side of a generated thumbnail, in pixels. Covers are shown up to ~380 CSS px,
+/// and 1024 px keeps them sharp on HiDPI screens.
+pub const THUMB_MAX_SIZE: u32 = 1024;
+const JPEG_QUALITY: u8 = 88;
+
+/// Bumped when the size or encoding changes, so a sync regenerates older thumbnails.
+const FORMAT_VERSION: u32 = 2;
+const VERSION_FILE: &str = ".format-version";
 
 pub fn thumb_path(thumbs_root: &Path, project_id: &str, asset_id: &str) -> PathBuf {
     thumbs_root.join(project_id).join(format!("{asset_id}.jpg"))
@@ -31,6 +36,20 @@ pub fn has_thumbnail(path: &Path, kind: &str) -> bool {
 /// Whether a thumbnail (or a recorded "no preview possible") already exists.
 pub fn is_done(dest: &Path) -> bool {
     dest.exists() || no_preview_marker(dest).exists()
+}
+
+/// Whether stored thumbnails were made with an older format and should be regenerated.
+pub fn needs_refresh(thumbs_root: &Path) -> bool {
+    fs::read_to_string(thumbs_root.join(VERSION_FILE))
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        != Some(FORMAT_VERSION)
+}
+
+/// Records that the stored thumbnails use the current format.
+pub fn mark_refreshed(thumbs_root: &Path) -> io::Result<()> {
+    fs::create_dir_all(thumbs_root)?;
+    fs::write(thumbs_root.join(VERSION_FILE), format!("{FORMAT_VERSION}\n"))
 }
 
 /// Thumbnail for any asset: images are downscaled, models get a preview.
@@ -131,12 +150,23 @@ mod tests {
         generate(&src, &dest).unwrap();
 
         let thumb = image::open(&dest).unwrap();
-        assert_eq!((thumb.width(), thumb.height()), (512, 256));
+        assert_eq!((thumb.width(), thumb.height()), (1024, 512));
         assert!(!dest.with_extension("jpg.tmp").exists());
 
         remove_project(&dir.join("thumbs"), "p1").unwrap();
         assert!(!dest.exists());
         remove_project(&dir.join("thumbs"), "p1").unwrap(); // idempotent
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn asks_for_a_refresh_until_the_format_is_recorded() {
+        let dir = std::env::temp_dir().join(format!("lima-thumb-version-{}", uuid::Uuid::new_v4()));
+        assert!(needs_refresh(&dir), "no marker yet");
+        mark_refreshed(&dir).unwrap();
+        assert!(!needs_refresh(&dir));
+        fs::write(dir.join(VERSION_FILE), "1\n").unwrap();
+        assert!(needs_refresh(&dir), "an older format is stale");
         fs::remove_dir_all(&dir).unwrap();
     }
 

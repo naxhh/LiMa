@@ -99,6 +99,9 @@ pub struct StartImportRequest {
     pub force: bool,
     /// A job that stopped on a duplicate: import from its downloaded files instead of fetching again.
     pub resume_job_id: Option<String>,
+    /// Apply the import to this project instead of creating a copy (the duplicate dialog's
+    /// "Update existing project").
+    pub update_project_id: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -264,8 +267,15 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
 
     let model = fetch(&state, &body.url).await.map_err(IntoResponse::into_response)?;
 
+    // Updating a project the library already has: never create a second copy.
+    let updating = match body.update_project_id.as_deref() {
+        Some(project_id) => Some(get_import_target(&state, project_id).await?),
+        None => None,
+    };
+
     // The same model page is already in the library: no download needed to know it.
-    if !body.force
+    if updating.is_none()
+        && !body.force
         && let Some(project_id) =
             lima_db::queries::collection_sources::project_for_url(state.db.pool(), &model.url).await.map_err(db_error)?
         && let Some(similar) = lima_db::queries::duplicates::describe(state.db.pool(), &project_id).await.map_err(db_error)?
@@ -305,15 +315,20 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
         None
     };
 
-    let project = create_import_project(&state, &model, &body).await?;
+    let (project_id, created_project) = match updating {
+        Some(project) => (project.id, false),
+        None => (create_import_project(&state, &model, &body).await?.id, true),
+    };
     let cover_name = chosen_cover(&images, body.cover_index);
-    let job_id = start_job(&state, &project.id, images.len() + files.len());
+    let job_id = start_job(&state, &project_id, images.len() + files.len());
 
-    tracing::info!("Importing {} into project {} ({} images, {} files)", model.url, project.id, images.len(), files.len());
+    tracing::info!("Importing {} into project {} ({} images, {} files)", model.url, project_id, images.len(), files.len());
+    let update_description = requested_description(&body, &model);
+    let update_tags = requested_tags(&body, &model);
     let task = ImportTask {
         state: state.clone(),
         job_id: job_id.clone(),
-        project_id: project.id.clone(),
+        project_id: project_id.clone(),
         model,
         images,
         files,
@@ -321,12 +336,15 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
         extract_zips: body.extract_zips,
         keep_zips: body.keep_zips,
         cover_name,
-        force: body.force,
+        force: body.force || !created_project,
         resume_bundle: None,
+        created_project,
+        update_description,
+        update_tags,
     };
     tokio::spawn(task.run());
 
-    Ok(StartImportResponse { job_id, project_id: project.id })
+    Ok(StartImportResponse { job_id, project_id })
 }
 
 /// **Import anyway** after a duplicate: imports from the job's already downloaded bundle.
@@ -349,9 +367,18 @@ async fn resume_import(state: AppState, body: StartImportRequest, job_id: &str) 
     };
 
     let model = pending.model.clone();
-    let project = create_import_project(&state, &model, &body).await?;
+    let updating = match body.update_project_id.as_deref() {
+        Some(project_id) => Some(get_import_target(&state, project_id).await?),
+        None => None,
+    };
+    let (project_id, created_project) = match updating {
+        Some(project) => (project.id, false),
+        None => (create_import_project(&state, &model, &body).await?.id, true),
+    };
+    let update_description = requested_description(&body, &model);
+    let update_tags = requested_tags(&body, &model);
     if let Some(job) = state.imports.lock().unwrap().get_mut(job_id) {
-        job.project_id = project.id.clone();
+        job.project_id = project_id.clone();
         job.status = "importing".into();
         job.current = None;
         job.error = None;
@@ -363,7 +390,7 @@ async fn resume_import(state: AppState, body: StartImportRequest, job_id: &str) 
     let task = ImportTask {
         state: state.clone(),
         job_id: job_id.to_string(),
-        project_id: project.id.clone(),
+        project_id: project_id.clone(),
         model,
         images: vec![],
         files: vec![],
@@ -373,10 +400,13 @@ async fn resume_import(state: AppState, body: StartImportRequest, job_id: &str) 
         cover_name: pending.cover_name,
         force: true,
         resume_bundle: Some(pending.bundle_id),
+        created_project,
+        update_description,
+        update_tags,
     };
     tokio::spawn(task.run());
 
-    Ok(StartImportResponse { job_id: job_id.to_string(), project_id: project.id })
+    Ok(StartImportResponse { job_id: job_id.to_string(), project_id })
 }
 
 fn db_error(e: sqlx::Error) -> Response {
@@ -398,6 +428,30 @@ fn chosen_cover(images: &[RemoteImage], index: Option<usize>) -> Option<String> 
     images.get(index.unwrap_or(0)).or_else(|| images.first()).map(|i| i.name.clone())
 }
 
+/// The project an update import writes into; refuses projects that aren't there.
+#[allow(clippy::result_large_err)]
+async fn get_import_target(state: &AppState, project_id: &str) -> Result<lima_db::queries::projects_detail::ProjectDetailRow, Response> {
+    lima_db::queries::projects_detail::get_project(state.db.pool(), project_id).await.map_err(|e| match e {
+        lima_db::queries::projects_detail::GetProjectError::NotFound => {
+            ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project to update not found.").into_response()
+        }
+        lima_db::queries::projects_detail::GetProjectError::Db(e) => db_error(e),
+    })
+}
+
+fn requested_description(body: &StartImportRequest, model: &RemoteModel) -> Option<String> {
+    Some(body.description.clone().unwrap_or_else(|| model.description.clone()))
+}
+
+fn requested_tags(body: &StartImportRequest, model: &RemoteModel) -> Vec<String> {
+    body.tags
+        .clone()
+        .unwrap_or_else(|| model.tags.clone())
+        .iter()
+        .filter_map(|t| lima_domain::models::tag::normalize_tag_name(t))
+        .collect()
+}
+
 /// Creates the project an import goes into, recording where the model came from.
 #[allow(clippy::result_large_err)]
 async fn create_import_project(
@@ -410,13 +464,7 @@ async fn create_import_project(
         return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "empty_name", "Project name cannot be empty").into_response());
     }
     let description = body.description.clone().unwrap_or_else(|| model.description.clone());
-    let tags: Vec<String> = body
-        .tags
-        .clone()
-        .unwrap_or_else(|| model.tags.clone())
-        .iter()
-        .filter_map(|t| lima_domain::models::tag::normalize_tag_name(t))
-        .collect();
+    let tags = requested_tags(body, model);
     let now = now_rfc3339();
     let folder_path = crate::routes::project_create::slugify_string(&name);
     if folder_path.is_empty() {
@@ -551,6 +599,12 @@ struct ImportTask {
     force: bool,
     /// A bundle that's already downloaded (a forced retry after a duplicate).
     resume_bundle: Option<String>,
+    /// Whether this import made the project (on failure it is removed; an updated
+    /// project is left alone).
+    created_project: bool,
+    /// Description and tags from the dialog, applied when updating an existing project.
+    update_description: Option<String>,
+    update_tags: Vec<String>,
 }
 
 /// What a run did: imported, or stopped because the library already has the files.
@@ -605,6 +659,9 @@ pub(crate) async fn import_model_now(
         cover_name: None,
         force: false,
         resume_bundle: None,
+        created_project: true,
+        update_description: None,
+        update_tags: vec![],
     };
     let bundle_id = uuid::Uuid::new_v4().to_string();
     let bundle_dir = state.paths.bundle(&bundle_id).expect("generated bundle ids are UUIDs");
@@ -671,7 +728,9 @@ impl ImportTask {
             Ok(ImportOutcome::Duplicate(duplicate)) => {
                 tracing::info!("Import job {} stopped: {} already has the same files", self.job_id, duplicate.name);
                 // Nothing was imported: remove the project so Import anyway starts from its bundle.
-                if let Err(e) = lima_db::queries::projects_delete::delete_project(self.state.db.pool(), &self.state.paths, &self.project_id).await {
+                if self.created_project
+                    && let Err(e) = lima_db::queries::projects_delete::delete_project(self.state.db.pool(), &self.state.paths, &self.project_id).await
+                {
                     tracing::error!("Could not remove project {} after a duplicate import: {e:?}", self.project_id);
                 }
                 // The downloaded bundle stays for a forced retry.
@@ -693,8 +752,11 @@ impl ImportTask {
             Err(fatal) => {
                 let _ = tokio::fs::remove_dir_all(&bundle_dir).await;
                 tracing::warn!("Import job {} failed: {}", self.job_id, fatal.message);
-                // Nothing useful was imported: remove the project so a retry starts clean.
-                if let Err(e) = lima_db::queries::projects_delete::delete_project(self.state.db.pool(), &self.state.paths, &self.project_id).await {
+                // Nothing useful was imported: remove a project this import made so a retry
+                // starts clean. An existing project being updated stays.
+                if self.created_project
+                    && let Err(e) = lima_db::queries::projects_delete::delete_project(self.state.db.pool(), &self.state.paths, &self.project_id).await
+                {
                     tracing::error!("Could not remove project {} after failed import: {e:?}", self.project_id);
                 }
                 self.update(|j| {
@@ -787,12 +849,37 @@ impl ImportTask {
             }
         }
 
-        let assets = lima_db::queries::projects_import::import_assets_from_bundle(self.state.db.pool(), &self.state.paths, &self.project_id, bundle_id)
+        let assets = if self.created_project {
+            lima_db::queries::projects_import::import_assets_from_bundle(self.state.db.pool(), &self.state.paths, &self.project_id, bundle_id)
+                .await
+                .map_err(|e| Fatal { code: "import_failed", message: e.to_string() })?
+        } else {
+            let (assets, _outcome) = crate::update::update_from_bundle(&self.state, &self.project_id, bundle_id)
+                .await
+                .map_err(|e| Fatal { code: "update_failed", message: e.to_string() })?;
+            crate::update::apply_import_metadata(
+                &self.state,
+                &self.project_id,
+                self.update_description.as_deref(),
+                &self.update_tags,
+                &self.model,
+            )
             .await
-            .map_err(|e| Fatal { code: "import_failed", message: e.to_string() })?;
+            .map_err(|e| Fatal { code: "update_failed", message: e.to_string() })?;
+            assets
+        };
 
         if let Ok(project) = lima_db::queries::projects_detail::get_project(self.state.db.pool(), &self.project_id).await {
-            crate::routes::project_import::generate_thumbnails(&self.state, &self.project_id, &project.folder_path, &assets).await;
+            // An update leaves the project's other images alone; while the thumbnail format
+            // is still being refreshed, rebuild those too so the page doesn't show old ones.
+            let thumb_assets = if !self.created_project && lima_indexer::thumbnails::needs_refresh(&self.state.paths.thumbnails()) {
+                lima_db::queries::projects_detail::get_project_assets(self.state.db.pool(), &self.project_id)
+                    .await
+                    .unwrap_or_else(|_| assets.clone())
+            } else {
+                assets.clone()
+            };
+            crate::routes::project_import::generate_thumbnails(&self.state, &self.project_id, &project.folder_path, &thumb_assets).await;
         }
 
         // The picked image is the cover; without a pick the site's first one is.

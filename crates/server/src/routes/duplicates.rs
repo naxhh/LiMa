@@ -78,6 +78,15 @@ pub struct ResolveDuplicatesRequest {
     pub keep_id: String,
     pub remove_ids: Vec<String>,
     pub remove: RemoveMode,
+    /// Also copy this project's files and metadata onto the kept one before removing it.
+    pub update_from_id: Option<String>,
+}
+
+#[derive(Serialize, ToSchema, Default)]
+pub struct UpdatedFiles {
+    pub added: u64,
+    pub replaced: u64,
+    pub unchanged: u64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -94,6 +103,8 @@ pub struct MergedMetadata {
 #[derive(Serialize, ToSchema)]
 pub struct ResolveDuplicatesResponse {
     pub merged: MergedMetadata,
+    /// What `update_from_id` changed in the kept project, when one was given.
+    pub updated: Option<UpdatedFiles>,
     /// Projects removed.
     pub removed: u64,
     /// Trash items created, to restore from.
@@ -227,6 +238,15 @@ pub async fn resolve_duplicates(State(state): State<AppState>, Json(req): Json<R
     if remove.contains(&req.keep_id) {
         return Err(bad("the kept project can't also be removed"));
     }
+    let updated = if let Some(source) = req.update_from_id.as_deref() {
+        if !remove.iter().any(|id| id == source) {
+            return Err(bad("update_from_id must be one of remove_ids"));
+        }
+        let outcome = crate::update::update_from_project(&state, &req.keep_id, source).await.map_err(update_error)?;
+        Some(UpdatedFiles { added: outcome.added as u64, replaced: outcome.replaced as u64, unchanged: outcome.unchanged as u64 })
+    } else {
+        None
+    };
     let merged = lima_db::queries::duplicates::merge_into(state.db.pool(), &req.keep_id, &remove, &crate::backups::now())
         .await
         .map_err(db_error)?
@@ -234,10 +254,21 @@ pub async fn resolve_duplicates(State(state): State<AppState>, Json(req): Json<R
     let out = crate::routes::project_bulk::delete_many(&state, &remove, req.remove == RemoveMode::KeepFiles).await;
     Ok(Json(ResolveDuplicatesResponse {
         merged: MergedMetadata { tags: merged.tags, collections: merged.collections, description: merged.description, source: merged.source, cover: merged.cover },
+        updated,
         removed: out.affected,
         trash_ids: out.trash_ids,
         failed: out.failed,
     }))
+}
+
+fn update_error(e: crate::update::MergeError) -> ApiErrorResponse {
+    match e {
+        crate::update::MergeError::ProjectNotFound => {
+            ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "A project to update doesn't exist")
+        }
+        crate::update::MergeError::Db(e) => db_error(e),
+        other => ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "update_failed", "Updating the project failed").with_cause(&other.to_string()),
+    }
 }
 
 #[utoipa::path(

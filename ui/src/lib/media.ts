@@ -6,8 +6,12 @@ export function joinUrlSegments(...segs: string[]) {
     .join("/");
 }
 
+/** Bumped with the server's thumbnail format (see `crates/indexer/src/thumbnails.rs`).
+ *  A new query string makes browsers fetch regenerated thumbnails instead of cached bytes. */
+export const THUMB_FORMAT = 2;
+
 export function thumbUrl(projectId: string, assetId: string) {
-  return `/media/thumbs/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}.jpg`;
+  return `/media/thumbs/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}.jpg?v=${THUMB_FORMAT}`;
 }
 
 /** Decimated mesh built by the server for the 3D viewer (see `crates/indexer/src/preview_mesh.rs`). */

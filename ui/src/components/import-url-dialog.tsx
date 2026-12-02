@@ -101,6 +101,7 @@ export function ImportUrlDialog({
   const [jobId, setJobId] = React.useState<string | null>(null);
   const [showLogin, setShowLogin] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateInfo | null>(null);
+  const [duplicateAction, setDuplicateAction] = React.useState<"force" | "update" | null>(null);
   const [zipPrefs, setZipPrefs] = useZipPrefs();
   const [collectionUrl, setCollectionUrl] = React.useState<string | null>(null);
 
@@ -113,6 +114,7 @@ export function ImportUrlDialog({
     setShowLogin(false);
     setCollectionUrl(null);
     setDuplicate(null);
+    setDuplicateAction(null);
     setCoverIndex(0);
     previewM.reset();
     startM.reset();
@@ -149,7 +151,7 @@ export function ImportUrlDialog({
   const zipCount = selectedNames.filter((n) => n.toLowerCase().endsWith(".zip")).length;
 
   const startM = useMutation({
-    mutationFn: (opts: { force?: boolean; resumeJobId?: string } = {}) =>
+    mutationFn: (opts: { force?: boolean; resumeJobId?: string; updateProjectId?: string } = {}) =>
       apiJson<StartImportResponse>("POST", "/imports", {
         url: preview!.url,
         name: name.trim(),
@@ -160,13 +162,16 @@ export function ImportUrlDialog({
         cover_index: includeImages ? coverIndex : undefined,
         force: !!opts.force,
         resume_job_id: opts.resumeJobId,
+        update_project_id: opts.updateProjectId,
         ...zipFields(zipPrefs, selectedNames),
       }),
     onSuccess: (res) => {
       setJobId(res.job_id);
       setDuplicate(null);
+      setDuplicateAction(null);
     },
     onError: (e) => {
+      setDuplicateAction(null);
       const code = apiErrorCode(e);
       if (code === "bambu_login_required") {
         setShowLogin(true);
@@ -201,6 +206,8 @@ export function ImportUrlDialog({
     if (!job) return;
     if (job.status === "complete") {
       qc.invalidateQueries({ queryKey: ["projects"] });
+      // An update import reuses the project the page may already show.
+      qc.invalidateQueries({ queryKey: ["project", job.project_id] });
       if (job.warnings.length === 0) {
         setOpen(false);
         reset();
@@ -434,13 +441,28 @@ export function ImportUrlDialog({
                 Cancel
               </Button>
               <Button
+                variant="outline"
                 disabled={startM.isPending}
                 onClick={() => {
                   setJobId(null);
+                  setDuplicateAction("force");
                   startM.mutate(duplicate.resumeJobId ? { force: true, resumeJobId: duplicate.resumeJobId } : { force: true });
                 }}
               >
-                {startM.isPending ? "Importing…" : "Import anyway"}
+                {startM.isPending && duplicateAction === "force" ? "Importing…" : "Import anyway"}
+              </Button>
+              <Button
+                disabled={startM.isPending}
+                onClick={() => {
+                  setJobId(null);
+                  setDuplicateAction("update");
+                  startM.mutate({
+                    resumeJobId: duplicate.resumeJobId ?? undefined,
+                    updateProjectId: duplicate.projectId,
+                  });
+                }}
+              >
+                {startM.isPending && duplicateAction === "update" ? "Updating…" : "Update existing project"}
               </Button>
             </>
           ) : (
@@ -526,7 +548,9 @@ function DuplicateNotice({ duplicate }: { duplicate: DuplicateInfo }) {
               “{duplicate.name}”
             </a>
           </div>
-          <div className="text-muted-foreground">Confirm you want to import a copy anyway.</div>
+          <div className="text-muted-foreground">
+            Update it in place (new files added, changed files replaced; its name, collections and favourite stay), or import a copy anyway.
+          </div>
         </div>
       </div>
     </div>

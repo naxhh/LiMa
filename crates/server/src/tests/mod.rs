@@ -1,6 +1,7 @@
 //! API tests: the real router, called in-process, over a temporary library and database.
 //! Nothing runs in the background (no watcher, backups or schedulers).
 
+mod duplicates;
 mod library;
 mod preview;
 mod projects;

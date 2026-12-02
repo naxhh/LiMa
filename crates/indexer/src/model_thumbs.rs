@@ -12,11 +12,11 @@ pub const MODEL_EXTENSIONS: &[&str] = &["3mf", "stl", "obj"];
 
 /// Meshes bigger than this aren't rendered (memory and time); embedded 3MF thumbnails still work.
 const MAX_RENDER_BYTES: u64 = 256 * 1024 * 1024;
-/// Rendering more triangles than this samples them; the preview is 512 px wide anyway.
+/// Rendering more triangles than this samples them; the preview is a thumbnail anyway.
 const MAX_TRIANGLES: usize = 3_000_000;
 
-const WIDTH: u32 = 512;
-const HEIGHT: u32 = 384;
+const WIDTH: u32 = 1024;
+const HEIGHT: u32 = 768;
 /// Supersampling factor for anti-aliasing.
 const SS: u32 = 2;
 const BACKGROUND: [u8; 3] = [26, 31, 39];

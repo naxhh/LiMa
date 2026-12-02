@@ -564,7 +564,7 @@ function Gallery({
       ) : null}
 
       {items.length > 1 ? (
-        <div className="grid max-h-[26rem] grid-cols-4 gap-2.5 overflow-y-auto sm:grid-cols-6">
+        <div className="grid max-h-[26rem] auto-rows-max grid-cols-4 gap-2.5 overflow-y-auto sm:grid-cols-6">
           {visibleImages.map((a, i) => (
             <button
               key={a.id}
@@ -573,11 +573,11 @@ function Gallery({
               aria-label={`Image ${i + 1}: ${fileName(a.file_path)}`}
               aria-pressed={a.id === current?.id}
               className={cn(
-                "relative aspect-square cursor-pointer overflow-hidden rounded-[10px] border bg-thumb",
+                "bg-dots relative aspect-[4/3] cursor-pointer overflow-hidden rounded-[10px] border bg-thumb",
                 a.id === current?.id ? "border-2 border-signal" : "hover:border-line-strong",
               )}
             >
-              <MediaImage src={thumbUrl(project.id, a.id)} alt="" />
+              <MediaImage src={thumbUrl(project.id, a.id)} alt="" className="object-contain" />
               {a.id === project.main_image_id ? (
                 <span className="absolute bottom-1.5 left-1.5 rounded bg-signal px-1.5 py-px font-mono text-[9px] tracking-[0.08em] text-primary-foreground">
                   COVER
@@ -594,7 +594,7 @@ function Gallery({
               aria-pressed={a.id === current?.id}
               title={fileName(a.file_path)}
               className={cn(
-                "bg-dots relative grid aspect-square cursor-pointer place-items-center overflow-hidden rounded-[10px] border bg-thumb text-signal",
+                "bg-dots relative grid aspect-[4/3] cursor-pointer place-items-center overflow-hidden rounded-[10px] border bg-thumb text-signal",
                 a.id === current?.id ? "border-2 border-signal" : "hover:border-line-strong",
               )}
             >
@@ -938,11 +938,11 @@ function EditProjectDialog({
                       aria-pressed={cover === a.id}
                       aria-label={fileName(a.file_path)}
                       className={cn(
-                        "relative aspect-square cursor-pointer overflow-hidden rounded-lg border bg-thumb",
+                        "bg-dots relative aspect-[4/3] cursor-pointer overflow-hidden rounded-lg border bg-thumb",
                         cover === a.id && "border-2 border-signal",
                       )}
                     >
-                      <MediaImage src={thumbUrl(project.id, a.id)} alt="" />
+                      <MediaImage src={thumbUrl(project.id, a.id)} alt="" className="object-contain" />
                     </button>
                   ))}
                 </div>

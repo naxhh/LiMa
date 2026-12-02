@@ -12,6 +12,7 @@ mod openapi;
 mod routes;
 mod state;
 mod trash;
+mod update;
 mod uploads;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,24 @@ async fn start_background_tasks(state: &state::AppState, settings: &state::Setti
         state.sync.start_watcher(lima_indexer::sync::WatcherConfig::default());
     } else {
         tracing::info!("Library watcher disabled (LIMA_WATCHER)");
+    }
+
+    // Thumbnails are cached on disk. When their format changed, one scan rebuilds them.
+    if lima_indexer::thumbnails::needs_refresh(&state.paths.thumbnails()) {
+        tracing::info!("Regenerating thumbnails made by an older version");
+        let sync = state.sync.clone();
+        tokio::spawn(async move {
+            loop {
+                match sync.start(lima_indexer::sync::SyncMode::Incremental, lima_indexer::sync::SyncReason::Scheduled).await {
+                    Ok(_) => break,
+                    Err(lima_indexer::sync::StartSyncError::AlreadyRunning { .. }) => sync.wait_idle().await,
+                    Err(lima_indexer::sync::StartSyncError::Db(e)) => {
+                        tracing::warn!("Could not start the thumbnail refresh scan: {e}");
+                        break;
+                    }
+                }
+            }
+        });
     }
 
     match settings.auto_backup {

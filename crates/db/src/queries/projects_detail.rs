@@ -15,7 +15,7 @@ pub struct ProjectDetailRow {
     pub source_license: Option<String>,
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug, Clone, FromRow)]
 pub struct ProjectAssetRow {
     pub id: String,
     pub file_path: String,

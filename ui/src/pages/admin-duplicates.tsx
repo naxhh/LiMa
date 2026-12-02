@@ -197,8 +197,12 @@ function ResolveDialog({ open, keep, others, onClose }: { open: boolean; keep: D
   const days = useTrash().data?.retention_days ?? 0;
   const resolve = useResolveDuplicates();
   const merged = mergePreview(keep, others);
+  const [updateFromId, setUpdateFromId] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!open) setUpdateFromId(null);
+  }, [open]);
   const run = (remove: RemoveMode) => {
-    resolve.mutate({ keep, removeIds: others.map((o) => o.id), remove });
+    resolve.mutate({ keep, removeIds: others.map((o) => o.id), remove, updateFromId: updateFromId ?? undefined });
     onClose();
   };
   const choice = "group rounded-xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
@@ -223,6 +227,38 @@ function ResolveDialog({ open, keep, others, onClose }: { open: boolean; keep: D
             ))}
           </ul>
         ) : null}
+        <div className="space-y-2 rounded-xl border p-3.5">
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={updateFromId !== null}
+              onChange={(e) => setUpdateFromId(e.target.checked ? (others[0]?.id ?? null) : null)}
+            />
+            <span>
+              <span className="font-medium">Update “{keep.name}” from a copy</span>
+              <span className="mt-0.5 block text-muted-foreground">
+                Adds its files and updates same-name files whose content differs, plus its description, source, cover and tags. The copy is still removed below.
+              </span>
+            </span>
+          </label>
+          {updateFromId ? (
+            <label className="flex items-center gap-2 pl-6 text-sm">
+              <span className="text-muted-foreground">From</span>
+              <select
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2"
+                value={updateFromId}
+                onChange={(e) => setUpdateFromId(e.target.value)}
+              >
+                {others.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </div>
         <p className="text-sm font-medium">Then, for the {n}:</p>
         <div className="grid gap-2.5">
           <button type="button" className={`${choice} border-destructive/40 hover:bg-destructive/10`} onClick={() => run("trash")}>

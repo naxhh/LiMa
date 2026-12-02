@@ -304,7 +304,7 @@ async fn manages_thumbnails() {
     let (project_id, cover_id) = asset_id(&fx, "cover.png").await;
     let thumb = crate::thumbnails::thumb_path(&fx.thumbs(), &project_id, &cover_id);
     let img = image::open(&thumb).unwrap();
-    assert_eq!((img.width(), img.height()), (512, 256));
+    assert_eq!((img.width(), img.height()), (1024, 512));
 
     let events = lima_db::queries::sync::list_events(fx.db.pool(), &run.id, 0, 100).await.unwrap();
     assert!(events.iter().any(|e| e.kind == "thumbnail_failed" && e.data["path"] == "benchy/broken.jpg"));
@@ -496,7 +496,7 @@ async fn previews_models_once() {
     };
     let project: String = sqlx::query_scalar("SELECT id FROM projects").fetch_one(fx.db.pool()).await.unwrap();
     let stl_thumb = crate::thumbnails::thumb_path(&fx.thumbs(), &project, &id("bracket.stl").await);
-    assert_eq!(image::open(&stl_thumb).unwrap().width(), 512);
+    assert_eq!(image::open(&stl_thumb).unwrap().width(), 1024);
     let broken = crate::thumbnails::thumb_path(&fx.thumbs(), &project, &id("broken.3mf").await);
     assert!(!broken.exists() && broken.with_extension("none").exists(), "failure is remembered");
     let step = crate::thumbnails::thumb_path(&fx.thumbs(), &project, &id("part.step").await);

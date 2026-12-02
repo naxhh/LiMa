@@ -2,8 +2,13 @@
 
 use axum::{
     Router,
-    extract::DefaultBodyLimit,
-    http::StatusCode,
+    extract::{DefaultBodyLimit, Request},
+    http::{
+        HeaderValue, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+    },
+    middleware::{self, Next},
+    response::Response,
     routing::{delete, get, get_service, head, options, patch, post, put},
 };
 use tower::ServiceBuilder;
@@ -125,4 +130,20 @@ pub fn router(state: AppState) -> Router {
         .nest_service("/media/library", get_service(library_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
         .nest_service("/media/thumbs", get_service(thumbs_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
         .fallback_service(get_service(ui_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
+        .layer(middleware::from_fn(no_cache_html))
+}
+
+/// The SPA shell must be revalidated: a cached `index.html` keeps pointing at the old
+/// hashed bundle after a rebuild, so a reload appears to do nothing (notably in Firefox).
+async fn no_cache_html(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let html = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if html {
+        response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    }
+    response
 }

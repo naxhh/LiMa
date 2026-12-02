@@ -161,6 +161,45 @@ pub async fn import_assets_from_bundle(
     Ok(built_assets)
 }
 
+/// Inserts or updates one file (same project + path) and returns its asset id.
+pub async fn upsert_asset(
+    pool: &Pool<sqlx::Sqlite>,
+    project_id: &str,
+    file: &lima_domain::models::bundle::FileMeta,
+    now: &str,
+) -> Result<String, sqlx::Error> {
+    let asset_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        r#"
+        INSERT INTO assets (id, project_id, file_path, kind, size_bytes, mtime, mime, file_hash, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+        ON CONFLICT(project_id, file_path) DO UPDATE SET
+          kind = excluded.kind,
+          size_bytes = excluded.size_bytes,
+          mtime = excluded.mtime,
+          mime = excluded.mime,
+          file_hash = excluded.file_hash,
+          updated_at = excluded.updated_at
+        "#,
+    )
+    .bind(&asset_id)
+    .bind(project_id)
+    .bind(&file.name)
+    .bind(&file.kind)
+    .bind(file.size)
+    .bind(file.mtime.as_deref().unwrap_or(""))
+    .bind(&file.mime)
+    .bind(file.checksum.as_deref())
+    .bind(now)
+    .execute(pool)
+    .await?;
+    sqlx::query_scalar("SELECT id FROM assets WHERE project_id = ?1 AND file_path = ?2")
+        .bind(project_id)
+        .bind(&file.name)
+        .fetch_one(pool)
+        .await
+}
+
 async fn get_bundle_meta_file(bundle_folder: &Path) -> Option<BundleMeta> {
     let meta_path = bundle_folder.join("meta.json");
     let meta_data = fs::read_to_string(meta_path).await.ok()?;
