@@ -1,0 +1,34 @@
+# cargo-nextest configuration. See docs/TESTING.md.
+#
+# Backend test tiers:
+#   unit         every test except the server's in-process API tests
+#                (this includes the crates/db/tests/*_upgrade.rs migration tests)
+#   integration  the server's in-process API tests: package lima-server, tests::*
+#                (crates/server/src/tests/*, which drive the real router over a temp DB)
+#
+# Dev profiles: `unit` and `integration`, no retries.
+# CI profiles:  `ci-unit` (no retries) and `ci-integration` (up to 2 retries). A test that only
+#               passes after a retry is "flaky": it is listed in the job summary and does not
+#               fail the job. JUnit goes to target/nextest/<profile>/junit.xml.
+
+[profile.unit]
+default-filter = "not (package(lima-server) & test(/^tests::/))"
+
+[profile.integration]
+default-filter = "package(lima-server) & test(/^tests::/)"
+
+[profile.ci-unit]
+inherits = "unit"
+retries = 0
+fail-fast = false
+
+[profile.ci-unit.junit]
+path = "junit.xml"
+
+[profile.ci-integration]
+inherits = "integration"
+retries = 2
+fail-fast = false
+
+[profile.ci-integration.junit]
+path = "junit.xml"

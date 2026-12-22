@@ -8,7 +8,7 @@ For what the project is and how to deploy it, see the [README](./README.md).
 - **Rust** stable (the workspace uses edition 2024)
 - **Node.js** 22 or newer
 - **pnpm** 10 or newer
-- Optional: `cargo-watch` for the dev script, `sqlx-cli` for migrations, Docker for images
+- Optional: `cargo-watch` for the dev script, `sqlx-cli` for migrations, Docker for images, `cargo-nextest` for the tests
 
 ## Run everything
 
@@ -66,14 +66,21 @@ The built UI is written to `ui/dist` and served by the server at `/`.
 ## Tests and checks
 
 ```bash
-cargo test --workspace
+cargo install cargo-nextest --locked   # once
+
+cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo nextest run --workspace          # --profile unit or --profile integration for one tier
 
 cd ui
 pnpm exec tsc -b
 pnpm lint
 pnpm build
 ```
+
+CI runs all of this on every pull request, plus the extension, the visual tests and a Docker build.
+[docs/TESTING.md](./docs/TESTING.md) has the test tiers, the CI job names and how to add a required
+check.
 
 ## API types and OpenAPI
 
