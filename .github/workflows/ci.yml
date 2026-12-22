@@ -3,11 +3,26 @@ name: CI
 # Every PR and every push to main runs everything. No path filters on purpose: a path-skipped
 # required check stays pending forever. Every job here is a required check on main; a new job
 # must be added to branch protection too (docs/TESTING.md).
+#
+# The release candidate workflow (release.yml) calls this file, so a release runs the very same
+# jobs. Called, `github.event_name` and `github.ref` are the caller's: `publish-nightly` only runs
+# for a push to main and never in a release run. A called run uses the full UI flows matrix
+# (`flows_mode: release`) and audits every lockfile (`full_audit`).
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      flows_mode:
+        description: normal (Chromium at 1440) or release (Chromium and Firefox, four widths)
+        type: string
+        default: normal
+      full_audit:
+        description: Audit every lockfile instead of only the ones the change touched
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -156,9 +171,11 @@ jobs:
   # from the same buildx cache as docker-build.
   system:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.flows_mode == 'release' && 60 || 20 }}
     env:
       LIMA_IMAGE: lima:ci
+      # Read by ui/playwright.flows.config.ts.
+      FLOWS_MODE: ${{ inputs.flows_mode || 'normal' }}
       LIMA_URL: http://127.0.0.1:6767
       # The first password of the admin in the container the flows run against.
       LIMA_ADMIN_PASSWORD: flows-first-password
@@ -186,7 +203,11 @@ jobs:
           cache-dependency-path: ui/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: ui
-      - run: pnpm exec playwright install --with-deps chromium
+      - name: Install the flows' browsers
+        run: |
+          browsers=chromium
+          [ "$FLOWS_MODE" = release ] && browsers="chromium firefox"
+          pnpm exec playwright install --with-deps $browsers
         working-directory: ui
 
       - name: Start the server for the flows
@@ -218,11 +239,41 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Known-vulnerable dependencies (docs/TESTING.md). It always runs, with no path filter: a skipped
+  # required check blocks merges. On a PR or a push it looks inside the job at whether a lockfile
+  # changed and passes at once when none did; a release candidate (and a manual run) audits all.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-audit
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Audit
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          FULL_AUDIT: ${{ inputs.full_audit }}
+        run: |
+          since=""
+          # On a PR the checkout is the merge commit, whose first parent is the base branch.
+          [ "$EVENT" = pull_request ] && since=HEAD^1
+          [ "$EVENT" = push ] && since="$PUSH_BEFORE"
+          [ "$FULL_AUDIT" = true ] && since=""
+          if [ -n "$since" ]; then scripts/ci/audit.sh --since "$since"; else scripts/ci/audit.sh; fi
+
   # main only: publish `nightly` and `sha-<short>` once the whole run is green. The Extension and
   # Visual regression workflows are separate workflows, so they are waited for explicitly.
   publish-nightly:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, docker-build, system]
+    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, docker-build, system, audit]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

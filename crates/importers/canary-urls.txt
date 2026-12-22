@@ -1,0 +1,6 @@
+# Models the live canary imports (crates/importers/examples/canary.rs): small, popular and stable
+# public pages on each site. One URL per line; blank lines and `#` comments are ignored.
+https://www.printables.com/model/3161-3d-benchy
+https://makerworld.com/en/models/20000
+# Thingiverse needs an app token (LIMA_THINGIVERSE_TOKEN); without one this line is skipped.
+https://www.thingiverse.com/thing:763622

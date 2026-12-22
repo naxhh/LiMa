@@ -1,0 +1,29 @@
+# cargo-audit configuration (the `audit` job in CI and the release candidate run `cargo audit`).
+#
+# An advisory that is not fixed yet is ignored HERE, with the reason, never in a workflow. Every
+# entry needs its advisory id and a comment that says why it does not apply or what blocks the fix,
+# and is removed as soon as the fix is available.
+[advisories]
+ignore = [
+  # libsqlite3-sys 0.30 bundles a SQLite older than 3.54 that can return uninitialised page-cache
+  # memory when a crafted database file is opened together with a `-wal` file of a different page
+  # size. The attack is local and needs the victim to open the attacker's files; Lima only opens its
+  # own database. The fix is libsqlite3-sys >= 0.39, which needs sqlx 0.9 (not released yet).
+  "RUSTSEC-2026-0459",
+
+  # rsa 0.9 (Marvin attack, no patched 0.9 release). It is only a lockfile entry: sqlx-macros-core
+  # lists sqlx-mysql, but Lima builds sqlx with the sqlite feature only, so rsa is never compiled
+  # (`cargo tree --target all -i rsa` prints nothing).
+  "RUSTSEC-2023-0071",
+
+  # zip 3.0.0 is a build dependency of utoipa-swagger-ui 9: its build script unpacks the Swagger UI
+  # bundle that ships inside the crate. The input is trusted and nothing of it is linked into the
+  # binary. The fixed zip is only used by utoipa-swagger-ui 10, which needs utoipa 6 (a major
+  # upgrade of the whole API layer). The six advisories below are all about extracting untrusted zips.
+  "RUSTSEC-2026-0548", # ZipStreamReader extracts entries under other names
+  "RUSTSEC-2026-0429", # extract aborts on a symlink entry
+  "RUSTSEC-2026-0369", # extract applies Unix permissions through links
+  "RUSTSEC-2026-0545", # AES entries returned without checking the authentication code
+  "RUSTSEC-2026-0368", # extract creates symlinks with attacker-controlled targets
+  "RUSTSEC-2026-0367", # SUID/SGID bits preserved on extraction
+]

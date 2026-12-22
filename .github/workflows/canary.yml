@@ -1,0 +1,47 @@
+name: Canary
+
+# Imports a few real public models from Printables, MakerWorld and Thingiverse and checks the parsed
+# result still has the essential fields (crates/importers/examples/canary.rs, models in
+# crates/importers/canary-urls.txt). It talks to the real sites, so it never runs on pull requests
+# and is not a required check. Manual runs fail when a site changed; inside a release candidate
+# (`report_only`) a failure is a warning in the summary and never turns the release red.
+#
+# Thingiverse needs an app token: set the optional repository secret THINGIVERSE_TOKEN. Without it
+# the Thingiverse model is skipped, and the summary says so.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      report_only:
+        description: Report failures as warnings instead of failing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Import the canary models
+        env:
+          LIMA_THINGIVERSE_TOKEN: ${{ secrets.THINGIVERSE_TOKEN }}
+          REPORT_ONLY: ${{ inputs.report_only }}
+        run: |
+          status=0
+          cargo run -q -p lima-importers --example canary >"$RUNNER_TEMP/canary.md" || status=$?
+          cat "$RUNNER_TEMP/canary.md"
+          cat "$RUNNER_TEMP/canary.md" >>"$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            if [ "$REPORT_ONLY" = true ]; then
+              echo "::warning::Importer canary failed (exit $status): a third-party site may have changed. Report only, the release is not blocked."
+              echo "> **Canary failed.** Report only: the release is not blocked." >>"$GITHUB_STEP_SUMMARY"
+            else
+              exit "$status"
+            fi
+          fi
