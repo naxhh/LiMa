@@ -33,6 +33,7 @@ export type MockOptions = Partial<
     | "backups"
     | "bambuStatus"
     | "me"
+    | "users"
   >
 > & {
   /** `/api/auth/me` answers 401, so the app shows the login screen. */
@@ -51,6 +52,7 @@ function json(route: Route, body: unknown, status = 200) {
 function resolve(pathname: string, f: Fixtures): unknown {
   // Exact paths first: a project id could otherwise look like `/projects/ids`.
   if (pathname === "/api/auth/me") return f.me;
+  if (pathname === "/api/users") return { items: f.users };
   if (pathname === "/api/stats") return f.stats;
   if (pathname === "/api/projects/ids") return { ids: f.projects.map((p) => p.id), truncated: false };
   if (pathname === "/api/projects") return { items: f.projects, next_cursor: null };
