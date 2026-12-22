@@ -66,12 +66,16 @@ export function CollectionJobView({ base, jobId, onClose, onSettled }: { base: s
       footer={
         <>
           <div className="sum" />
-          <button className="btn" onClick={() => void onClose()}>Close</button>
-          <button className="btn primary" onClick={() => openTab(open)}>Open collection</button>
+          <button className={`btn ${job.collection_removed ? 'primary' : ''}`} onClick={() => void onClose()}>Close</button>
+          {!job.collection_removed && <button className="btn primary" onClick={() => openTab(open)}>Open collection</button>}
         </>
       }
     >
-      {job.status === 'complete' ? (
+      {job.collection_removed ? (
+        <Banner tone="err" title="Nothing was imported">
+          {job.error ?? 'None of the models could be imported.'} The empty collection was removed.
+        </Banner>
+      ) : job.status === 'complete' ? (
         <Banner tone={job.failed.length ? 'warn' : 'ok'} title="Collection imported">{summary}.</Banner>
       ) : (
         <Banner tone="err" title={job.error_code === 'bambu_login_required' ? 'Bambu login needed' : 'The import stopped'}>

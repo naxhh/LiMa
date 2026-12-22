@@ -54,20 +54,36 @@ LiMa can import a single model or a whole collection from:
 Use **New → Import from URL** and paste the page address. LiMa previews the name, description,
 tags, images and files before downloading anything. Imported models become normal projects, and
 models already in your library (matched by their source URL) are linked instead of downloaded
-twice.
+twice. The dialog also points to the browser extension.
 
 For collections, LiMa creates a collection and imports the models you tick. With **Keep in
 sync** on, it checks the collection again later: models added upstream are imported, models
 removed upstream go to the trash (or only leave the collection if they were already in your
 library), and models you unticked or deleted are never brought back. The check runs every
 `LIMA_COLLECTION_SYNC_HOURS` hours (default 12), or right away from **Sync → Sync collections**.
+If a new collection ends up empty because every model failed, LiMa deletes it again.
 
-Two integrations need credentials:
+Some sites need credentials:
 
 - **Thingiverse** needs an app token in `LIMA_THINGIVERSE_TOKEN`. Create one at
   <https://www.thingiverse.com/apps/create>.
 - **MakerWorld** downloads may need a Bambu account. Sign in from the import dialog or paste the
   `token` cookie from makerworld.com.
+- **Printables** files need a Printables login, which the browser extension sends for you (see
+  below).
+
+### Importing from the browser
+
+The [browser extension](./extension/README.md) (Chrome and Firefox) sends the model or collection page
+you are looking at to your LiMa. It offers a popup with the same preview, a **Send to LiMa** button on the
+model page, a right-click menu on links, and a notification when an import ends. It also offers **Update
+existing project** for models you already have. Download the zips from the
+[extension releases](https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true) and see its README
+to install them. It needs a LiMa that reports the `printables_token_header` feature in `/api/health`.
+
+The extension is also the way to download **Printables** files: Printables only gives them to signed-in
+users, so the extension reads your printables.com login from your browser and sends it along. LiMa's own
+import dialog can fetch Printables previews and images, but not the files.
 
 ## Run it with Docker
 

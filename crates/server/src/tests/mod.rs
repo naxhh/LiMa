@@ -2,6 +2,7 @@
 //! Nothing runs in the background (no watcher, backups or schedulers).
 
 mod delivery;
+mod collection_cleanup;
 mod duplicates;
 mod import_lookup;
 mod library;

@@ -134,7 +134,7 @@ Every response carries `Tus-Resumable: 1.0.0`. The largest upload is
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/imports/preview` | Read a model page (`{url}`): name, description, tags, images, files. Downloads nothing |
-| POST | `/imports` | Create the project now and download the chosen `file_ids` (+ images) in the background. `401 bambu_login_required` when a MakerWorld download has no working Bambu token. The Bambu token is read from the `X-Bambu-Token` header (the browser extension sends it), else from the login cookie. The same applies to the other import routes and `/integrations/bambu/status`. Printables files need a signed-in user too (it refuses anonymous downloads): send the `auth.access_token` cookie value in `X-Printables-Token`; without it the job fails with `printables_login_required`. Collection imports don't take it yet |
+| POST | `/imports` | Create the project now and download the chosen `file_ids` (+ images) in the background. `401 bambu_login_required` when a MakerWorld download has no working Bambu token. The Bambu token is read from the `X-Bambu-Token` header (the browser extension sends it), else from the login cookie. The same applies to the other import routes and `/integrations/bambu/status`. Printables files need a signed-in user too (it refuses anonymous downloads): send the `auth.access_token` cookie value in `X-Printables-Token`; without it the job fails with `printables_login_required`. Collection imports take it the same way (first import and manual sync; scheduled syncs have none) |
 | POST | `/imports/lookup` | `{urls}` (max 200) → one entry per link: `kind` (`model`, `collection`, `unsupported`), `source`, `source_id`, and the library's `project` or `collection` for it when it has one. Matches on the model id, so a renamed model or another language prefix still matches. Fetches nothing from the sites |
 | GET | `/imports/{job_id}` | Import progress (`downloading`, `importing`, `complete`, `failed`). A failed import removes its project. Jobs live in memory for an hour after they finish |
 | GET | `/integrations/bambu/status` | Whether this browser's Bambu token works |
@@ -178,7 +178,9 @@ Printables (`printables.com/@<user>/collections/<id>`), MakerWorld
 With `keep_in_sync`, models added upstream are imported and models removed upstream are
 deleted to the trash (or only taken out of the collection when they were already in the
 library); unticked models and projects you delete are never imported again. MakerWorld
-stores the Bambu token on the server for background syncs.
+stores the Bambu token on the server for background syncs. A new collection whose first
+import leaves it with no projects (every model failed) is deleted again, and the job says so
+with `collection_removed: true`.
 
 | Method | Path | Purpose |
 |--------|------|---------|
