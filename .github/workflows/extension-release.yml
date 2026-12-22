@@ -1,7 +1,9 @@
 name: Extension release
 
 # Tag `extension-v<version>` (matching extension/package.json) to publish the Chrome and Firefox
-# zips on a GitHub release. The Firefox zip is unsigned: see extension/README.md to sign it.
+# zips on a GitHub release. With the AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets set, the
+# Firefox build is also signed by Mozilla (unlisted) and published as an installable .xpi, with
+# the updates.json Firefox uses to find new versions.
 on:
   push:
     tags: ["extension-v*"]
@@ -12,6 +14,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
     defaults:
       run:
         working-directory: extension
@@ -37,7 +42,28 @@ jobs:
           fi
       - run: pnpm zip
       - run: pnpm zip:firefox
+      - name: Sign the Firefox build with Mozilla (unlisted)
+        if: env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npx --yes web-ext@8 sign --channel=unlisted --source-dir=.output/firefox-mv3 \
+            --artifacts-dir=.output/signed --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"
+          mv .output/signed/*.xpi ".output/lima-extension-${version}-firefox.xpi"
+          cat > .output/updates.json <<EOF
+          {"addons":{"lima-importer@lima.local":{"updates":[{"version":"${version}","update_link":"https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/lima-extension-${version}-firefox.xpi"}]}}}
+          EOF
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" .output/*.zip --title "Lima extension ${GITHUB_REF_NAME#extension-v}" --generate-notes
+        run: |
+          files=$(ls .output/*.zip .output/*.xpi 2>/dev/null)
+          gh release create "${GITHUB_REF_NAME}" $files --title "Lima extension ${GITHUB_REF_NAME#extension-v}" --generate-notes
+      - name: Point Firefox's update check at this release
+        if: hashFiles('extension/.output/updates.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view extension-updates >/dev/null 2>&1 || gh release create extension-updates \
+            --title "Extension update manifest" --prerelease \
+            --notes "Firefox reads updates.json from here to find new versions of the Lima extension. Do not delete."
+          gh release upload extension-updates .output/updates.json --clobber
