@@ -15,7 +15,7 @@
     "lint": "eslint .",
     "lint:firefox": "wxt build -b firefox --mv3 && node scripts/lint-firefox.mjs",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ${LIMA_URL:-http://localhost:6767}/openapi.json -o src/gen/openapi.ts",
+    "gen:api": "openapi-typescript ${OPENAPI_JSON:-../docs/openapi.json} -o src/gen/openapi.ts",
     "postinstall": "wxt prepare"
   },
   "dependencies": {

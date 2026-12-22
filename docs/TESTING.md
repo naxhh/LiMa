@@ -22,7 +22,7 @@ yet is marked **planned, phase Pn**.
 | Backend integration | yes | yes | yes | exists |
 | Backend system (built image as a process) | optional | yes | yes | planned, phase P4 |
 | Backend upgrade (old data into the new image) | - | - | yes | planned, phase P6 |
-| Contract (API vs OpenAPI vs UI types) | yes | yes | yes | planned, phase P2 |
+| Contract (API vs OpenAPI vs UI types) | yes | yes | yes | exists |
 | UI static (tsc, eslint) | yes | yes | yes | exists |
 | UI unit and component | yes | yes | yes | exists |
 | UI visual | optional | Chromium 1440 + 390 | Chromium + Firefox at 390, 768, 1024, 1440 | exists |
@@ -74,6 +74,23 @@ Dev never retries. CI uses the `ci-unit` and `ci-integration` profiles (they inh
 passes is **flaky**: it does not turn the PR red, but it is listed under "Flaky tests" in the job
 summary of `backend-unit` or `backend-integration`. Treat that list as a to-do: fix the test or
 quarantine it. JUnit XML is uploaded as an artifact of each job.
+
+## Contract
+
+`docs/openapi.json` is a committed snapshot of the server's OpenAPI document, and the UI and
+extension API types (`src/gen/openapi.ts`) are generated from it. Two checks keep the chain honest
+without a running server or a login:
+
+- The `tests::openapi::snapshot_matches_the_server` test (integration tier) fails when the server's
+  document differs from the snapshot.
+- The `contract` job regenerates both TypeScript files from the snapshot and fails if they changed.
+
+After any API change, regenerate everything with one command:
+
+```bash
+UPDATE_OPENAPI=1 cargo test -p lima-server openapi::snapshot_matches_the_server \
+  && (cd ui && pnpm gen:api) && (cd extension && pnpm gen:api)
+```
 
 ## UI and extension
 
@@ -156,6 +173,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `backend-integration` | `ci.yml` | nextest profile `ci-integration` |
 | `ui-static` | `ci.yml` | `pnpm install --frozen-lockfile`, `pnpm exec tsc -b`, `pnpm lint` in `ui/` |
 | `ui-unit` | `ci.yml` | `pnpm test` in `ui/`: unit and component tests |
+| `contract` | `ci.yml` | `pnpm gen:api` in `ui/` and `extension/` from `docs/openapi.json`, then `git diff --exit-code` on the two generated files |
 | `docker-build` | `ci.yml` | Builds the image without pushing |
 | `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |

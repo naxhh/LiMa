@@ -91,21 +91,23 @@ check.
 
 ## API types and OpenAPI
 
-The UI's API types are generated from the running server. The document needs a session, so
-sign in with curl as an admin, save it, and point the generator at the file:
+The server's OpenAPI document is committed as `docs/openapi.json`, and the API types in
+`ui/src/gen/openapi.ts` and `extension/src/gen/openapi.ts` are generated from it. After any change to
+a route or to an API type, regenerate all three (no running server or login needed):
 
 ```bash
-curl -c /tmp/lima.jar -H 'Origin: http://localhost:6767' -H 'content-type: application/json' \
-  -d '{"username":"admin","password":"..."}' http://localhost:6767/api/auth/login
-curl -b /tmp/lima.jar -o /tmp/lima-openapi.json http://localhost:6767/openapi.json
-cd ui
-pnpm gen:api   # reads /tmp/lima-openapi.json, or $OPENAPI_JSON
+UPDATE_OPENAPI=1 cargo test -p lima-server openapi::snapshot_matches_the_server
+(cd ui && pnpm gen:api)
+(cd extension && pnpm gen:api)
 ```
 
-A new data folder prints the admin password in the log (or set `LIMA_ADMIN_PASSWORD` for local
-runs); it must be changed before the API answers, so sign in once in the UI first.
+Commit the three results. CI fails if the snapshot differs from the server (`backend-integration`) or
+if a generated file differs from the snapshot (`contract`).
 
-The OpenAPI document is also served at `/openapi.json` and browsable at `/docs` (signed in as an admin).
+`pnpm gen:api` reads `docs/openapi.json` by default; set `OPENAPI_JSON` to a file or a URL to read
+another document. The document is served at `/openapi.json` for a signed-in admin.
+
+It is browsable at `/docs` (signed in as an admin).
 
 Every API route needs a role. Add a new route to one of the three groups in `crates/server/src/app.rs` (anyone signed in, members, admins) and to the table in `crates/server/src/tests/roles.rs`; the test fails for a route that is missing there.
 

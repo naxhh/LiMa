@@ -9,6 +9,7 @@ mod delivery;
 mod duplicates;
 mod import_lookup;
 mod library;
+mod openapi;
 mod preview;
 mod projects;
 mod roles;
