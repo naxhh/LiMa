@@ -17,8 +17,8 @@ pnpm test:visual:local             # quick loop on this host, not authoritative
 
 | Mode | When it runs | Engines | Widths | Tests | Baselines |
 |---|---|---|---|---|---|
-| `normal` (default) | every PR and push to `main` | Chromium | 1440, 390 | 33 | 28 |
-| `release` | tags `v*`, or manual dispatch | Chromium, Firefox | 1440, 1024, 768, 390 | 114 | 104 |
+| `normal` (default) | every PR and push to `main` | Chromium | 1440, 390 | 34 | 28 |
+| `release` | tags `v*`, or manual dispatch | Chromium, Firefox | 1440, 1024, 768, 390 | 116 | 104 |
 
 `VISUAL_MODE=release` switches [playwright.config.ts](../playwright.config.ts);
 the workflow sets it from the tag. Release baselines are committed, so the extra

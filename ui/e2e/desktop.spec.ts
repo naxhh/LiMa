@@ -1,5 +1,6 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { users } from "./fixtures";
 import { expectScreenshots, visit } from "./helpers";
 
 /**
@@ -30,4 +31,60 @@ test("dialog: create project", async ({ page }) => {
 test("login screen", async ({ page }) => {
   await visit(page, "/", { theme: "light", mock: { signedOut: true }, ready: "text=Sign in" });
   await expectScreenshots(page, "login.png", { fullPage: false });
+});
+
+test("users: the temporary password dialog is readable and can't be dismissed by accident", async ({ page }) => {
+  await visit(page, "/admin/users", { theme: "dark", ready: "text=marta" });
+  // The suite runs with reduced motion; the real dialog animates, and that is the path users hit.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.route("**/api/users", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify({ user: { ...users[3], id: "user-new", username: "newbie" }, temporary_password: "tmp-pass-for-newbie" }),
+        })
+      : route.fallback(),
+  );
+
+  await page.getByRole("button", { name: "New user" }).click();
+  await page.getByLabel("Username").fill("newbie");
+  // Record the most overlays ever mounted at once, frame by frame, through the whole swap.
+  await page.evaluate(() => {
+    const w = window as unknown as { __maxOverlays: number };
+    w.__maxOverlays = 0;
+    const tick = () => {
+      w.__maxOverlays = Math.max(w.__maxOverlays, document.querySelectorAll("[data-slot=dialog-overlay]").length);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  await page.getByRole("button", { name: "Create user" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "newbie can sign in" });
+  const password = dialog.getByLabel("Temporary password");
+  await expect(password).toHaveValue("tmp-pass-for-newbie");
+  // One dialog, one overlay, at every moment: a second blurred overlay would sit over the password.
+  await expect(page.locator("[data-slot=dialog-content]")).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as { __maxOverlays: number }).__maxOverlays)).toBe(1);
+  // Nothing is painted above the password field.
+  const onTop = () =>
+    password.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+    });
+  expect(await onTop()).toBe(true);
+  await page.waitForTimeout(600);
+  await expect(page.locator("[data-slot=dialog-overlay]")).toHaveCount(1);
+  expect(await onTop()).toBe(true);
+
+  // The one-time password survives Escape and a click outside.
+  await page.keyboard.press("Escape");
+  await page.mouse.click(5, 5);
+  await expect(dialog).toBeVisible();
+  await expect(password).toHaveValue("tmp-pass-for-newbie");
+  await expect(dialog.getByRole("button", { name: "Close" })).toHaveCount(0);
+
+  await dialog.getByRole("button", { name: "I’ve saved it" }).click();
+  await expect(page.locator("[data-slot=dialog-overlay]")).toHaveCount(0);
 });
