@@ -15,11 +15,17 @@ import { CollectionsPage } from "@/pages/collections";
 import { CollectionDetailPage } from "@/pages/collection-detail";
 import { ProfilePage } from "@/pages/profile";
 import { AdminUsersPage } from "@/pages/admin-users";
+import { firstAdminSection } from "@/lib/admin";
 import { useCan, type Capability } from "@/lib/auth";
 
 /** Sends users who lack the capability back to the library (the server refuses them too). */
 function Require({ capability, children }: { capability: Capability; children: ReactNode }) {
   return useCan()(capability) ? children : <Navigate to="/" replace />;
+}
+
+/** `/admin` opens the first tool the role may use; viewers have none. */
+function AdminIndex() {
+  return <Navigate to={firstAdminSection(useCan()) ?? "/"} replace />;
 }
 
 function App() {
@@ -35,7 +41,7 @@ function App() {
             <Route path="/collections" element={<CollectionsPage />} />
             <Route path="/collections/:collectionId" element={<CollectionDetailPage />} />
             <Route path="/profile" element={<ProfilePage />} />
-            <Route path="/admin" element={<Navigate to="/admin/sync" replace />} />
+            <Route path="/admin" element={<AdminIndex />} />
             <Route path="/admin/sync" element={<Require capability="admin"><AdminSyncPage /></Require>} />
             <Route path="/admin/sync/:runId" element={<Require capability="admin"><AdminSyncPage /></Require>} />
             <Route path="/admin/sync/collections/:runId" element={<Require capability="admin"><AdminSyncPage /></Require>} />

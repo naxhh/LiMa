@@ -12,7 +12,6 @@ import { timeAgo } from "@/lib/format";
 import { RUNNING_POLL_MS, useSyncStatus } from "@/lib/sync";
 import { PageBody, PageHero, MicroLabel } from "@/components/layout";
 import { BackupsBox } from "@/components/backups-box";
-import { AccountCard } from "@/components/account-card";
 import { AdminNav } from "@/components/admin-nav";
 import { adminIndex } from "@/lib/admin";
 
@@ -179,7 +178,6 @@ export function AdminSyncPage() {
             <BackupsBox />
           </div>
           <aside className="flex min-w-0 flex-[1_1_340px] flex-col gap-5">
-            <AccountCard />
             {statusQ.data ? <WatcherCard watcher={statusQ.data.watcher} /> : null}
             <RunsList selectedId={collectionRunId ?? runId} live={running} />
           </aside>
