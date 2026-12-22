@@ -2,7 +2,7 @@
 //! shaded render of the mesh (STL, OBJ, 3MF). Blocking: call through `spawn_blocking`.
 
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::ops::Range;
 use std::path::Path;
 
@@ -106,40 +106,38 @@ fn mesh_3mf(source: &Path) -> Result<Vec<Tri>, String> {
     let parts: Vec<String> = entry_names(&zip).into_iter().filter(|n| n.to_ascii_lowercase().ends_with(".model")).collect();
     let mut tris = Vec::new();
     for part in parts {
-        let mut xml = String::new();
-        zip.by_name(&part)
-            .map_err(|e| e.to_string())?
-            .take(MAX_RENDER_BYTES * 4)
-            .read_to_string(&mut xml)
-            .map_err(|e| e.to_string())?;
-        parse_3mf_model(&xml, &mut tris);
+        let xml = zip.by_name(&part).map_err(|e| e.to_string())?.take(MAX_RENDER_BYTES * 4);
+        parse_3mf_model(BufReader::with_capacity(64 * 1024, xml), &mut tris).map_err(|e| e.to_string())?;
     }
     Ok(tris)
 }
 
 /// Reads `<vertex x y z>` and `<triangle v1 v2 v3>` elements. Vertex indices are per `<mesh>`.
-fn parse_3mf_model(xml: &str, tris: &mut Vec<Tri>) {
+/// Goes tag by tag: the whole XML can be hundreds of MB, so it is never held in memory.
+fn parse_3mf_model(mut xml: impl BufRead, tris: &mut Vec<Tri>) -> std::io::Result<()> {
     let mut vertices: Vec<[f32; 3]> = Vec::new();
     let mut base = 0usize;
-    let mut rest = xml;
-    while let Some(start) = rest.find('<') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('>') else { break };
-        let tag = &after[..end];
-        rest = &after[end + 1..];
+    let mut chunk = Vec::new();
+    loop {
+        chunk.clear();
+        xml.read_until(b'>', &mut chunk)?;
+        // Without a closing '>' this is the end of the file.
+        let Some(text) = chunk.strip_suffix(b">") else { return Ok(()) };
+        let text = str::from_utf8(text).map_err(std::io::Error::other)?;
+        let Some((_, tag)) = text.split_once('<') else { continue };
         let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
         let local = name.rsplit(':').next().unwrap_or(name);
         match local {
             "mesh" => base = vertices.len(),
             "vertex" => {
-                if let (Some(x), Some(y), Some(z)) = (attr_f32(tag, "x"), attr_f32(tag, "y"), attr_f32(tag, "z")) {
+                if let [Some(x), Some(y), Some(z)] = attrs_f32(tag, ["x", "y", "z"]) {
                     vertices.push([x, y, z]);
                 }
             }
             "triangle" => {
-                let idx = |k| attr_f32(tag, k).map(|v| base + v as usize);
-                if let (Some(a), Some(b), Some(c)) = (idx("v1"), idx("v2"), idx("v3"))
-                    && let (Some(a), Some(b), Some(c)) = (vertices.get(a), vertices.get(b), vertices.get(c))
+                let vertex = |v: f32| vertices.get(base + v as usize);
+                if let [Some(a), Some(b), Some(c)] = attrs_f32(tag, ["v1", "v2", "v3"])
+                    && let (Some(a), Some(b), Some(c)) = (vertex(a), vertex(b), vertex(c))
                 {
                     tris.push([*a, *b, *c]);
                 }
@@ -149,24 +147,21 @@ fn parse_3mf_model(xml: &str, tris: &mut Vec<Tri>) {
     }
 }
 
-fn attr_f32(tag: &str, key: &str) -> Option<f32> {
-    let mut search = tag;
-    while let Some(pos) = search.find(key) {
-        let before_ok = pos == 0 || search.as_bytes()[pos - 1].is_ascii_whitespace();
-        let after = search[pos + key.len()..].trim_start();
-        if before_ok
-            && let Some(after) = after.strip_prefix('=')
-        {
-            let after = after.trim_start();
-            let quote = after.chars().next()?;
-            if quote == '"' || quote == '\'' {
-                let value = &after[1..];
-                return value[..value.find(quote)?].trim().parse().ok();
-            }
+/// The numeric values of three attributes, read in one pass because big files have millions of tags.
+fn attrs_f32(tag: &str, keys: [&str; 3]) -> [Option<f32>; 3] {
+    let mut values = [None; 3];
+    let mut rest = tag;
+    while let Some((before, after)) = rest.split_once('=') {
+        rest = after.trim_start();
+        let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+        let Some((value, tail)) = rest[1..].split_once(quote) else { break };
+        rest = tail;
+        let name = before.split_whitespace().next_back();
+        if let Some(i) = keys.iter().position(|key| Some(*key) == name) {
+            values[i] = value.trim().parse().ok();
         }
-        search = &search[pos + key.len()..];
     }
-    None
+    values
 }
 
 // ---------- STL / OBJ ----------
@@ -480,6 +475,20 @@ mod tests {
     }
 
     #[test]
+    fn parses_loose_3mf_xml_and_skips_malformed_tags() {
+        let model = br#"<mesh><vertex x="0" y="0" z="0"/>
+            <m:vertex z = '0' data-x="9" y ="0"
+                x= " 10 " />
+            <vertex x="1" y="1"/><vertex x="1" y=1 z="1"/><vertex x="1" y="1" z="1/><vertex x="a" y="1" z="1"/><vertex x=/><vertex/><>
+            <vertex note="a = b" x="0" y="1e1" z="0"/>
+            <triangle pid="1" v3="2" v1="0" v2="1"/><triangle v1="0" v2="1" v3="99"/><triangle v1="0" v2="1"/></mesh>
+            <mesh><vertex x="5" y="5" z="5"/><triangle v1="0" v2="0" v3="0"/></mesh><triangle v1="0" v2="0" v3="0""#;
+        let mut tris = Vec::new();
+        parse_3mf_model(&model[..], &mut tris).unwrap();
+        assert_eq!(tris, vec![[[0., 0., 0.], [10., 0., 0.], [0., 10., 0.]], [[5.; 3]; 3]]);
+    }
+
+    #[test]
     fn prefers_embedded_3mf_thumbnail_else_renders_the_mesh() {
         let dir = tmp();
         let mut png = Vec::new();
@@ -499,7 +508,7 @@ mod tests {
         let mesh_only = dir.join("cad.3mf");
         write_3mf(&mesh_only, &[("3D/3dmodel.model", model)]);
         let mut tris = Vec::new();
-        parse_3mf_model(std::str::from_utf8(model).unwrap(), &mut tris);
+        parse_3mf_model(&model[..], &mut tris).unwrap();
         assert_eq!(tris.len(), 4, "attributes in any order and quote style");
         assert!(coverage(&preview(&mesh_only).unwrap()) > 0.05);
 
