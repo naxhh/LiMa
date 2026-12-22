@@ -9,6 +9,7 @@ pub mod password;
 pub mod roles;
 pub mod session;
 pub mod throttle;
+pub mod token;
 
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
@@ -71,8 +72,10 @@ pub struct CurrentUser {
     pub email: Option<String>,
     pub role: Role,
     pub must_change_password: bool,
-    /// The session making this request (the hash of its cookie token).
+    /// The session making this request (the hash of its cookie token); empty for an API token.
     pub session_id: String,
+    /// The API token making this request, when it signed in with one.
+    pub token_id: Option<String>,
 }
 
 impl CurrentUser {
@@ -80,6 +83,16 @@ impl CurrentUser {
     /// rest): 403 `insufficient_role` unless the user has at least `min`.
     pub fn require(&self, min: Role) -> Result<(), ApiErrorResponse> {
         if self.role.at_least(min) { Ok(()) } else { Err(roles::insufficient_role(min)) }
+    }
+
+    /// Tokens manage the account's credentials only from a browser session: a leaked token
+    /// can't mint new ones. 403 `session_required` for a request made with a token.
+    pub fn require_session(&self) -> Result<(), ApiErrorResponse> {
+        if self.token_id.is_none() {
+            Ok(())
+        } else {
+            Err(ApiErrorResponse::new(StatusCode::FORBIDDEN, "session_required", "Sign in to LiMa in the browser to manage API tokens"))
+        }
     }
 
     /// Background jobs belong to the user who started them; admins see all. A job with no

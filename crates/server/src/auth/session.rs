@@ -28,7 +28,7 @@ pub fn token_id(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
-fn format(t: OffsetDateTime) -> String {
+pub fn format(t: OffsetDateTime) -> String {
     t.format(&Rfc3339).unwrap()
 }
 
@@ -81,6 +81,7 @@ pub fn current_user(row: UserRow, session_id: String) -> CurrentUser {
         role: Role::from_db(&row.role),
         must_change_password: row.must_change_password,
         session_id,
+        token_id: None,
     }
 }
 

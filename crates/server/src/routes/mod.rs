@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod tokens;
 pub mod users;
 pub mod health;
 pub mod project;

@@ -14,6 +14,9 @@ use crate::auth::Role::{self, Admin, Member, Viewer};
 /// added here too (`every_route_is_in_the_table` fails otherwise).
 const ROUTES: &[(&str, &str, Role)] = &[
     // Anyone signed in: browse, search, download, stats and the user's own favourites.
+    ("GET", "/api/tokens", Viewer), // your own API tokens, from a browser session: see tests/tokens.rs
+    ("POST", "/api/tokens", Viewer),
+    ("DELETE", "/api/tokens/{token_id}", Viewer), // yours; admins can revoke any
     ("GET", "/api/stats", Viewer),
     ("GET", "/api/projects", Viewer),
     ("GET", "/api/projects/ids", Viewer),
@@ -80,6 +83,7 @@ const ROUTES: &[(&str, &str, Role)] = &[
     ("POST", "/api/users", Admin),
     ("PATCH", "/api/users/{user_id}", Admin),
     ("POST", "/api/users/{user_id}/revoke-sessions", Admin),
+    ("GET", "/api/users/{user_id}/tokens", Admin),
     ("GET", "/api/metadata/export", Admin),
     ("POST", "/api/metadata/restore", Admin),
     ("GET", "/api/metadata/backups", Admin),
