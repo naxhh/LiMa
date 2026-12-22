@@ -124,6 +124,7 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
         .flatten()
         .map(|(name, owner)| (name, Some(owner)))
         .unwrap_or_default();
+    let owner_id = owner.map(str::to_string).or(collection_owner);
     if let Err(e) = db::create_run(state.db.pool(), &id, &source.collection_id, &name, &source.source, reason, &now_rfc3339()).await {
         tracing::warn!("Could not record the collection sync run: {e}");
     }
@@ -148,14 +149,14 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
             current: None,
             error: None,
             error_code: None,
-            owner_id: owner.map(str::to_string).or(collection_owner),
+            owner_id: owner_id.clone(),
             finished_at: None,
         },
     );
     drop(jobs);
     let (state, job_id) = (state.clone(), id.clone());
     tokio::spawn(async move {
-        let result = run(&state, &source, &job_id, selected, bambu_token).await;
+        let result = run(&state, &source, &job_id, selected, bambu_token, owner_id.as_deref()).await;
         let now = now_rfc3339();
         let error = result.as_ref().err().map(|e| e.message.clone());
         if let Err(e) = db::set_result(state.db.pool(), &source.id, &now, error.as_deref()).await {
@@ -224,7 +225,8 @@ async fn add_to_collection(state: &AppState, collection_id: &str, project_id: &s
     }
 }
 
-async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<HashSet<String>>, bambu_token: Option<String>) -> Result<(), RunError> {
+/// `user_id` is who the run acts as: the user who started it, else the collection's owner.
+async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<HashSet<String>>, bambu_token: Option<String>, user_id: Option<&str>) -> Result<(), RunError> {
     let pool = state.db.pool();
     let source = parse_source(&s.source).ok_or_else(|| RunError::new("unsupported", format!("Unknown source {}", s.source)))?;
     let remote = fetch(state, source, &s.source_id).await?;
@@ -280,7 +282,7 @@ async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<Has
             } else {
                 None
             };
-            import_model_now(state, model, files, token).await
+            import_model_now(state, model, files, token, user_id).await
         }
         .await;
 
@@ -328,7 +330,7 @@ async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<Has
     for item in known.values().filter(|i| !present.contains(i.model_id.as_str())) {
         if let Some(pid) = &item.project_id {
             if item.imported {
-                remove_project(state, pid).await;
+                remove_project(state, pid, user_id).await;
             } else if let Err(e) = lima_db::queries::collections::remove_project(pool, &s.collection_id, pid, &now_rfc3339()).await {
                 tracing::warn!("Could not take {pid} out of collection {}: {e:?}", s.collection_id);
             }
@@ -340,9 +342,9 @@ async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<Has
 }
 
 /// Deletes a project this collection imported: to the trash when it's on.
-async fn remove_project(state: &AppState, project_id: &str) {
+async fn remove_project(state: &AppState, project_id: &str, user_id: Option<&str>) {
     let result = if state.trash_days > 0 {
-        crate::trash::trash_project(state, project_id).await.map(|_| ()).map_err(|e| format!("{e:?}"))
+        crate::trash::trash_project(state, project_id, user_id).await.map(|_| ()).map_err(|e| format!("{e:?}"))
     } else {
         lima_db::queries::projects_delete::delete_project(state.db.pool(), &state.paths, project_id).await.map_err(|e| format!("{e:?}"))
     };

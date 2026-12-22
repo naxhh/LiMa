@@ -22,6 +22,8 @@ pub struct TrashItem {
     pub expires_at: String,
     /// Set when this is one file (relative to `folder_path`) rather than a whole project.
     pub file_path: Option<String>,
+    /// Username of the user who moved it to the trash; null when unknown (older items).
+    pub deleted_by: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -76,6 +78,7 @@ pub async fn list_trash(State(state): State<AppState>) -> Result<Json<ListTrashR
                 size_bytes: r.size_bytes,
                 trashed_at: r.trashed_at,
                 file_path: r.file_path,
+                deleted_by: r.deleted_by_name,
             })
             .collect(),
     }))

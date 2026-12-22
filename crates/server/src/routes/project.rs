@@ -107,6 +107,8 @@ pub struct ProjectListItem {
     pub is_favourite: bool,
     /// Asset whose thumbnail stands in for the cover when there's no image (a model preview).
     pub preview_id: Option<String>,
+    /// Username of the user who created the project through the API; null for projects found on disk and older ones.
+    pub created_by: Option<String>,
 }
 
 pub(crate) async fn with_summaries(state: &AppState, viewer: &Viewer, projects: Vec<ProjectRow>) -> Result<Vec<ProjectListItem>, ApiErrorResponse> {
@@ -129,6 +131,7 @@ pub(crate) async fn with_summaries(state: &AppState, viewer: &Viewer, projects: 
                 collections: s.collections.into_iter().map(|c| ProjectCollectionResponse { id: c.id, name: c.name }).collect(),
                 is_favourite: s.is_favourite,
                 preview_id: s.preview_model_id,
+                created_by: s.created_by,
             }
         })
         .collect())

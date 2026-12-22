@@ -321,7 +321,7 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
 
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
-        None => (create_import_project(&state, &model, &body).await?.id, true),
+        None => (create_import_project(&state, &model, &body, &user.id).await?.id, true),
     };
     let cover_name = chosen_cover(&images, body.cover_index);
     let job_id = start_job(&state, &user.id, &project_id, images.len() + files.len());
@@ -377,7 +377,7 @@ async fn resume_import(state: AppState, user: &CurrentUser, body: StartImportReq
     };
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
-        None => (create_import_project(&state, &model, &body).await?.id, true),
+        None => (create_import_project(&state, &model, &body, &user.id).await?.id, true),
     };
     let update_description = requested_description(&body, &model);
     let update_tags = requested_tags(&body, &model);
@@ -462,6 +462,7 @@ async fn create_import_project(
     state: &AppState,
     model: &RemoteModel,
     body: &StartImportRequest,
+    created_by: &str,
 ) -> Result<lima_db::queries::projects_create::CreatedProject, Response> {
     let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&model.name).to_string();
     if name.is_empty() {
@@ -482,6 +483,7 @@ async fn create_import_project(
         &description,
         None,
         &tags,
+        Some(created_by),
         &now,
     )
     .await
@@ -621,12 +623,14 @@ enum ImportOutcome {
 
 /// Imports one model into a new project right away (no job): creates the project under a
 /// free name, downloads `files` and the images, and imports them. Used by collection
-/// imports. On failure nothing is left behind. Returns the project id.
+/// imports; `created_by` is the user the sync runs for. On failure nothing is left behind.
+/// Returns the project id.
 pub(crate) async fn import_model_now(
     state: &AppState,
     model: RemoteModel,
     files: Vec<RemoteFile>,
     bambu_token: Option<String>,
+    created_by: Option<&str>,
 ) -> Result<String, ModelImportError> {
     let now = now_rfc3339();
     let tags: Vec<String> = model.tags.iter().filter_map(|t| lima_domain::models::tag::normalize_tag_name(t)).collect();
@@ -638,7 +642,7 @@ pub(crate) async fn import_model_now(
         if folder.is_empty() || state.paths.project_dir(&folder).exists() {
             continue;
         }
-        match lima_db::queries::projects_create::create_project(state.db.pool(), &state.paths, &name, &folder, &model.description, None, &tags, &now).await {
+        match lima_db::queries::projects_create::create_project(state.db.pool(), &state.paths, &name, &folder, &model.description, None, &tags, created_by, &now).await {
             Ok(p) => {
                 project = Some(p);
                 break;
