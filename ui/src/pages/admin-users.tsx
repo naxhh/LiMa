@@ -1,8 +1,9 @@
 import * as React from "react";
-import { Check, ChevronDown, Copy, LogOut, Plus, UserCheck, UserX } from "lucide-react";
+import { Check, ChevronDown, Copy, LogOut, MoreHorizontal, Plus, UserCheck, UserX } from "lucide-react";
 import { toast } from "sonner";
 
 import { useAuthUser, type Role } from "@/lib/auth";
+import { copyText } from "@/lib/clipboard";
 import { timeAgo } from "@/lib/format";
 import { apiErrorMessage } from "@/lib/tags";
 import { ROLES, useUserActions, useUsers, type CreatedUser, type UserSummary } from "@/lib/users";
@@ -10,13 +11,27 @@ import { adminIndex } from "@/lib/admin";
 import { cn } from "@/lib/utils";
 import { AdminNav } from "@/components/admin-nav";
 import { Field } from "@/components/auth-screens";
-import { PageBody, PageHero } from "@/components/layout";
+import { MicroLabel, PageBody, PageHero } from "@/components/layout";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 
 const roleLabel = (role: Role) => ROLES.find((r) => r.role === role)?.label ?? role;
+
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+
+/** Desktop columns: person, role, status, last seen, actions. Below `md` each row stacks. */
+const COLUMNS = "md:grid md:grid-cols-[minmax(0,1.6fr)_8rem_7.5rem_minmax(0,1fr)_2rem] md:gap-x-4";
+
+type Confirm = { kind: "revoke" | "disable"; user: UserSummary };
 
 export function AdminUsersPage() {
   const me = useAuthUser();
@@ -24,6 +39,7 @@ export function AdminUsersPage() {
   const actions = useUserActions();
   const [creating, setCreating] = React.useState(false);
   const [created, setCreated] = React.useState<CreatedUser | null>(null);
+  const [confirm, setConfirm] = React.useState<Confirm | null>(null);
   const users = usersQ.data ?? [];
 
   /** Runs one user action and reports how it went. */
@@ -35,14 +51,27 @@ export function AdminUsersPage() {
     }
   };
 
+  const setRole = (u: UserSummary, role: Role) =>
+    run(async () => (await actions.update(u.id, { role }), `${u.username} is now ${roleLabel(role).toLowerCase()}`), "Couldn’t change the role");
+  const setDisabled = (u: UserSummary, disabled: boolean) =>
+    run(
+      async () => (await actions.update(u.id, { disabled }), disabled ? `${u.username} is disabled and signed out` : `${u.username} can sign in again`),
+      disabled ? "Couldn’t disable" : "Couldn’t enable",
+    );
+  const revoke = (u: UserSummary) =>
+    run(async () => {
+      const n = await actions.revokeSessions(u.id);
+      return n === 1 ? "Signed out 1 session" : `Signed out ${n} sessions`;
+    }, "Couldn’t sign out");
+
+  const admins = users.filter((u) => u.role === "admin" && !u.disabled).length;
+  const subtitle = usersQ.data
+    ? `${users.length} ${users.length === 1 ? "user" : "users"} · ${admins} active ${admins === 1 ? "admin" : "admins"} · accounts are disabled, never deleted`
+    : "Who can sign in, and what each person can do · accounts are disabled, never deleted";
+
   return (
     <div>
-      <PageHero
-        index={adminIndex("/admin/users")}
-        label="Users"
-        title="Users"
-        subtitle="Who can sign in, and what each person can do · accounts are disabled, never deleted"
-      />
+      <PageHero index={adminIndex("/admin/users")} label="Users" title="Users" subtitle={subtitle} />
       <PageBody className="flex flex-col gap-6 pt-7 pb-16">
         <AdminNav
           actions={
@@ -52,27 +81,43 @@ export function AdminUsersPage() {
             </Button>
           }
         />
-        {usersQ.isError ? <div className="text-sm text-destructive">{apiErrorMessage(usersQ.error)}</div> : null}
         <section aria-label="Users" className="overflow-hidden rounded-xl border bg-card">
-          <ul>
-            {users.map((u) => (
-              <UserRow
-                key={u.id}
-                user={u}
-                isMe={u.id === me.id}
-                onRole={(role) => run(async () => (await actions.update(u.id, { role }), `${u.username} is now ${roleLabel(role).toLowerCase()}`), "Couldn’t change the role")}
-                onDisabled={(disabled) =>
-                  run(async () => (await actions.update(u.id, { disabled }), disabled ? `${u.username} is disabled and signed out` : `${u.username} can sign in again`), disabled ? "Couldn’t disable" : "Couldn’t enable")
-                }
-                onRevoke={() =>
-                  run(async () => {
-                    const n = await actions.revokeSessions(u.id);
-                    return n === 1 ? "Signed out 1 session" : `Signed out ${n} sessions`;
-                  }, "Couldn’t sign out")
-                }
-              />
-            ))}
-          </ul>
+          <div className={cn("hidden border-b bg-muted/40 px-4.5 py-2.5", COLUMNS)}>
+            <MicroLabel>User</MicroLabel>
+            <MicroLabel>Role</MicroLabel>
+            <MicroLabel>Status</MicroLabel>
+            <MicroLabel>Last seen</MicroLabel>
+            <span className="sr-only">Actions</span>
+          </div>
+          {usersQ.isLoading ? (
+            <div aria-busy className="divide-y">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-[72px] animate-pulse bg-muted/30" />
+              ))}
+            </div>
+          ) : usersQ.isError ? (
+            <div role="alert" className="flex flex-col items-start gap-3 p-5 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-destructive">Couldn’t load the users: {apiErrorMessage(usersQ.error)}</span>
+              <Button variant="outline" size="sm" onClick={() => void usersQ.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : users.length === 0 ? (
+            <div className="bg-dots flex items-center justify-center p-10 text-sm text-muted-foreground">No users yet. Create the first one.</div>
+          ) : (
+            <ul>
+              {users.map((u) => (
+                <UserRow
+                  key={u.id}
+                  user={u}
+                  isMe={u.id === me.id}
+                  onRole={(role) => void setRole(u, role)}
+                  onEnable={() => void setDisabled(u, false)}
+                  onConfirm={(kind) => setConfirm({ kind, user: u })}
+                />
+              ))}
+            </ul>
+          )}
         </section>
       </PageBody>
 
@@ -86,75 +131,146 @@ export function AdminUsersPage() {
         }}
       />
       <TemporaryPasswordDialog created={created} onClose={() => setCreated(null)} />
+      <ConfirmDialog
+        confirm={confirm}
+        isMe={confirm?.user.id === me.id}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => {
+          if (!confirm) return;
+          setConfirm(null);
+          void (confirm.kind === "revoke" ? revoke(confirm.user) : setDisabled(confirm.user, true));
+        }}
+      />
     </div>
   );
+}
+
+function StatusBadge({ user: u }: { user: UserSummary }) {
+  if (u.disabled) return <Badge variant="destructive" title="Can't sign in">Disabled</Badge>;
+  if (u.must_change_password) return <Badge variant="warn" title="Has a temporary password and must choose their own at first sign in">Pending</Badge>;
+  return <Badge variant="success">Active</Badge>;
 }
 
 function UserRow({
   user: u,
   isMe,
   onRole,
-  onDisabled,
-  onRevoke,
+  onEnable,
+  onConfirm,
 }: {
   user: UserSummary;
   isMe: boolean;
   onRole: (role: Role) => void;
-  onDisabled: (disabled: boolean) => void;
-  onRevoke: () => void;
+  onEnable: () => void;
+  onConfirm: (kind: Confirm["kind"]) => void;
 }) {
+  const canRevoke = u.active_sessions > 0 && !(isMe && u.active_sessions <= 1);
   return (
-    <li className="flex flex-wrap items-center gap-3 border-b px-4.5 py-3 last:border-b-0">
-      <div className="min-w-0 basis-full sm:flex-1 sm:basis-auto">
+    <li className={cn("flex flex-wrap items-center gap-x-3 gap-y-2.5 border-b px-4.5 py-3.5 last:border-b-0", COLUMNS)}>
+      <div className="min-w-0 flex-1 md:col-start-1 md:row-start-1">
         <div className={cn("flex min-w-0 items-center gap-2 font-mono text-sm", u.disabled && "text-muted-foreground line-through")}>
           <span className="truncate">{u.username}</span>
-          {isMe ? <span className="rounded-full border border-input px-1.5 py-px font-mono text-[10px] text-muted-foreground no-underline">you</span> : null}
+          {isMe ? <Badge variant="outline" className="no-underline">you</Badge> : null}
         </div>
-        <div className="font-mono text-[11px] text-dim">
-          {u.disabled
-            ? "disabled"
-            : u.must_change_password
-              ? "must choose a password at first sign in"
-              : u.last_seen_at
-                ? `last seen ${timeAgo(u.last_seen_at)}`
-                : "not signed in"}
-          {u.active_sessions > 0 ? ` · ${u.active_sessions} session${u.active_sessions === 1 ? "" : "s"}` : ""}
-        </div>
+        <div className="mt-0.5 font-mono text-[11px] text-dim">added {formatDate(u.created_at)}</div>
       </div>
-      <div className="ml-auto flex flex-wrap items-center gap-2">
+      <div className="shrink-0 md:col-start-5 md:row-start-1 md:justify-self-end">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" disabled={isMe} aria-label={`Role of ${u.username}`} title={isMe ? "Ask another admin to change your role" : undefined}>
-              {roleLabel(u.role)}
-              <ChevronDown />
+            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${u.username}`}>
+              <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {ROLES.map((r) => (
-              <DropdownMenuItem key={r.role} onClick={() => r.role !== u.role && onRole(r.role)}>
-                {r.role === u.role ? <Check /> : <span className="size-4" />}
-                {r.label}
+            <DropdownMenuItem disabled={!canRevoke} onSelect={() => onConfirm("revoke")}>
+              <LogOut />
+              {isMe ? "Sign out other sessions" : "Sign out everywhere"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {u.disabled ? (
+              <DropdownMenuItem onSelect={onEnable}>
+                <UserCheck />
+                Enable
               </DropdownMenuItem>
-            ))}
+            ) : (
+              <DropdownMenuItem variant="destructive" disabled={isMe} onSelect={() => onConfirm("disable")}>
+                <UserX />
+                Disable
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant="ghost" size="sm" onClick={onRevoke} disabled={u.active_sessions === 0 || (isMe && u.active_sessions <= 1)} title={isMe ? "Signs out your other sessions" : undefined}>
-          <LogOut />
-          Sign out everywhere
-        </Button>
-        {u.disabled ? (
-          <Button variant="outline" size="sm" onClick={() => onDisabled(false)}>
-            <UserCheck />
-            Enable
-          </Button>
-        ) : (
-          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={isMe} onClick={() => onDisabled(true)} title={isMe ? "Ask another admin to disable you" : undefined}>
-            <UserX />
-            Disable
-          </Button>
-        )}
+      </div>
+      <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-2 md:contents">
+        <div className="md:col-start-2 md:row-start-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" disabled={isMe} aria-label={`Role of ${u.username}`} title={isMe ? "Ask another admin to change your role" : undefined}>
+                {roleLabel(u.role)}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {ROLES.map((r) => (
+                <DropdownMenuItem key={r.role} onSelect={() => r.role !== u.role && onRole(r.role)}>
+                  {r.role === u.role ? <Check /> : <span className="size-4" />}
+                  {r.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <div className="md:col-start-3 md:row-start-1">
+          <StatusBadge user={u} />
+        </div>
+        <div className="min-w-0 font-mono text-xs text-muted-foreground md:col-start-4 md:row-start-1">
+          <span className="md:hidden">last seen </span>
+          {u.last_seen_at ? timeAgo(u.last_seen_at) : "never"}
+          <span className="block text-[11px] text-dim md:mt-0.5">
+            {u.active_sessions} {u.active_sessions === 1 ? "session" : "sessions"}
+          </span>
+        </div>
       </div>
     </li>
+  );
+}
+
+function ConfirmDialog({
+  confirm,
+  isMe,
+  onClose,
+  onConfirm,
+}: {
+  confirm: Confirm | null;
+  isMe: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const c = confirm;
+  const revoke = c?.kind === "revoke";
+  return (
+    <Dialog open={confirm !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{revoke ? (isMe ? "Sign out your other sessions?" : `Sign out ${c?.user.username} everywhere?`) : `Disable ${c?.user.username}?`}</DialogTitle>
+          <DialogDescription>
+            {revoke
+              ? isMe
+                ? "Every other browser and device where you are signed in will have to sign in again. This one stays signed in."
+                : "Every browser and device where they are signed in will have to sign in again. They can sign in right away with their password."
+              : "They are signed out now and can’t sign in until you enable the account again. Their projects and collections stay."}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={onConfirm}>
+            {revoke ? "Sign out" : "Disable"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -243,14 +359,11 @@ function TemporaryPasswordDialog({ created, onClose }: { created: CreatedUser | 
   React.useEffect(() => setCopied(false), [created]);
 
   const copy = async () => {
-    const input = inputRef.current;
-    if (!created || !input) return;
-    try {
-      await navigator.clipboard.writeText(created.temporary_password);
+    if (!created) return;
+    if (await copyText(created.temporary_password, inputRef.current)) {
       setCopied(true);
-    } catch {
-      // Clipboard access needs HTTPS; select the text so Ctrl+C works.
-      input.select();
+    } else {
+      // The text is selected already; the browser just won't let the page copy it.
       toast("Press Ctrl+C to copy");
     }
   };
@@ -264,13 +377,22 @@ function TemporaryPasswordDialog({ created, onClose }: { created: CreatedUser | 
             This temporary password is shown only once. Send it to them; they must choose their own password at first sign in.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex gap-2">
-          <Input ref={inputRef} readOnly aria-label="Temporary password" value={created?.temporary_password ?? ""} className="font-mono" onFocus={(e) => e.currentTarget.select()} />
-          <Button type="button" variant="outline" onClick={() => void copy()}>
-            {copied ? <Check /> : <Copy />}
-            {copied ? "Copied" : "Copy"}
-          </Button>
-        </div>
+        <Field id="temporary-password" label="Temporary password">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              id="temporary-password"
+              ref={inputRef}
+              readOnly
+              value={created?.temporary_password ?? ""}
+              className="font-mono"
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <Button type="button" variant="outline" onClick={() => void copy()}>
+              {copied ? <Check /> : <Copy />}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </div>
+        </Field>
         <DialogFooter>
           <Button onClick={onClose}>I’ve saved it</Button>
         </DialogFooter>

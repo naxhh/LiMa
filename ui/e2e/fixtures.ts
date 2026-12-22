@@ -360,3 +360,22 @@ export const me: S["UserResponse"] = {
   role: "admin",
   must_change_password: false,
 };
+
+const user = (u: Pick<S["UserSummaryResponse"], "id" | "username" | "role"> & Partial<S["UserSummaryResponse"]>): S["UserSummaryResponse"] => ({
+  email: null,
+  disabled: false,
+  must_change_password: false,
+  active_sessions: 0,
+  last_seen_at: null,
+  created_at: "2025-11-01T08:00:00.000Z",
+  ...u,
+});
+
+/** What the Users page lists: every status the page can show. */
+export const users: S["UserSummaryResponse"][] = [
+  user({ id: "user-admin", username: "admin", role: "admin", active_sessions: 2, last_seen_at: "2026-01-01T11:58:00.000Z" }),
+  user({ id: "user-ana", username: "ana", role: "member", active_sessions: 1, last_seen_at: "2025-12-31T18:30:00.000Z", created_at: "2025-11-12T10:00:00.000Z" }),
+  user({ id: "user-luis", username: "luis", role: "viewer", last_seen_at: "2025-12-20T09:15:00.000Z", created_at: "2025-11-20T10:00:00.000Z" }),
+  user({ id: "user-marta", username: "marta", role: "member", must_change_password: true, created_at: "2025-12-31T16:00:00.000Z" }),
+  user({ id: "user-pablo", username: "pablo", role: "member", disabled: true, last_seen_at: "2025-12-02T14:00:00.000Z", created_at: "2025-11-15T10:00:00.000Z" }),
+];

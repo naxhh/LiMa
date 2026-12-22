@@ -1,6 +1,6 @@
 import { test } from "@playwright/test";
 
-import { stats } from "./fixtures";
+import { me, stats } from "./fixtures";
 import { expectScreenshots, visit } from "./helpers";
 
 /**
@@ -52,4 +52,26 @@ test("admin: trash", async ({ page }) => {
 test("admin: duplicates", async ({ page }) => {
   await visit(page, "/admin/duplicates", { theme: "light", ready: "text=Bambu spool holder" });
   await expectScreenshots(page, "admin-duplicates.png");
+});
+
+test("admin: users", async ({ page }) => {
+  await visit(page, "/admin/users", { theme: "light", ready: "text=marta" });
+  await expectScreenshots(page, "admin-users.png");
+});
+
+test("profile", async ({ page }) => {
+  await visit(page, "/profile", { theme: "light", ready: "text=Change password" });
+  await expectScreenshots(page, "profile.png");
+});
+
+test("user menu: admin", async ({ page }) => {
+  await visit(page, "/", { theme: "light", ready: libraryReady });
+  await page.getByRole("button", { name: /Account menu/ }).click();
+  await page.getByRole("menu").waitFor();
+  await expectScreenshots(page, "user-menu.png", { fullPage: false });
+});
+
+test("member: tools", async ({ page }) => {
+  await visit(page, "/admin/trash", { theme: "dark", mock: { me: { ...me, id: "user-ana", username: "ana", role: "member" } }, ready: "text=Spool holder v1" });
+  await expectScreenshots(page, "member-tools.png");
 });

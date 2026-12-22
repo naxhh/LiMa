@@ -169,7 +169,7 @@ Sign-in attempts are throttled per username and address; behind a proxy the addr
 
 ## Users and roles
 
-Admins manage people on the **Users** page (`/admin/users`), linked from the Profile page (click your name on Admin > Sync). A new user gets a random
+Everyone has an account menu next to the **+ New** button (profile, light and dark theme, sign out); the **Profile** page also changes your password. Admins manage people on the **Users** tab of the Admin area (`/admin/users`, also in the account menu). A new user gets a random
 temporary password, shown to the admin once; they choose their own at first sign in. Users are
 never deleted, only disabled, which signs them out at once. The last active admin can't be
 disabled or demoted, and an admin can't disable or demote themselves.
@@ -189,7 +189,7 @@ disabled or demoted, and an admin can't disable or demote themselves.
 
 Roles are checked on the server for every request, and read from the database each time: a role
 change or a disabled account applies to sessions that are already open. The web UI hides what a
-role can't do. Imports and syncs started in the UI can only be followed by the user who started
+role can't do: viewers have no **+ New** menu, and members get a **Tools** entry (trash and duplicates) where admins have **Admin**. Imports and syncs started in the UI can only be followed by the user who started
 them (and admins).
 
 ### Collections and favourites

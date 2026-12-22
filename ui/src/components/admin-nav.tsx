@@ -1,7 +1,7 @@
 import * as React from "react";
 import { NavLink, useLocation } from "react-router-dom";
 
-import { ADMIN_SECTIONS, USERS_SECTION } from "@/lib/admin";
+import { ADMIN_SECTIONS } from "@/lib/admin";
 import { useCan } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
@@ -16,15 +16,22 @@ export function AdminNav({
   actions?: React.ReactNode;
 }) {
   const can = useCan();
-  const onUsersPage = useLocation().pathname === USERS_SECTION.to;
-  const sections = [...ADMIN_SECTIONS, ...(onUsersPage ? [USERS_SECTION] : [])].filter((s) => can(s.capability));
+  const sections = ADMIN_SECTIONS.filter((s) => can(s.capability));
+  const strip = React.useRef<HTMLDivElement>(null);
+  const { pathname } = useLocation();
+  // On a phone the strip scrolls sideways: keep the current tab in view.
+  React.useEffect(() => {
+    const el = strip.current;
+    const tab = el?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (el && tab) el.scrollLeft = Math.max(0, tab.offsetLeft - (el.clientWidth - tab.offsetWidth) / 2);
+  }, [pathname]);
   const counts: Record<string, number | undefined> = {
     "/admin/trash": trashCount,
     "/admin/duplicates": duplicatesCount,
   };
   return (
     <nav aria-label="Admin" className="flex flex-wrap items-end border-b">
-      <div className="-mb-px flex min-w-0 flex-1 basis-full gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:basis-auto">
+      <div ref={strip} className="relative -mb-px flex min-w-0 flex-1 basis-full gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:basis-auto">
         {sections.map((section) => {
           const Icon = section.icon;
           return (

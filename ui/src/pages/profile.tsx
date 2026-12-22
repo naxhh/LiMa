@@ -1,10 +1,11 @@
 import * as React from "react";
-import { Link } from "react-router-dom";
-import { ChevronRight, Copy, Trash2, Users } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { toast } from "sonner";
 
-import { MIN_PASSWORD_LENGTH, useAuthUser, useCan, useChangePassword, useSubmit } from "@/lib/auth";
-import { AccountCard } from "@/components/account-card";
+import { MIN_PASSWORD_LENGTH, useAuthUser, useChangePassword, useLogout, useSubmit } from "@/lib/auth";
+import { ROLES } from "@/lib/users";
+import { RoleBadge } from "@/components/role-badge";
+import { Avatar } from "@/components/user-menu";
 import { Field } from "@/components/auth-screens";
 import { PageBody, PageHero } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -12,41 +13,42 @@ import { Input } from "@/components/ui/input";
 
 /** Your account: who you are, your password, and the way out. */
 export function ProfilePage() {
-  const user = useAuthUser();
-  const can = useCan();
   return (
     <div>
-      <PageHero index="05" label="Profile" title="Profile" subtitle={`Signed in as ${user.username} · ${user.role}`} />
-      <PageBody className="flex flex-col gap-6 pt-7 pb-16">
-        <div className="flex max-w-xl flex-col gap-5">
-          <AccountCard link={false} />
+      <PageHero index="05" label="Profile" title="Profile" subtitle="Your account on this LiMa" />
+      <PageBody className="pt-7 pb-16">
+        <div className="grid max-w-4xl items-start gap-5 md:grid-cols-2">
+          <IdentityCard />
           <ChangePasswordCard />
-          {can("edit") ? (
-            <section aria-labelledby="tools-h" className="flex flex-col gap-1 rounded-xl border bg-card p-4.5">
-              <h2 id="tools-h" className="mb-2 font-display text-[17px] font-semibold">
-                Library tools
-              </h2>
-              <ToolLink to="/admin/trash" icon={<Trash2 className="size-4" />} label="Trash" hint="Restore deleted projects and files" />
-              <ToolLink to="/admin/duplicates" icon={<Copy className="size-4" />} label="Duplicates" hint="Find and clean up copies" />
-              {can("admin") ? <ToolLink to="/admin/users" icon={<Users className="size-4" />} label="Users" hint="Add people, change roles, disable accounts" /> : null}
-            </section>
-          ) : null}
         </div>
       </PageBody>
     </div>
   );
 }
 
-function ToolLink({ to, icon, label, hint }: { to: string; icon: React.ReactNode; label: string; hint: string }) {
+function IdentityCard() {
+  const user = useAuthUser();
+  const logout = useLogout();
+  const hint = ROLES.find((r) => r.role === user.role)?.hint;
   return (
-    <Link to={to} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-secondary/60">
-      <span className="text-muted-foreground">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium">{label}</span>
-        <span className="block text-xs text-muted-foreground">{hint}</span>
-      </span>
-      <ChevronRight className="size-4 text-dim" />
-    </Link>
+    <section aria-labelledby="identity-h" className="flex flex-col gap-5 rounded-xl border bg-card p-4.5 sm:p-5">
+      <div className="flex items-center gap-4">
+        <Avatar username={user.username} className="size-14 text-2xl" />
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <h2 id="identity-h" className="truncate font-mono text-base">
+            {user.username}
+          </h2>
+          <RoleBadge role={user.role} />
+        </div>
+      </div>
+      {hint ? <p className="text-sm text-muted-foreground">{hint}.</p> : null}
+      <div>
+        <Button variant="outline" onClick={() => void logout()}>
+          <LogOut />
+          Sign out
+        </Button>
+      </div>
+    </section>
   );
 }
 
