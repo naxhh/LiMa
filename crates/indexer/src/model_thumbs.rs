@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::Read;
+use std::ops::Range;
 use std::path::Path;
 
 use image::{DynamicImage, Rgb, RgbImage, imageops};
@@ -290,12 +291,9 @@ fn render(tris: &[Tri]) -> Option<RgbImage> {
         let y0 = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
         let y1 = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(hi.saturating_sub(1));
         for y in y0..=y1 {
-            for x in x0..=x1 {
-                let p = [x as f32 + 0.5, y as f32 + 0.5, 0.0];
+            for x in covered([a, b, c], area, y, x0..x1 + 1) {
+                let p = center(x, y);
                 let (w0, w1, w2) = (edge(b, c, p) / area, edge(c, a, p) / area, edge(a, b, p) / area);
-                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
-                    continue;
-                }
                 let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
                 let i = y * wi + x;
                 if z < depth[i] {
@@ -305,7 +303,40 @@ fn render(tris: &[Tri]) -> Option<RgbImage> {
             }
         }
     }
-    Some(imageops::resize(&img, WIDTH, HEIGHT, imageops::FilterType::Triangle))
+    // At an exact 1/SS size this is a plain average of each block, much cheaper than `resize`.
+    Some(imageops::thumbnail(&img, WIDTH, HEIGHT))
+}
+
+/// The pixels of row `y` inside the triangle, looking only at `xs`.
+///
+/// Along a row each edge has the triangle on one side, so it only moves one end of the range.
+/// Searching with the inside test itself keeps the result exact, whatever the rounding.
+fn covered([a, b, c]: Tri, area: f32, y: usize, xs: Range<usize>) -> Range<usize> {
+    let Range { mut start, mut end } = xs;
+    for (from, to) in [(b, c), (c, a), (a, b)] {
+        let inside = |x| edge(from, to, center(x, y)) / area >= 0.0;
+        let inside_is_right = (from[1] - to[1]) / area > 0.0;
+        if inside_is_right {
+            start = first(start..end, inside);
+        } else {
+            end = first(start..end, |x| !inside(x));
+        }
+    }
+    start..end
+}
+
+/// The first `x` where `reached` holds, or the end of the range. Once it holds it must stay true.
+fn first(xs: Range<usize>, reached: impl Fn(usize) -> bool) -> usize {
+    let Range { mut start, mut end } = xs;
+    while start < end {
+        let mid = (start + end) / 2;
+        if reached(mid) { end = mid } else { start = mid + 1 }
+    }
+    start
+}
+
+fn center(x: usize, y: usize) -> [f32; 3] {
+    [x as f32 + 0.5, y as f32 + 0.5, 0.0]
 }
 
 fn edge(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> f32 {
@@ -402,6 +433,41 @@ mod tests {
         assert_eq!(parse_obj(&fs::read_to_string(&obj).unwrap()).len(), 3, "quad fanned into 2 + one negative-index triangle");
         assert!(coverage(&preview(&obj).unwrap()) > 0.05);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn covered_finds_the_same_pixels_as_testing_the_whole_row() {
+        let mut seed = 1u32;
+        let mut random = |max: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32 * max
+        };
+        let mut found = 0;
+        // Width and height of the triangles: tiny, slivers in both directions, large.
+        for (w, h) in [(1.5, 1.5), (300.0, 0.01), (300.0, 2.0), (0.01, 60.0), (2.0, 60.0), (300.0, 60.0)] {
+            for _ in 0..500 {
+                let (x, y) = (random(1700.0), random(1400.0));
+                let [a, b, c] = std::array::from_fn(|_| [x + random(w), y + random(h), 0.0]);
+                for t in [[a, b, c], [a, c, b]] {
+                    let area = edge(t[0], t[1], t[2]);
+                    if area.abs() < 1e-9 {
+                        continue;
+                    }
+                    let (x0, x1) = (x as usize, (x + w) as usize + 2);
+                    for row in y as usize..(y + h) as usize + 2 {
+                        let expected: Vec<usize> = (x0..x1)
+                            .filter(|x| {
+                                let p = center(*x, row);
+                                [(t[1], t[2]), (t[2], t[0]), (t[0], t[1])].iter().all(|(s, e)| edge(*s, *e, p) / area >= 0.0)
+                            })
+                            .collect();
+                        found += expected.len();
+                        assert_eq!(covered(t, area, row, x0..x1).collect::<Vec<_>>(), expected, "row {row} of {t:?}");
+                    }
+                }
+            }
+        }
+        assert!(found > 10_000, "the triangles should cover pixels");
     }
 
     fn write_3mf(path: &Path, files: &[(&str, &[u8])]) {
