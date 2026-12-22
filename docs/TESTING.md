@@ -24,7 +24,7 @@ yet is marked **planned, phase Pn**.
 | Backend upgrade (old data into the new image) | - | - | yes | planned, phase P6 |
 | Contract (API vs OpenAPI vs UI types) | yes | yes | yes | planned, phase P2 |
 | UI static (tsc, eslint) | yes | yes | yes | exists |
-| UI unit and component | yes | yes | yes | planned, phase P3 |
+| UI unit and component | yes | yes | yes | exists |
 | UI visual | optional | Chromium 1440 + 390 | Chromium + Firefox at 390, 768, 1024, 1440 | exists |
 | UI flows against the real image | optional | Chromium | + Firefox and multiple widths | planned, phase P4 |
 | Extension static, unit and component | yes | yes | yes | exists (static, unit) |
@@ -75,6 +75,7 @@ cd ui
 pnpm install
 pnpm exec tsc -b
 pnpm lint
+pnpm test                 # unit and component tests (vitest + jsdom); pnpm test:watch while you work
 pnpm test:visual          # optional, runs the visual suite in the CI Playwright image (see ui/README.md)
 
 cd extension
@@ -82,6 +83,37 @@ pnpm install
 pnpm typecheck
 pnpm test
 ```
+
+## UI unit and component tests
+
+[vitest](https://vitest.dev) with jsdom and Testing Library, configured in `ui/vitest.config.ts`.
+Tests live next to the code as `ui/src/**/*.test.{ts,tsx}` (the Playwright files under `ui/e2e` are
+never picked up). `tsc -b` and `pnpm lint` check them like any other source, and `vite build` does
+not ship them.
+
+- Pure logic in `ui/src/lib` is tested directly. Hooks use `renderHook`.
+- Components are rendered with `renderApp` from `src/test/render.tsx`, which adds the query cache,
+  a router and a signed-in user of the role you pick.
+- The network is mocked at `fetch` only, with `mockApi` from `src/test/api.ts`. A request nobody
+  routed answers 404, so a test notices a call it did not expect.
+- Assert what a user or a caller depends on: what is shown, what request is sent, what a key does.
+  No snapshot tests.
+
+### Component blind spots
+
+jsdom has no layout, no WebGL and no real file system. These cannot be tested at component level
+and are covered somewhere else:
+
+| Not testable at component level | Covered by |
+|---------------------------------|------------|
+| The WebGL model viewer (`model-viewer-canvas.tsx`) | UI flow "3D viewer canvas is non-blank" (planned, P4) |
+| CSS layout, overflow and the responsive nav | `ui/e2e/layout.spec.ts` and the phone-width flow (planned, P4) |
+| The virtualised grid (`react-virtual` needs real measurements) | Visual regression and the library flows (planned, P4) |
+| Real file inputs, the dropzone and tus uploads | The upload flow (planned, P4) |
+| The command palette and shortcuts (focus and key handling in a real browser) | Component test in `search-palette.test.tsx`, plus the keyboard flow (planned, P4) |
+
+The rule: a pull request that adds a component with something jsdom cannot test adds a row to this
+table and a flow that covers it. Mark a flow that does not exist yet "planned" with its phase.
 
 ## CI jobs
 
@@ -93,6 +125,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `backend-unit` | `ci.yml` | nextest profile `ci-unit` |
 | `backend-integration` | `ci.yml` | nextest profile `ci-integration` |
 | `ui-static` | `ci.yml` | `pnpm install --frozen-lockfile`, `pnpm exec tsc -b`, `pnpm lint` in `ui/` |
+| `ui-unit` | `ci.yml` | `pnpm test` in `ui/`: unit and component tests |
 | `docker-build` | `ci.yml` | Builds the image without pushing |
 | `build` | `extension.yml` | Extension typecheck, tests and both zips (the job is named `build`, so that is its check name) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
