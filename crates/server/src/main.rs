@@ -4,6 +4,7 @@ use tokio::net::TcpListener;
 
 mod app;
 mod archive;
+mod auth;
 mod backups;
 mod bundles;
 mod collection_sync;
@@ -30,7 +31,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let db = lima_db::Db::connect(&paths.database_url).await?;
     db.migrate().await?;
+
+    let mut args = env::args().skip(1);
+    if args.next().as_deref() == Some("reset-password") {
+        if let Err(message) = reset_password(&db, args.next()).await {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     lima_db::queries::collections::ensure_favourites(db.pool(), &backups::now()).await?;
+    // LIMA_ADMIN_PASSWORD is only read here, when the admin has no password yet.
+    let configured = env::var("LIMA_ADMIN_PASSWORD").ok().filter(|p| !p.is_empty());
+    auth::bootstrap::log_first_passwords(&auth::bootstrap::ensure_first_passwords(db.pool(), configured.as_deref()).await?);
 
     let settings = state::Settings::from_env();
     let state = state::AppState::new(db, paths, &settings).await?;
@@ -39,8 +53,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr: SocketAddr = format!("0.0.0.0:{server_port}").parse()?;
     tracing::info!("LIMA server started in port {server_port}");
     let listener = TcpListener::bind(addr).await?;
-    axum::serve(listener, app::router(state)).await?;
+    axum::serve(listener, app::router(state).into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
+}
+
+/// `lima-server reset-password <username>`: prints a new random password, once.
+async fn reset_password(db: &lima_db::Db, username: Option<String>) -> Result<(), String> {
+    let Some(username) = username else {
+        return Err("usage: lima-server reset-password <username>".to_string());
+    };
+    match auth::bootstrap::reset_password(db.pool(), &username).await {
+        Ok(password) => {
+            println!("New password for \"{username}\": {password}");
+            println!("It must be changed at the next sign in. All sessions of this user were signed out.");
+            Ok(())
+        }
+        Err(auth::bootstrap::ResetError::UnknownUser) => Err(format!("No user named \"{username}\"")),
+        Err(auth::bootstrap::ResetError::Other(e)) => Err(e),
+    }
 }
 
 /// The watcher, automatic backups, trash purging and collection syncs.

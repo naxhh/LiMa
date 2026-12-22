@@ -7,6 +7,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Arc<Db>,
+    /// Login throttling and what the login handler needs to answer in constant-ish time.
+    pub auth: crate::auth::AuthState,
     pub sync: SyncManager,
     pub paths: Arc<Paths>,
     /// Outgoing HTTP client for URL imports and the Bambu login.
@@ -67,6 +69,7 @@ impl AppState {
         let sync = SyncManager::new(db.pool().clone(), &paths.library, paths.thumbnails()).await?;
         Ok(Self {
             db: Arc::new(db),
+            auth: crate::auth::AuthState::new(),
             sync,
             paths: Arc::new(paths),
             http: lima_importers::client(),

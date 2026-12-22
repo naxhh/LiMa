@@ -8,6 +8,10 @@ use crate::{archive, collection_sync, routes};
 #[openapi(
     paths(
         routes::health::health_check,
+        routes::auth::me,
+        routes::auth::logout,
+        routes::auth::password::login,
+        routes::auth::password::change_password,
         routes::stats::library_stats,
         routes::metadata::export_metadata,
         routes::metadata::restore_upload,
@@ -104,6 +108,10 @@ use crate::{archive, collection_sync, routes};
         routes::import_lookup::LookupItem,
         routes::import_lookup::LookupProject,
         routes::import_lookup::LookupCollection,
+        routes::auth::UserResponse,
+        routes::auth::password::LoginRequest,
+        routes::auth::password::ChangePasswordRequest,
+        crate::auth::Role,
 
         routes::project::ListProjectsResponse,
         routes::project::ProjectListItem,

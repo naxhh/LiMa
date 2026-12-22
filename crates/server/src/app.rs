@@ -16,6 +16,7 @@ use tower_http::{catch_panic::CatchPanicLayer, services::{ServeDir, ServeFile}};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::auth;
 use crate::openapi::ApiDoc;
 use crate::routes;
 use crate::state::AppState;
@@ -25,8 +26,13 @@ pub fn router(state: AppState) -> Router {
     let library_dir = ServeDir::new(&state.paths.library);
     let thumbs_dir = ServeDir::new(state.paths.thumbnails());
 
+    let state_for_auth = state.clone();
     let api = Router::new()
         .route("/health", get(routes::health::health_check))
+        .route("/auth/login", post(routes::auth::password::login))
+        .route("/auth/logout", post(routes::auth::logout))
+        .route("/auth/me", get(routes::auth::me))
+        .route("/auth/change-password", post(routes::auth::password::change_password))
         .route("/stats", get(routes::stats::library_stats))
         .route("/metadata/export", get(routes::metadata::export_metadata))
         .route(
@@ -131,6 +137,7 @@ pub fn router(state: AppState) -> Router {
         .nest_service("/media/library", get_service(library_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
         .nest_service("/media/thumbs", get_service(thumbs_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
         .fallback_service(get_service(ui_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
+        .layer(middleware::from_fn_with_state(state_for_auth, auth::middleware::guard))
         .layer(middleware::from_fn(no_cache_html))
 }
 
