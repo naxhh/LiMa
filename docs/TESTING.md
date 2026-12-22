@@ -30,8 +30,8 @@ yet is marked **planned, phase Pn**.
 | Extension static, unit and component | yes | yes | yes | exists |
 | Extension Chromium integration | optional | yes | yes | exists |
 | Extension visual (popup, options) | optional | Chromium | Chromium | exists |
-| Dependency audit | - | PRs that change a lockfile | rc blocks on it | planned, phase P6 |
-| Live canary (real Printables, MakerWorld...) | - | - | rc report-only, manual dispatch | planned, phase P6 |
+| Dependency audit | - | PRs that change a lockfile | rc blocks on it | exists (`audit`) |
+| Live canary (real Printables, MakerWorld...) | - | - | rc report-only, manual dispatch | exists, see [below](#dependency-audit-and-live-canary) |
 
 Firefox has no integration test: Playwright cannot load Firefox WebExtensions (it has no supported
 way to install one into Firefox). Firefox is covered by `web-ext lint` on the Firefox build in CI,
@@ -257,6 +257,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `extension-integration` | `extension.yml` | Extension Chromium integration and popup/options visual regression, in the pinned Playwright image |
 | `extension-pr-checklist` | `extension.yml` | On a PR that changes `extension/**`, the description must have the login-flow box ticked; passes on everything else (see below) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
+| `audit` | `ci.yml` | Dependency audit of the lockfiles the PR changes (see below); passes at once when it changes none |
 
 ### Extension PR checklist
 
@@ -275,6 +276,24 @@ real MakerWorld or Printables login.
 
 `publish-nightly` (in `ci.yml`) is not a check: on a push to `main` it waits for every job above,
 including the extension and visual runs on that commit, and only then publishes the image.
+
+## Dependency audit and live canary
+
+**Audit** (`scripts/ci/audit.sh`): `cargo audit` for `Cargo.lock` and `pnpm audit --prod` for `ui/` and
+`extension/` (high and critical fail). The `audit` job in `ci.yml` always runs, with no path filter,
+and decides inside the job: on a PR it diffs against the base branch and audits only the lockfiles
+that changed (nothing changed, nothing to audit, it passes); a release candidate and the
+`Dependency audit` workflow (manual) audit everything. An advisory that cannot be fixed yet is
+ignored in [`.cargo/audit.toml`](../.cargo/audit.toml), each with its id and the reason; there is no
+ignore list for pnpm. Run it yourself with `scripts/ci/audit.sh` (needs `cargo install cargo-audit`).
+
+**Canary** (`canary.yml`, manual or called by the release candidate): imports the models listed in
+[`crates/importers/canary-urls.txt`](../crates/importers/canary-urls.txt) from the real sites and checks
+the parsed result has a name, an author, images and files. Run it yourself with
+`cargo run -p lima-importers --example canary`. Thingiverse needs an app token: set the optional
+repository secret `THINGIVERSE_TOKEN` (the example reads `LIMA_THINGIVERSE_TOKEN`); without it that
+model is skipped and the summary says so. Inside a release candidate it only reports: a failure
+is a warning, never a red run.
 
 ## Image tags
 

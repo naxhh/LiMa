@@ -17,4 +17,4 @@ tracing = "0.1.44"
 url = "2"
 
 [dev-dependencies]
-tokio = { version = "1.49.0", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.49.0", features = ["rt-multi-thread", "macros", "time"] }
