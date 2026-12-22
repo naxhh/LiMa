@@ -34,6 +34,7 @@ export type MockOptions = Partial<
     | "bambuStatus"
     | "me"
     | "users"
+    | "createdUser"
   >
 > & {
   /** `/api/auth/me` answers 401, so the app shows the login screen. */
@@ -94,6 +95,9 @@ export async function mockApi(page: Page, overrides: MockOptions = {}) {
     if (signedOut && pathname === "/api/auth/me") {
       return json(route, { error: { code: "unauthenticated", message: "Sign in to continue" } }, 401);
     }
+
+    // The one write the visual tests exercise: creating a user answers with a fixed one.
+    if (route.request().method() === "POST" && pathname === "/api/users") return json(route, data.createdUser, 201);
 
     // Reads only: a mutation in a visual test would be a bug, not a snapshot.
     if (route.request().method() !== "GET") return route.fulfill({ status: 204, body: "" });

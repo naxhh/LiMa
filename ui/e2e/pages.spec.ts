@@ -1,6 +1,6 @@
 import { test } from "@playwright/test";
 
-import { me, stats } from "./fixtures";
+import { collectionsWithOwners, me, stats } from "./fixtures";
 import { expectScreenshots, visit } from "./helpers";
 
 /**
@@ -74,4 +74,16 @@ test("user menu: admin", async ({ page }) => {
 test("member: tools", async ({ page }) => {
   await visit(page, "/admin/trash", { theme: "dark", mock: { me: { ...me, id: "user-ana", username: "ana", role: "member" } }, ready: "text=Spool holder v1" });
   await expectScreenshots(page, "member-tools.png");
+});
+
+const ana = { ...me, id: "user-ana", username: "ana", role: "member" as const };
+
+test("collections: shared by others and private", async ({ page }) => {
+  await visit(page, "/collections", { theme: "light", mock: { me: ana, collections: collectionsWithOwners }, ready: "text=Printer upgrades" });
+  await expectScreenshots(page, "collections-shared-private.png");
+});
+
+test("viewer: library", async ({ page }) => {
+  await visit(page, "/", { theme: "light", mock: { me: { ...me, id: "user-luis", username: "luis", role: "viewer" } }, ready: libraryReady });
+  await expectScreenshots(page, "viewer-library.png");
 });

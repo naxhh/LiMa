@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { users } from "./fixtures";
+import { collectionsWithOwners, me, privateCollectionDetail, users } from "./fixtures";
 import { expectScreenshots, visit } from "./helpers";
 
 /**
@@ -31,6 +31,55 @@ test("dialog: create project", async ({ page }) => {
 test("login screen", async ({ page }) => {
   await visit(page, "/", { theme: "light", mock: { signedOut: true }, ready: "text=Sign in" });
   await expectScreenshots(page, "login.png", { fullPage: false });
+});
+
+test("password change screen", async ({ page }) => {
+  await visit(page, "/", {
+    theme: "light",
+    mock: { me: { ...me, id: "user-marta", username: "marta", role: "member", must_change_password: true } },
+    ready: "text=Choose a new password",
+  });
+  await expectScreenshots(page, "password-change.png", { fullPage: false });
+});
+
+test("dialog: new user", async ({ page }) => {
+  await visit(page, "/admin/users", { theme: "light", ready: "text=marta" });
+  await page.getByRole("button", { name: "New user" }).click();
+  await page.getByRole("dialog", { name: "New user" }).waitFor();
+  await expectScreenshots(page, "dialog-new-user.png", { fullPage: false });
+});
+
+test("dialog: temporary password", async ({ page }) => {
+  await visit(page, "/admin/users", { theme: "light", ready: "text=marta" });
+  await page.getByRole("button", { name: "New user" }).click();
+  await page.getByLabel("Username").fill("newbie");
+  await page.getByRole("button", { name: "Create user" }).click();
+  const dialog = page.getByRole("dialog", { name: "newbie can sign in" });
+  await expect(dialog.getByLabel("Temporary password")).toHaveValue("tmp-pass-for-newbie");
+  await expect(page.locator("[data-slot=dialog-overlay]")).toHaveCount(1);
+  await expectScreenshots(page, "dialog-temporary-password.png", { fullPage: false });
+});
+
+test("dialog: disable user", async ({ page }) => {
+  await visit(page, "/admin/users", { theme: "light", ready: "text=marta" });
+  await page.getByRole("button", { name: "Actions for ana" }).click();
+  await page.getByRole("menuitem", { name: "Disable" }).click();
+  await page.getByRole("dialog", { name: "Disable ana?" }).waitFor();
+  await expectScreenshots(page, "dialog-disable-user.png", { fullPage: false });
+});
+
+test("dialog: collection visibility", async ({ page }) => {
+  const ana = { ...me, id: "user-ana", username: "ana", role: "member" as const };
+  await visit(page, "/collections/col-desk", {
+    theme: "light",
+    mock: { me: ana, collections: collectionsWithOwners, collectionDetail: privateCollectionDetail },
+    ready: "text=Desk toys",
+  });
+  await page.getByRole("button", { name: "Edit" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit collection" });
+  await dialog.waitFor();
+  await expect(dialog.getByRole("radio", { name: /Private/ })).toBeChecked();
+  await expectScreenshots(page, "dialog-collection-visibility.png", { fullPage: false });
 });
 
 test("users: the temporary password dialog is readable and can't be dismissed by accident", async ({ page }) => {
