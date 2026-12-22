@@ -8,8 +8,7 @@ This project is a self-hosted backend service for managing collections of 3D mod
 
 The filesystem is the **source of truth** for binary content, while a SQL database is used as an indexed metadata layer to enable fast search, tagging, collections, and operational visibility.
 
-The project is intentionally **API-first**, with no user authentication or authorization concerns. A UI may be added later, but is explicitly out of scope for the initial phase.
-We may introduce tokens for the API but not in first iterations.
+The project is intentionally **API-first**. Authentication is always on: every route except the web UI shell, `GET /api/health` and `/api/auth/*` needs a session (see `docs/API.md`). Users and roles are tracked in the database; API tokens may come later.
 
 ## Core Goals
 - Provide a robust, well-structured HTTP API for managing 3D model libraries
@@ -20,7 +19,7 @@ We may introduce tokens for the API but not in first iterations.
 - Serve as a learning vehicle for idiomatic, production-quality Rust
 
 ## Non-Goals (Initial Phase)
-- User accounts, authentication, or permissions
+- Single sign-on and API tokens (users, roles and password sign-in are in; see issue #136)
 - Distributed or multi-node operation
 - Real-time collaboration
 - Complex asset processing (e.g., slicing, rendering, CAD inspection)

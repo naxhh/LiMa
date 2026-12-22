@@ -20,4 +20,7 @@ services:
       # LIMA_BACKUP_KEEP: "7"
       # LIMA_COLLECTION_SYNC_HOURS: "12"
       # LIMA_THINGIVERSE_TOKEN: ""
+      # First password of the "admin" user (10+ characters). Read only on the first start;
+      # without it a random one is printed in the log.
+      # LIMA_ADMIN_PASSWORD: ""
     restart: unless-stopped

@@ -35,6 +35,8 @@ feed of Printables, Thingiverse or MakerWorld.
   drop the ones removed upstream, on a schedule or with the Sync button.
 - **Duplicate detection.** Find projects that contain the same models and merge the one you
   want to keep.
+- **Sign-in.** Every request needs a session. The first admin password is printed in the log on
+  first start. See [Signing in](#signing-in).
 - **Trash and backups.** Deleted projects go to a trash folder first. Metadata can be backed up
   and restored from the Sync page.
 - **API first.** A typed HTTP API with Swagger UI at `/docs` and the OpenAPI document at
@@ -116,6 +118,38 @@ All settings are environment variables. The defaults are fine for a first run.
 | `LIMA_TRASH_DAYS` | `30` | Days deleted projects stay in `<library>/.lima-trash/`. `0` makes deletes final. |
 | `LIMA_COLLECTION_SYNC_HOURS` | `12` | Hours between checks of imported collections. `0` only syncs when you press Sync. |
 | `LIMA_THINGIVERSE_TOKEN` | empty | Thingiverse app token, needed for Thingiverse imports. |
+| `LIMA_ADMIN_PASSWORD` | empty | First password of the `admin` user, at least 10 characters. Read only the first time the password is set, never logged. |
+
+## Signing in
+
+LiMa always asks for a login. The first start creates the `admin` user and prints a random
+password **once** in the server log:
+
+```
+LiMa created the account "admin".
+
+  password: ...
+```
+
+Find it with `docker compose logs lima`. You are asked to choose a new password when you sign
+in. To pick the first password yourself, set `LIMA_ADMIN_PASSWORD` (at least 10 characters)
+before the first start; it is used only to set that first password, and is ignored once a
+password exists. You still change it at first sign in.
+
+Lost a password? Run this next to the running server and sign in with the one it prints:
+
+```bash
+docker compose exec lima lima-server reset-password admin
+```
+
+It sets a new random password, signs that user out everywhere and asks for another change at
+the next sign in. Sessions last 30 days after their last use.
+
+**Behind a reverse proxy**, terminate HTTPS there and send `X-Forwarded-Proto` (so the session
+cookie is marked `Secure`) and the original `Host` (or `X-Forwarded-Host`). Requests that
+change data must carry an `Origin` that matches that host, which browsers do on their own.
+Sign-in attempts are throttled per username and address; behind a proxy the address is the last
+`X-Forwarded-For` entry, so make sure the proxy sets it.
 
 ## Metadata backup and restore
 

@@ -2,7 +2,7 @@
 
 Base URL: `/api`  
 All endpoints use JSON unless stated otherwise.  
-No authentication required.
+Every route needs a session cookie, except the ones under `/api/auth` that say otherwise and `GET /health`. See [Authentication](#authentication).
 
 ---
 ## Conventions
@@ -38,7 +38,31 @@ Paginated response envelope:
 
 ### Authentication
 
-Nothing. We may add API tokens in the future from a hard-coded list.
+Auth is always on. Sign in with `POST /auth/login` and send the `lima_session` cookie it sets
+(HttpOnly, `SameSite=Lax`, `Secure` when `X-Forwarded-Proto` is `https`) on every request. Sessions
+are stored server-side and last 30 days after their last use.
+
+- No session: `401` with code `unauthenticated` (plain `401` for `/media/*`).
+- Password change pending: `403` with code `password_change_required` on everything except
+  `/auth/me`, `/auth/logout` and `/auth/change-password`.
+- Requests other than GET, HEAD and OPTIONS must come from this site: an `Origin` header has to
+  match the `Host` (or `X-Forwarded-Host`), else `403` `origin_mismatch`. Without `Origin`
+  they are accepted only when they carry no session cookie. Scripts that use the cookie must
+  send `Origin: <the server's own origin>`.
+- `/media/*`, `/docs` and `/openapi.json` need a session too. The web UI shell and its assets
+  do not.
+
+The first `admin` password is printed in the server log on first start (or taken from
+`LIMA_ADMIN_PASSWORD`); `lima-server reset-password <username>` sets a new one.
+
+### Auth
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/auth/login` | `{ username, password }`: sets the session cookie, returns the user. Usernames are case-insensitive. `401` `invalid_credentials`; `429` `too_many_attempts` (with `Retry-After`) after 5 failures from the same username and address |
+| POST | `/auth/logout` | Ends the session and clears the cookie (`204`) |
+| GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password }`, or `401` |
+| POST | `/auth/change-password` | `{ current_password, new_password }` (10+ characters): clears `must_change_password` and signs out the user's other sessions (`204`) |
 
 ---
 
