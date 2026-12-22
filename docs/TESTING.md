@@ -94,7 +94,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `backend-integration` | `ci.yml` | nextest profile `ci-integration` |
 | `ui-static` | `ci.yml` | `pnpm install --frozen-lockfile`, `pnpm exec tsc -b`, `pnpm lint` in `ui/` |
 | `docker-build` | `ci.yml` | Builds the image without pushing |
-| `build` | `extension.yml` | Extension typecheck, tests and both zips |
+| `build` | `extension.yml` | Extension typecheck, tests and both zips (the job is named `build`, so that is its check name) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
 
 `publish-nightly` (in `ci.yml`) is not a check: on a push to `main` it waits for every job above,
@@ -136,4 +136,7 @@ same change.
 Branch protection on `main` requires a pull request (no approval count), applies to admins, needs
 the branch to be up to date, and forbids force pushes and deletions. The required checks are:
 
-_(filled in once protection is enabled)_
+`backend-static`, `backend-unit`, `backend-integration`, `ui-static`, `docker-build`, `build` (the
+extension) and `visual`.
+
+`publish-nightly` is deliberately not required: it only runs on `main`.
