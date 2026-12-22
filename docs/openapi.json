@@ -4023,7 +4023,10 @@
                 }
               }
             },
-            "description": "Wrong username or password, or the account is disabled"
+            "description": "Wrong username or password, a username over 128 characters, or the account is disabled"
+          },
+          "413": {
+            "description": "Request body over 8 KiB"
           },
           "429": {
             "content": {

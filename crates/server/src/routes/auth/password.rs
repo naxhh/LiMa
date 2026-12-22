@@ -21,6 +21,11 @@ use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
 const AUTH_METHOD: &str = "password";
+/// Longest username the login accepts (accounts are created with at most 32), and the largest
+/// login request body. Without them an anonymous client could store megabytes per request in
+/// the login throttle.
+const MAX_USERNAME_CHARS: usize = 128;
+pub const LOGIN_BODY_LIMIT: usize = 8 * 1024;
 
 #[derive(Deserialize, ToSchema)]
 pub struct LoginRequest {
@@ -57,7 +62,8 @@ fn too_many_attempts(wait: std::time::Duration) -> Response {
     request_body = LoginRequest,
     responses(
         (status = 200, description = "Signed in: the session cookie is set", body = UserResponse),
-        (status = 401, description = "Wrong username or password, or the account is disabled", body = ApiErrorBody),
+        (status = 401, description = "Wrong username or password, a username over 128 characters, or the account is disabled", body = ApiErrorBody),
+        (status = 413, description = "Request body over 8 KiB"),
         (status = 429, description = "Too many failed attempts", body = ApiErrorBody),
     )
 )]
@@ -69,6 +75,14 @@ pub async fn login(
 ) -> Result<Response, ApiErrorResponse> {
     let pool = state.db.pool();
     let username = body.username.trim();
+    if username.chars().count() > MAX_USERNAME_CHARS {
+        // No account has a name this long, and it is never remembered by the throttle. The
+        // dummy hash keeps the time the same as for any other wrong login.
+        if body.password.len() <= password::MAX_BYTES {
+            password::verify_async(body.password, state.auth.dummy_hash.to_string()).await;
+        }
+        return Err(invalid_credentials());
+    }
     if let Some(wait) = state.auth.throttle.locked_for(username, &ip) {
         return Ok(too_many_attempts(wait));
     }

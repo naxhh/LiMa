@@ -99,7 +99,7 @@ the owner of its collection.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/auth/login` | `{ username, password }`: sets the session cookie, returns the user. Usernames are case-insensitive. `401` `invalid_credentials`; `429` `too_many_attempts` (with `Retry-After`) after 5 failures from the same username and address |
+| POST | `/auth/login` | `{ username, password }`: sets the session cookie, returns the user. Usernames are case-insensitive. `401` `invalid_credentials` (also for a username over 128 characters); `413` for a body over 8 KiB; `429` `too_many_attempts` (with `Retry-After`) after 5 failures from the same username and address |
 | POST | `/auth/logout` | Ends the session and clears the cookie (`204`) |
 | GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password }`, or `401` |
 | POST | `/auth/change-password` | `{ current_password, new_password }` (10+ characters): clears `must_change_password` and signs out the user's other sessions (`204`) |

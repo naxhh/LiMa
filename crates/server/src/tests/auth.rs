@@ -314,6 +314,35 @@ async fn repeated_failures_lock_the_username_and_address_out() {
 }
 
 #[tokio::test]
+async fn an_oversized_login_is_refused_and_never_locks_anything() {
+    let app = TestApp::new().await;
+
+    // Over the body limit: refused before it is read.
+    let huge = "x".repeat(64 * 1024);
+    assert_eq!(
+        login(&app, &huge, "wrong-password").await.0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+
+    // Small enough for the body but over the username limit: the same 401 as any wrong login,
+    // any number of times, and it never counts toward a lockout.
+    let long = "x".repeat(129);
+    for _ in 0..10 {
+        let (status, _, body) = login(&app, &long, "wrong-password").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"]["code"], "invalid_credentials");
+    }
+    assert_eq!(login(&app, "admin", ADMIN_PASSWORD).await.0, StatusCode::OK);
+
+    // A username at the limit is still an ordinary wrong login.
+    let edge = "x".repeat(128);
+    assert_eq!(
+        login(&app, &edge, "wrong-password").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
 async fn a_success_clears_the_failures() {
     let app = TestApp::new().await;
     for _ in 0..4 {
