@@ -37,7 +37,8 @@ export function AdminUsersPage() {
   const me = useAuthUser();
   const usersQ = useUsers();
   const actions = useUserActions();
-  const [creating, setCreating] = React.useState(false);
+  // One dialog for the whole flow: the form, then the one-time password, over a single overlay.
+  const [newUserOpen, setNewUserOpen] = React.useState(false);
   const [created, setCreated] = React.useState<CreatedUser | null>(null);
   const [confirm, setConfirm] = React.useState<Confirm | null>(null);
   const users = usersQ.data ?? [];
@@ -75,7 +76,13 @@ export function AdminUsersPage() {
       <PageBody className="flex flex-col gap-6 pt-7 pb-16">
         <AdminNav
           actions={
-            <Button size="sm" onClick={() => setCreating(true)}>
+            <Button
+              size="sm"
+              onClick={() => {
+                setCreated(null);
+                setNewUserOpen(true);
+              }}
+            >
               <Plus strokeWidth={2.4} />
               New user
             </Button>
@@ -122,15 +129,11 @@ export function AdminUsersPage() {
       </PageBody>
 
       <NewUserDialog
-        open={creating}
-        onOpenChange={setCreating}
-        onCreate={async (username, role) => {
-          const result = await actions.create(username, role);
-          setCreating(false);
-          setCreated(result);
-        }}
+        open={newUserOpen}
+        created={created}
+        onClose={() => setNewUserOpen(false)}
+        onCreate={async (username, role) => setCreated(await actions.create(username, role))}
       />
-      <TemporaryPasswordDialog created={created} onClose={() => setCreated(null)} />
       <ConfirmDialog
         confirm={confirm}
         isMe={confirm?.user.id === me.id}
@@ -274,26 +277,42 @@ function ConfirmDialog({
   );
 }
 
+/**
+ * The form and, once the user exists, their one-time password. It is one dialog so that only one
+ * overlay is ever mounted: swapping two dialogs in the same tick left two blurred overlays
+ * stacked while the first faded out, and the password was unreadable.
+ */
 function NewUserDialog({
   open,
-  onOpenChange,
+  created,
+  onClose,
   onCreate,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  created: CreatedUser | null;
+  onClose: () => void;
   onCreate: (username: string, role: Role) => Promise<void>;
 }) {
+  // The password is only in the create response: nothing but its own button closes it.
+  const locked = created !== null;
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && !locked && onClose()}>
+      <DialogContent
+        showCloseButton={!locked}
+        onEscapeKeyDown={(e) => locked && e.preventDefault()}
+        onInteractOutside={(e) => locked && e.preventDefault()}
+      >
+        {created ? <TemporaryPassword created={created} onClose={onClose} /> : <NewUserForm onCancel={onClose} onCreate={onCreate} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NewUserForm({ onCancel, onCreate }: { onCancel: () => void; onCreate: (username: string, role: Role) => Promise<void> }) {
   const [username, setUsername] = React.useState("");
   const [role, setRole] = React.useState<Role>("member");
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (open) {
-      setUsername("");
-      setRole("member");
-      setError(null);
-    }
-  }, [open]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,63 +322,56 @@ function NewUserDialog({
       await onCreate(username.trim(), role);
     } catch (err) {
       setError(apiErrorMessage(err));
-    } finally {
       setPending(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <form className="grid gap-4" onSubmit={submit}>
-          <DialogHeader>
-            <DialogTitle>New user</DialogTitle>
-            <DialogDescription>A temporary password is generated and shown once. They choose their own at first sign in.</DialogDescription>
-          </DialogHeader>
-          <Field id="new-username" label="Username">
-            <Input id="new-username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus />
-            <p className="text-xs text-muted-foreground">3 to 32 characters: letters, digits, dots, dashes and underscores.</p>
-          </Field>
-          <fieldset className="space-y-1.5">
-            <legend className="text-sm font-medium">Role</legend>
-            <div className="grid gap-2">
-              {ROLES.map((r) => (
-                <label
-                  key={r.role}
-                  className={cn("flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm", role === r.role ? "border-signal bg-signal-soft" : "hover:border-line-strong")}
-                >
-                  <input type="radio" name="new-role" className="mt-1 accent-[var(--signal)]" checked={role === r.role} onChange={() => setRole(r.role)} />
-                  <span>
-                    <span className="font-medium">{r.label}</span>
-                    <span className="block text-xs text-muted-foreground">{r.hint}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {error ? <div role="alert" className="text-sm text-destructive">{error}</div> : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={pending || username.trim().length < 3}>
-              {pending ? "Creating…" : "Create user"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <form className="grid gap-4" onSubmit={submit}>
+      <DialogHeader>
+        <DialogTitle>New user</DialogTitle>
+        <DialogDescription>A temporary password is generated and shown once. They choose their own at first sign in.</DialogDescription>
+      </DialogHeader>
+      <Field id="new-username" label="Username">
+        <Input id="new-username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus />
+        <p className="text-xs text-muted-foreground">3 to 32 characters: letters, digits, dots, dashes and underscores.</p>
+      </Field>
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">Role</legend>
+        <div className="grid gap-2">
+          {ROLES.map((r) => (
+            <label
+              key={r.role}
+              className={cn("flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm", role === r.role ? "border-signal bg-signal-soft" : "hover:border-line-strong")}
+            >
+              <input type="radio" name="new-role" className="mt-1 accent-[var(--signal)]" checked={role === r.role} onChange={() => setRole(r.role)} />
+              <span>
+                <span className="font-medium">{r.label}</span>
+                <span className="block text-xs text-muted-foreground">{r.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {error ? <div role="alert" className="text-sm text-destructive">{error}</div> : null}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={pending || username.trim().length < 3}>
+          {pending ? "Creating…" : "Create user"}
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 
 /** The password is only in this response: closing the dialog loses it. */
-function TemporaryPasswordDialog({ created, onClose }: { created: CreatedUser | null; onClose: () => void }) {
+function TemporaryPassword({ created, onClose }: { created: CreatedUser; onClose: () => void }) {
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [copied, setCopied] = React.useState(false);
-  React.useEffect(() => setCopied(false), [created]);
 
   const copy = async () => {
-    if (!created) return;
     if (await copyText(created.temporary_password, inputRef.current)) {
       setCopied(true);
     } else {
@@ -369,34 +381,33 @@ function TemporaryPasswordDialog({ created, onClose }: { created: CreatedUser | 
   };
 
   return (
-    <Dialog open={created !== null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent onInteractOutside={(e) => e.preventDefault()}>
-        <DialogHeader>
-          <DialogTitle>{created ? `${created.user.username} can sign in` : "User created"}</DialogTitle>
-          <DialogDescription>
-            This temporary password is shown only once. Send it to them; they must choose their own password at first sign in.
-          </DialogDescription>
-        </DialogHeader>
-        <Field id="temporary-password" label="Temporary password">
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              id="temporary-password"
-              ref={inputRef}
-              readOnly
-              value={created?.temporary_password ?? ""}
-              className="font-mono"
-              onFocus={(e) => e.currentTarget.select()}
-            />
-            <Button type="button" variant="outline" onClick={() => void copy()}>
-              {copied ? <Check /> : <Copy />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
-          </div>
-        </Field>
-        <DialogFooter>
-          <Button onClick={onClose}>I’ve saved it</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <>
+      <DialogHeader>
+        <DialogTitle>{`${created.user.username} can sign in`}</DialogTitle>
+        <DialogDescription>
+          This temporary password is shown only once. Send it to them; they must choose their own password at first sign in.
+        </DialogDescription>
+      </DialogHeader>
+      <Field id="temporary-password" label="Temporary password">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input
+            id="temporary-password"
+            ref={inputRef}
+            readOnly
+            autoFocus
+            value={created.temporary_password}
+            className="font-mono"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <Button type="button" variant="outline" onClick={() => void copy()}>
+            {copied ? <Check /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+        </div>
+      </Field>
+      <DialogFooter>
+        <Button onClick={onClose}>I’ve saved it</Button>
+      </DialogFooter>
+    </>
   );
 }
