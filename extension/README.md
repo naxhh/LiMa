@@ -75,11 +75,9 @@ uploads the zips as a build artifact.
 
 - **Chrome:** load the unzipped Chrome build as an unpacked extension (no store needed), or upload
   the zip to the Chrome Web Store.
-- **Firefox:** release builds of Firefox only keep add-ons that Mozilla has signed. The workflow
-  signs the build as an *unlisted* add-on (no store page, no review) when the repository has the
-  `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets (API keys from
-  <https://addons.mozilla.org/developers/addon/api/key/>), and attaches `lima-extension-<version>-firefox.xpi`
-  to the release. Open that file in Firefox to install it. Firefox then finds new versions on its own
-  through `updates.json`, which the workflow keeps on the `extension-updates` release (the
-  `update_url` in the manifest points there; do not delete that release). The `-sources.zip` is what
-  Mozilla's reviewers ask for with a built add-on.
+- **Firefox:** release builds of Firefox only keep add-ons that Mozilla has signed, so the extension is
+  published on addons.mozilla.org. When the repository has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
+  secrets (API keys from <https://addons.mozilla.org/developers/addon/api/key/>), the release workflow
+  submits the build and the `-sources.zip` as a new version of the listed add-on, using
+  [`store/amo-metadata.json`](./store/amo-metadata.json). Mozilla reviews it; once approved, Firefox
+  updates itself. The listing's screenshots and the Chrome listing text live in [`store/`](./store).
