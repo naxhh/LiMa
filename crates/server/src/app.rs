@@ -40,7 +40,12 @@ pub fn router(state: AppState) -> Router {
     // Any signed-in user: browsing, searching, downloading, the user's own favourites and API tokens.
     let everyone = Router::new()
         .route("/health", get(routes::health::health_check))
-        .route("/auth/login", post(routes::auth::password::login))
+        .route(
+            "/auth/login",
+            post(routes::auth::password::login).route_layer(DefaultBodyLimit::max(
+                routes::auth::password::LOGIN_BODY_LIMIT,
+            )),
+        )
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/me", get(routes::auth::me))
         .route(
