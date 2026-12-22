@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { MAKERWORLD_ORIGINS, bambuToken, requestAccess } from '../../lib/browser';
+import { LOGIN_SITES, requestAccess } from '../../lib/browser';
 import { type ImportDefaults, defaultSelection, formatBytes, groupFiles, kindLabel, summarize } from '../../lib/files';
 import { LimaError, type LookupItem, type Preview, lima, projectUrl, thumbUrl } from '../../lib/lima';
 import type { Message } from '../../lib/messages';
@@ -30,17 +30,19 @@ export function ModelView({ base, url, preview, existing, defaults, onStarted }:
   const [error, setError] = useState<LimaError | null>(null);
   const [known, setKnown] = useState<Existing | null>(existing);
 
-  // MakerWorld only lets a logged-in user download; the browser already has that login.
-  const needsLogin = preview.login_required && files.size > 0;
+  // MakerWorld and Printables only give files to signed-in users; the browser already has that login.
+  const site = LOGIN_SITES[preview.source];
+  const needsLogin = !!site && preview.login_required && files.size > 0;
   const hasToken = !needsLogin || !!token;
 
   async function refreshToken() {
-    await requestAccess(MAKERWORLD_ORIGINS);
-    setToken(await bambuToken());
+    if (!site) return;
+    await requestAccess(site.origins);
+    setToken(await site.token());
   }
   useEffect(() => {
-    if (preview.login_required) void bambuToken().then(setToken);
-  }, [preview.login_required]);
+    if (site && preview.login_required) void site.token().then(setToken);
+  }, [site, preview.login_required]);
 
   const model = (
     <div className="model">
@@ -81,11 +83,11 @@ export function ModelView({ base, url, preview, existing, defaults, onStarted }:
 
   async function start() {
     // First thing in the click: Firefox only prompts for access from a user gesture.
-    if (needsLogin) await requestAccess(MAKERWORLD_ORIGINS);
+    if (needsLogin && site) await requestAccess(site.origins);
     setBusy(true);
     setError(null);
     try {
-      const bambu = needsLogin ? await bambuToken() : null;
+      const login = needsLogin && site ? { source: preview.source, token: await site.token() } : null;
       const started = await lima.startImport(
         base,
         {
@@ -97,7 +99,7 @@ export function ModelView({ base, url, preview, existing, defaults, onStarted }:
           force: mode === 'force',
           update_project_id: mode === 'update' ? known?.id : undefined,
         },
-        bambu,
+        login,
       );
       // The background follows the job too, so closing the popup still ends in a notification.
       void browser.runtime.sendMessage({ type: 'track', jobId: started.job_id, name: preview.name } satisfies Message);
@@ -111,7 +113,7 @@ export function ModelView({ base, url, preview, existing, defaults, onStarted }:
           setMode(null);
         }
       }
-      if (err.code === 'bambu_login_required') setToken(null);
+      if (err.code.endsWith('_login_required')) setToken(null);
       setError(err);
       setBusy(false);
     }
@@ -149,21 +151,21 @@ export function ModelView({ base, url, preview, existing, defaults, onStarted }:
     >
       {model}
       {error && error.code !== 'duplicate_project' && <Banner tone="err" title={errorTitle(error)}>{error.message}</Banner>}
-      {needsLogin && !token && (
+      {needsLogin && site && !token && (
         <Banner
           tone="warn"
-          title="Log in to download from MakerWorld"
+          title={`Log in to download from ${site.name}`}
           actions={
             <>
-              <button className="btn sm" onClick={() => openTab('https://makerworld.com/')}>Open makerworld.com</button>
+              <button className="btn sm" onClick={() => openTab(site.home)}>Open {new URL(site.home).hostname.replace('www.', '')}</button>
               <button className="btn sm" onClick={() => void refreshToken()}>I've logged in</button>
             </>
           }
         >
-          MakerWorld only lets signed-in users download. Log in on makerworld.com in this browser, then try again.
+          {site.name} only lets signed-in users download. Log in on {new URL(site.home).hostname.replace('www.', '')} in this browser, then try again.
         </Banner>
       )}
-      {needsLogin && token && <Banner tone="ok" title="Using your makerworld.com login">The token goes to your Lima server only.</Banner>}
+      {needsLogin && site && token && <Banner tone="ok" title={`Using your ${new URL(site.home).hostname.replace('www.', '')} login`}>The token goes to your Lima server only.</Banner>}
 
       {preview.images.length > 0 && (
         <div className="stack">
@@ -218,5 +220,5 @@ function sourceLabel(source: string): string {
 }
 
 function errorTitle(e: LimaError): string {
-  return e.code === 'bambu_login_required' ? 'Bambu login needed' : "Couldn't start the import";
+  return e.code === 'bambu_login_required' ? 'Bambu login needed' : e.code === 'printables_login_required' ? 'Printables login needed' : "Couldn't start the import";
 }

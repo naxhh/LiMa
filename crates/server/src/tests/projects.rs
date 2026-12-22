@@ -12,6 +12,7 @@ async fn create_edit_list_and_get() {
     assert_eq!(health["db"], true);
     assert!(health["version"].is_string());
     assert!(health["features"].as_array().unwrap().iter().any(|f| f == "bambu_token_header"));
+    assert!(health["features"].as_array().unwrap().iter().any(|f| f == "printables_token_header"));
     assert!(health["features"].as_array().unwrap().iter().any(|f| f == "import_lookup"));
 
     let id = app.project("Articulated Dragon").await;

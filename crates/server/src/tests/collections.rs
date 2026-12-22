@@ -454,7 +454,7 @@ async fn a_scheduled_sync_belongs_to_the_collection_owner() {
     let row = printables_source(&mine, "nowhere", "9");
     lima_db::queries::collection_sources::create(pool, &row).await.unwrap();
 
-    let job_id = collection_sync::start(&w.app.state, row, None, None, "scheduled", None).await;
+    let job_id = collection_sync::start(&w.app.state, row, None, None, None, "scheduled", None).await;
     for _ in 0..100 {
         if collection_sync::job(&w.app.state, &job_id).is_some_and(|j| j.status != "running") {
             break;

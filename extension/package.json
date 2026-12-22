@@ -1,7 +1,7 @@
 {
   "name": "lima-extension",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Send Printables, MakerWorld and Thingiverse models to your Lima library.",
   "scripts": {

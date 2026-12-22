@@ -413,6 +413,7 @@ fn collection_job(owner: Option<&str>) -> crate::collection_sync::CollectionJob 
         error: None,
         error_code: None,
         owner_id: owner.map(str::to_string),
+        collection_removed: false,
         finished_at: None,
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectionUrl, missingFeatures, normalizeBase, originPattern, projectUrl } from './lima';
+import { collectionUrl, missingFeatures, normalizeBase, originPattern, projectUrl, tokenHeader } from './lima';
 
 describe('normalizeBase', () => {
   it('adds http and drops trailing slashes', () => {
@@ -31,10 +31,17 @@ describe('addresses', () => {
 
 describe('missingFeatures', () => {
   it('lists what the server lacks', () => {
-    expect(missingFeatures({ db: true, version: '1', features: ['bambu_token_header'] })).toEqual(['import_lookup']);
-    expect(missingFeatures({ db: true, version: '1', features: ['bambu_token_header', 'import_lookup'] })).toEqual([]);
+    expect(missingFeatures({ db: true, version: '1', features: ['bambu_token_header', 'printables_token_header'] })).toEqual(['import_lookup']);
+    expect(missingFeatures({ db: true, version: '1', features: ['bambu_token_header', 'import_lookup', 'printables_token_header'] })).toEqual([]);
   });
   it('treats an old server (no features) as missing everything', () => {
-    expect(missingFeatures({ db: true } as never)).toHaveLength(2);
+    expect(missingFeatures({ db: true } as never)).toHaveLength(3);
+  });
+});
+
+describe('tokenHeader', () => {
+  it('sends each sites token in its own header', () => {
+    expect(tokenHeader('printables')).toBe('x-printables-token');
+    expect(tokenHeader('makerworld')).toBe('x-bambu-token');
   });
 });

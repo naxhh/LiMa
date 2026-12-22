@@ -1579,6 +1579,7 @@ dependencies = [
  "lima-domain",
  "mime_guess",
  "notify",
+ "rustc-hash",
  "serde_json",
  "sqlx",
  "time",

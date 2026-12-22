@@ -5,6 +5,7 @@ mod attribution;
 mod auth;
 mod collections;
 mod delivery;
+mod collection_cleanup;
 mod duplicates;
 mod import_lookup;
 mod library;

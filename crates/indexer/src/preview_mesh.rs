@@ -4,7 +4,7 @@
 //! The browser can't parse that without freezing, so the server reduces it with vertex
 //! clustering and serves a few MB of positions, normals and indices instead.
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::model_thumbs::Tri;
 
@@ -97,12 +97,12 @@ fn cluster(tris: &[Tri], min: [f32; 3], cell: f32) -> PreviewMesh {
         )
     };
 
-    let mut cells: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut cells: FxHashMap<(i64, i64, i64), u32> = FxHashMap::default();
     let mut sum: Vec<[f64; 3]> = Vec::new();
     let mut normal_sum: Vec<[f64; 3]> = Vec::new();
     let mut count: Vec<u32> = Vec::new();
     let mut index: Vec<u32> = Vec::with_capacity(tris.len() * 3);
-    let mut seen: HashSet<[u32; 3]> = HashSet::new();
+    let mut seen: FxHashSet<[u32; 3]> = FxHashSet::default();
 
     for t in tris {
         if !t.iter().flatten().all(|v| v.is_finite()) {

@@ -38,7 +38,8 @@ export function CollectionImport({ url, onClose, onDone }: { url: string; onClos
   // Everything not already in the library is ticked to start with.
   const chosen = selected ?? new Set((preview?.models ?? []).map((m) => m.id));
   const toImport = (preview?.models ?? []).filter((m) => chosen.has(m.id) && !m.project_id).length;
-  const needsLogin = !!preview?.login_required && toImport > 0;
+  // `login_required` also covers Printables, whose sign-in only the browser extension can send.
+  const needsLogin = !!preview?.login_required && preview.source === "makerworld" && toImport > 0;
   const bambuQ = useBambuStatus(needsLogin);
   const loginBlocking = needsLogin && (showLogin || (bambuQ.isSuccess && !bambuQ.data.logged_in));
 
@@ -224,7 +225,7 @@ export function CollectionImport({ url, onClose, onDone }: { url: string; onClos
       {job ? <CollectionJobProgress job={job} /> : null}
 
       <DialogFooter>
-        {job && job.status !== "running" && collectionId ? (
+        {job && job.status !== "running" && job.collection_removed ? null : job && job.status !== "running" && collectionId ? (
           <Button onClick={() => onDone(collectionId)}>
             <Check />
             Open collection
@@ -267,6 +268,8 @@ export function CollectionJobProgress({ job }: { job: CollectionJob }) {
             <div className="h-full bg-primary transition-all" style={{ width: `${pct}%` }} />
           </div>
         </>
+      ) : job.collection_removed ? (
+        <div className="text-destructive">Nothing was imported, so the empty collection was removed.{job.error ? ` ${job.error}` : ""}</div>
       ) : job.status === "failed" ? (
         <div className="text-destructive">{job.error}</div>
       ) : (

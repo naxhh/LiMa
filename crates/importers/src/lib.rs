@@ -111,6 +111,8 @@ pub enum ImportError {
     NotFound,
     #[error("login required to download from this site")]
     LoginRequired,
+    #[error("Printables only gives files to signed-in users")]
+    PrintablesLoginRequired,
     #[error("the site asked for a captcha; pass it in a browser and retry")]
     CaptchaRequired,
     #[error("unknown file id {0}")]
@@ -141,6 +143,8 @@ pub fn client() -> reqwest::Client {
 pub struct Tokens<'a> {
     /// Bambu access token, for MakerWorld downloads (from the user's browser).
     pub bambu: Option<&'a str>,
+    /// Printables access token (the `auth.access_token` cookie), for Printables downloads.
+    pub printables: Option<&'a str>,
     /// Thingiverse app token, for everything on Thingiverse (server configuration).
     pub thingiverse: Option<&'a str>,
 }
@@ -193,7 +197,7 @@ pub async fn download_file(
 ) -> Result<PathBuf> {
     let dest = dir.join(&file.name);
     let url = match model.source {
-        Source::Printables => printables::download_url(client, &model.source_id, file).await?,
+        Source::Printables => printables::download_url(client, &model.source_id, file, tokens.printables).await?,
         Source::Makerworld => makerworld::download_url(client, file, tokens.bambu.ok_or(ImportError::LoginRequired)?).await?,
         Source::Thingiverse => return thingiverse::download(client, file, tokens.thingiverse.ok_or(ImportError::TokenMissing)?, &dest).await,
     };

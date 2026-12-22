@@ -59,6 +59,8 @@ pub struct CollectionJob {
     /// The user who started it, or the collection's owner for a scheduled sync: only they and admins can see it.
     #[serde(skip)]
     pub owner_id: Option<String>,
+    /// The first import ended with nothing in the collection, so the collection was deleted.
+    pub collection_removed: bool,
     #[serde(skip)]
     pub finished_at: Option<i64>,
 }
@@ -111,7 +113,15 @@ fn update(state: &AppState, job_id: &str, f: impl FnOnce(&mut CollectionJob)) {
 /// `import`, `manual` or `scheduled`, as shown in the run history. `owner` is the user who
 /// started it (a scheduled run has none: it belongs to the collection's owner); only they and
 /// admins can follow the job.
-pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet<String>>, bambu_token: Option<String>, reason: &str, owner: Option<&str>) -> String {
+pub async fn start(
+    state: &AppState,
+    source: SourceRow,
+    selected: Option<HashSet<String>>,
+    bambu_token: Option<String>,
+    printables_token: Option<String>,
+    reason: &str,
+    owner: Option<&str>,
+) -> String {
     if let Some(id) = running_job(state, &source.collection_id) {
         return id;
     }
@@ -150,19 +160,23 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
             error: None,
             error_code: None,
             owner_id: owner_id.clone(),
+            collection_removed: false,
             finished_at: None,
         },
     );
     drop(jobs);
-    let (state, job_id) = (state.clone(), id.clone());
+    let (state, job_id, reason) = (state.clone(), id.clone(), reason.to_string());
     tokio::spawn(async move {
-        let result = run(&state, &source, &job_id, selected, bambu_token, owner_id.as_deref()).await;
+        let result = run(&state, &source, &job_id, selected, bambu_token, printables_token, owner_id.as_deref()).await;
         let now = now_rfc3339();
         let error = result.as_ref().err().map(|e| e.message.clone());
         if let Err(e) = db::set_result(state.db.pool(), &source.id, &now, error.as_deref()).await {
             tracing::warn!("Could not record the sync result of collection {}: {e}", source.collection_id);
         }
+        // A new collection whose import left it empty is not worth keeping.
+        let removed = reason == "import" && delete_if_empty(&state, &source.collection_id).await;
         update(&state, &job_id, |j| {
+            j.collection_removed = removed;
             j.current = None;
             j.finished_at = Some(OffsetDateTime::now_utc().unix_timestamp());
             match result {
@@ -196,6 +210,22 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
     id
 }
 
+/// Deletes the collection (and its site link) when it holds no projects. Returns whether it did.
+pub(crate) async fn delete_if_empty(state: &AppState, collection_id: &str) -> bool {
+    let pool = state.db.pool();
+    let count: Result<i64, _> = sqlx::query_scalar("SELECT COUNT(*) FROM collection_projects WHERE collection_id = ?1").bind(collection_id).fetch_one(pool).await;
+    if !matches!(count, Ok(0)) {
+        return false;
+    }
+    match lima_db::queries::collections::delete_collection(pool, collection_id).await {
+        Ok(deleted) => deleted,
+        Err(e) => {
+            tracing::warn!("Could not remove the empty collection {collection_id}: {e}");
+            false
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct RunError {
     pub code: &'static str,
@@ -226,7 +256,15 @@ async fn add_to_collection(state: &AppState, collection_id: &str, project_id: &s
 }
 
 /// `user_id` is who the run acts as: the user who started it, else the collection's owner.
-async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<HashSet<String>>, bambu_token: Option<String>, user_id: Option<&str>) -> Result<(), RunError> {
+async fn run(
+    state: &AppState,
+    s: &SourceRow,
+    job_id: &str,
+    selected: Option<HashSet<String>>,
+    bambu_token: Option<String>,
+    printables_token: Option<String>,
+    user_id: Option<&str>,
+) -> Result<(), RunError> {
     let pool = state.db.pool();
     let source = parse_source(&s.source).ok_or_else(|| RunError::new("unsupported", format!("Unknown source {}", s.source)))?;
     let remote = fetch(state, source, &s.source_id).await?;
@@ -282,7 +320,7 @@ async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<Has
             } else {
                 None
             };
-            import_model_now(state, model, files, token, user_id).await
+            import_model_now(state, model, files, token, printables_token.clone(), user_id).await
         }
         .await;
 
@@ -382,7 +420,7 @@ pub fn spawn_scheduler(state: AppState, hours: u64) {
             for s in due {
                 let token = if s.source == "makerworld" { db::token(state.db.pool(), BAMBU_TOKEN).await.ok().flatten() } else { None };
                 let collection = s.collection_id.clone();
-                let job_id = start(&state, s, None, token, "scheduled", None).await;
+                let job_id = start(&state, s, None, token, None, "scheduled", None).await;
                 // One at a time, so the sites aren't hammered.
                 while job(&state, &job_id).is_some_and(|j| j.status == "running") {
                     tokio::time::sleep(Duration::from_secs(5)).await;
