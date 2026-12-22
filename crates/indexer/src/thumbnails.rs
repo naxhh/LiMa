@@ -8,7 +8,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::imageops::FilterType;
+use image::{DynamicImage, GrayImage, ImageDecoder, ImageFormat, ImageReader, RgbImage};
 
 /// Longest side of a generated thumbnail, in pixels. Covers are shown up to ~380 CSS px,
 /// and 1024 px keeps them sharp on HiDPI screens.
@@ -74,17 +75,47 @@ pub fn generate_any(source: &Path, dest: &Path) -> Result<(), String> {
 /// Decodes `source` and writes a downscaled JPEG to `dest`. The write is atomic
 /// (temp file + rename) so a half written thumbnail is never served.
 pub fn generate(source: &Path, dest: &Path) -> Result<(), String> {
-    let mut decoder = ImageReader::open(source)
+    let reader = ImageReader::open(source)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .into_decoder()
         .map_err(|e| e.to_string())?;
+    let is_jpeg = reader.format() == Some(ImageFormat::Jpeg);
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     // Phone photos are often stored sideways with an EXIF orientation tag.
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    let scaled = if is_jpeg { shrink_large_jpeg(source, width, height) } else { None };
+    let mut img = match scaled {
+        Some(img) => img,
+        None => DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?,
+    };
     img.apply_orientation(orientation);
     write_jpeg(img, dest)
+}
+
+/// Thumbnail-sized version of a large JPEG, decoded at 1/4 or 1/8 of its size, which is much
+/// cheaper than decoding every pixel. `None` means the caller should decode it in full: the
+/// photo is too small to gain from this, or it's a kind of JPEG not handled here (CMYK, broken).
+fn shrink_large_jpeg(source: &Path, width: u32, height: u32) -> Option<DynamicImage> {
+    let longest = width.max(height);
+    if longest <= 4 * THUMB_MAX_SIZE {
+        return None;
+    }
+    let mut decoder = jpeg_decoder::Decoder::new(io::BufReader::new(fs::File::open(source).ok()?));
+    // Picks the smallest scale that is still at least this big, so nothing is upscaled.
+    let (w, h) = decoder.scale(THUMB_MAX_SIZE as u16, THUMB_MAX_SIZE as u16).ok()?;
+    let (w, h) = (u32::from(w), u32::from(h));
+    let format = decoder.info()?.pixel_format;
+    let img: DynamicImage = match format {
+        jpeg_decoder::PixelFormat::RGB24 => RgbImage::from_raw(w, h, decoder.decode().ok()?)?.into(),
+        jpeg_decoder::PixelFormat::L8 => GrayImage::from_raw(w, h, decoder.decode().ok()?)?.into(),
+        _ => return None,
+    };
+    // Sized from the original, as rounding the scaled size again could be off by a pixel.
+    let ratio = f64::from(THUMB_MAX_SIZE) / f64::from(longest);
+    let fit = |side: u32| ((f64::from(side) * ratio).round() as u32).max(1);
+    // `thumbnail` aliases when the sizes are this close; a real filter doesn't.
+    Some(img.resize_exact(fit(width), fit(height), FilterType::CatmullRom))
 }
 
 /// Downscales (never upscales) and writes `img` to `dest` as JPEG, atomically.
@@ -138,6 +169,7 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageEncoder;
 
     #[test]
     fn generates_downscaled_jpeg() {
@@ -156,6 +188,34 @@ mod tests {
         remove_project(&dir.join("thumbs"), "p1").unwrap();
         assert!(!dest.exists());
         remove_project(&dir.join("thumbs"), "p1").unwrap(); // idempotent
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn large_jpegs_match_a_full_decode() {
+        let dir = std::env::temp_dir().join(format!("lima-thumb-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let (src, dest) = (dir.join("photo.png"), dir.join("out.jpg")); // wrong extension on purpose
+        let photo: DynamicImage = RgbImage::from_fn(4501, 1003, |x, y| {
+            image::Rgb([(x / 18) as u8, (y / 4) as u8, if x < 900 { 255 } else { 0 }])
+        })
+        .into();
+        // TIFF header and a single Orientation entry: 6, rotate 90 degrees clockwise.
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec();
+
+        for photo in [photo.clone(), photo.to_luma8().into()] {
+            let mut encoder = JpegEncoder::new_with_quality(fs::File::create(&src).unwrap(), 90);
+            encoder.set_exif_metadata(exif.clone()).unwrap();
+            encoder.encode_image(&photo).unwrap();
+            assert!(shrink_large_jpeg(&src, 4501, 1003).is_some());
+
+            generate(&src, &dest).unwrap();
+            let thumb = image::open(&dest).unwrap().to_rgb8();
+            let expected = photo.rotate90().thumbnail(THUMB_MAX_SIZE, THUMB_MAX_SIZE).to_rgb8();
+            assert_eq!(thumb.dimensions(), expected.dimensions());
+            let diff: u64 = thumb.iter().zip(expected.iter()).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+            assert!(diff / (thumb.len() as u64) < 3, "mean difference too high");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
