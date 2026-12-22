@@ -65,7 +65,7 @@ export function Shell({ host, ok = true, children, footer }: { host?: string | n
     <div className="popup">
       <div className="p-head">
         <div className="logo">
-          <i />
+          <img src="/logo.svg" alt="" width={20} height={20} />
           Lima
         </div>
         {host && (

@@ -38,8 +38,7 @@ svg { display: block; }
 .popup { width: 380px; max-height: 600px; display: flex; flex-direction: column; overflow: hidden; }
 .p-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex: none; }
 .logo { display: flex; align-items: center; gap: 7px; font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
-.logo i { width: 18px; height: 18px; border-radius: 5px; background: var(--primary); display: block; position: relative; }
-.logo i::after { content: ''; position: absolute; inset: 5px; border-radius: 2px; background: var(--card); }
+.logo img { display: block; }
 .host { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); background: var(--muted); border-radius: 999px; padding: 3px 9px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex: none; }
 .dot.bad { background: var(--destructive); }
