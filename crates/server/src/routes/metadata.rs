@@ -12,6 +12,7 @@ use lima_domain::models::metadata::{MetadataBackup, RestoreReport};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::auth::CurrentUser;
 use crate::backups::{self, BackupFile};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
@@ -45,7 +46,7 @@ fn json_download(name: &str, bytes: Vec<u8>) -> Response {
     path = "/api/metadata/export",
     tag = "Metadata",
     responses(
-        (status = 200, description = "Every tag, collection and project's metadata as a JSON file", body = MetadataBackup),
+        (status = 200, description = "Every tag, collection (with its owner's username and visibility) and project's metadata as a JSON file. Users and passwords are never included.", body = MetadataBackup),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
@@ -63,8 +64,8 @@ pub struct RestoreParams {
     pub dry_run: bool,
 }
 
-async fn restore(state: &AppState, backup: &MetadataBackup, dry_run: bool) -> Result<Json<RestoreReport>, ApiErrorResponse> {
-    let report = lima_db::queries::metadata::restore_metadata(state.db.pool(), backup, dry_run, &backups::now())
+async fn restore(state: &AppState, admin: &CurrentUser, backup: &MetadataBackup, dry_run: bool) -> Result<Json<RestoreReport>, ApiErrorResponse> {
+    let report = lima_db::queries::metadata::restore_metadata(state.db.pool(), backup, dry_run, &backups::now(), &admin.id)
         .await
         .map_err(|e| match e {
             RestoreError::UnsupportedFormat(msg) => {
@@ -98,10 +99,11 @@ async fn restore(state: &AppState, backup: &MetadataBackup, dry_run: bool) -> Re
 )]
 pub async fn restore_upload(
     State(state): State<AppState>,
+    admin: CurrentUser,
     Query(params): Query<RestoreParams>,
     Json(backup): Json<MetadataBackup>,
 ) -> Result<Json<RestoreReport>, ApiErrorResponse> {
-    restore(&state, &backup, params.dry_run).await
+    restore(&state, &admin, &backup, params.dry_run).await
 }
 
 #[derive(Serialize, ToSchema)]
@@ -185,6 +187,7 @@ pub async fn download_backup(State(state): State<AppState>, Path(name): Path<Str
 )]
 pub async fn restore_backup(
     State(state): State<AppState>,
+    admin: CurrentUser,
     Path(name): Path<String>,
     Query(params): Query<RestoreParams>,
 ) -> Result<Json<RestoreReport>, ApiErrorResponse> {
@@ -197,5 +200,5 @@ pub async fn restore_backup(
         ApiErrorResponse::new(StatusCode::BAD_REQUEST, "unsupported_backup", "Not a supported LiMa metadata backup")
             .with_cause(&e.to_string())
     })?;
-    restore(&state, &backup, params.dry_run).await
+    restore(&state, &admin, &backup, params.dry_run).await
 }

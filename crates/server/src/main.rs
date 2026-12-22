@@ -41,7 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    lima_db::queries::collections::ensure_favourites(db.pool(), &backups::now()).await?;
+    lima_db::queries::collections::ensure_all_favourites(db.pool(), &backups::now()).await?;
     // LIMA_ADMIN_PASSWORD is only read here, when the admin has no password yet.
     let configured = env::var("LIMA_ADMIN_PASSWORD").ok().filter(|p| !p.is_empty());
     auth::bootstrap::log_first_passwords(&auth::bootstrap::ensure_first_passwords(db.pool(), configured.as_deref()).await?);

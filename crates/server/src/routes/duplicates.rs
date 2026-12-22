@@ -142,7 +142,7 @@ fn curation(p: &ProjectListItem) -> usize {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<DuplicatesResponse>, ApiErrorResponse> {
+pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -> Result<Json<DuplicatesResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
     let report = lima_db::queries::duplicates::find(pool).await.map_err(db_error)?;
 
@@ -169,7 +169,7 @@ pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<Dupli
     let sources: HashMap<String, Option<String>> = rows.iter().map(|(p, s)| (p.id.clone(), s.clone())).collect();
     let names: HashMap<String, String> = rows.iter().map(|(p, _)| (p.id.clone(), p.name.clone())).collect();
     let mut items: HashMap<String, ProjectListItem> =
-        with_summaries(&state, rows.into_iter().map(|(p, _)| p).collect()).await?.into_iter().map(|i| (i.project.id.clone(), i)).collect();
+        with_summaries(&state, &user.viewer(), rows.into_iter().map(|(p, _)| p).collect()).await?.into_iter().map(|i| (i.project.id.clone(), i)).collect();
 
     let mut project_groups: Vec<DuplicateProjectGroup> = report
         .project_groups
@@ -220,7 +220,7 @@ pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<Dupli
     tag = "Duplicates",
     request_body = ResolveDuplicatesRequest,
     responses(
-        (status = 200, description = "The others' tags, collections, favourite, and (where missing) description, source and cover were merged into the kept project, then the others were removed", body = ResolveDuplicatesResponse),
+        (status = 200, description = "The others' tags, collections (every user's, Favourites included), and (where missing) description, source and cover were merged into the kept project, then the others were removed", body = ResolveDuplicatesResponse),
         (status = 400, description = "Nothing to remove, too many, or the kept project is also in the list", body = ApiErrorBody),
         (status = 403, description = "Removing for good (the trash is off, or `keep_files`) needs the admin role", body = ApiErrorBody),
         (status = 404, description = "The project to keep doesn't exist", body = ApiErrorBody),

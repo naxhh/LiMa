@@ -105,8 +105,8 @@ pub async fn summary(pool: &Pool<Sqlite>, id: &str, now: &str) -> Result<Option<
         .await
 }
 
-/// Adds a user who must change the given password at first sign in. `false` when the
-/// username is taken (usernames are case-insensitive).
+/// Adds a user (with their Favourites collection) who must change the given password at
+/// first sign in. `false` when the username is taken (usernames are case-insensitive).
 pub async fn create(pool: &Pool<Sqlite>, id: &str, username: &str, role: &str, password_hash: &str, now: &str) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         "INSERT INTO users (id, username, role, must_change_password, password_hash, created_at, updated_at)
@@ -119,7 +119,11 @@ pub async fn create(pool: &Pool<Sqlite>, id: &str, username: &str, role: &str, p
     .bind(now)
     .execute(pool)
     .await?;
-    Ok(res.rows_affected() == 1)
+    if res.rows_affected() != 1 {
+        return Ok(false);
+    }
+    crate::queries::collections::ensure_favourites(pool, id, now).await?;
+    Ok(true)
 }
 
 /// What `set_role_and_disabled` did.

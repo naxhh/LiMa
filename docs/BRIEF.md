@@ -8,7 +8,7 @@ This project is a self-hosted backend service for managing collections of 3D mod
 
 The filesystem is the **source of truth** for binary content, while a SQL database is used as an indexed metadata layer to enable fast search, tagging, collections, and operational visibility.
 
-The project is intentionally **API-first**. Authentication is always on: every route except the web UI shell, `GET /api/health` and `/api/auth/*` needs a session (see `docs/API.md`). Users and roles (`viewer`, `member`, `admin`) are tracked in the database and enforced on every route; API tokens may come later.
+The project is intentionally **API-first**. Authentication is always on: every route except the web UI shell, `GET /api/health` and `/api/auth/*` needs a session (see `docs/API.md`). Users and roles (`viewer`, `member`, `admin`) are tracked in the database and enforced on every route. Collections belong to a user and are shared or private; favourites are per user (see `docs/API.md`). API tokens may come later.
 
 ## Core Goals
 - Provide a robust, well-structured HTTP API for managing 3D model libraries

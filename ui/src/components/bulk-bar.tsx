@@ -154,7 +154,7 @@ export function BulkTagsDialog({ open, count, onClose, onRun }: BulkDialogProps)
 export function BulkCollectionsDialog({ open, count, onClose, onRun }: BulkDialogProps) {
   const all = useCollections().data ?? [];
   const favourites = all.find((c) => c.is_favourites);
-  const collections = all.filter((c) => !c.is_favourites);
+  const collections = all.filter((c) => !c.is_favourites && c.can_edit);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>

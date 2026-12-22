@@ -3,7 +3,8 @@ use lima_domain::models::collection::{normalize_collection_description, normaliz
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{Collection, db_error, invalid_description, invalid_name, load, name_taken, not_found, now, protected};
+use super::{Collection, Visibility, db_error, editable, invalid_description, invalid_name, load, name_taken, not_found, now, protected};
+use crate::auth::CurrentUser;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
@@ -11,6 +12,8 @@ use crate::state::AppState;
 pub struct PatchCollectionRequest {
     pub name: Option<String>,
     pub description: Option<String>,
+    /// `shared` or `private`. Not for Favourites, which are always private.
+    pub visibility: Option<Visibility>,
 }
 
 #[utoipa::path(
@@ -22,13 +25,15 @@ pub struct PatchCollectionRequest {
     responses(
         (status = 200, description = "Collection updated", body = Collection),
         (status = 400, description = "Invalid name or description", body = ApiErrorBody),
+        (status = 403, description = "Only the owner or an admin can change a collection", body = ApiErrorBody),
         (status = 404, description = "Collection not found", body = ApiErrorBody),
-        (status = 409, description = "Name taken, or renaming Favourites", body = ApiErrorBody),
+        (status = 409, description = "Name taken, or renaming Favourites or making them shared", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
 pub async fn update_collection(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(collection_id): Path<String>,
     Json(payload): Json<PatchCollectionRequest>,
 ) -> Result<Json<Collection>, ApiErrorResponse> {
@@ -39,19 +44,20 @@ pub async fn update_collection(
         .map(|d| normalize_collection_description(d).ok_or_else(invalid_description))
         .transpose()?;
     let pool = state.db.pool();
+    let viewer = user.viewer();
 
-    if let Some(ref name) = name {
-        let current = lima_db::queries::collections::get_collection(pool, &collection_id).await.map_err(db_error)?.ok_or_else(not_found)?;
-        if current.system_key.is_some() && *name != current.name {
-            return Err(protected());
-        }
-        if let Some(existing) = lima_db::queries::collections::find_collection_id_by_name(pool, name).await.map_err(db_error)?
-            && existing != collection_id
-        {
-            return Err(name_taken(&existing));
-        }
+    let current = editable(pool, &viewer, &collection_id).await?;
+    if current.system_key.is_some() && (name.as_ref().is_some_and(|n| *n != current.name) || payload.visibility == Some(Visibility::Shared)) {
+        return Err(protected());
     }
-    let found = lima_db::queries::collections::update_collection(pool, &collection_id, name.as_deref(), description.as_deref(), &now())
+    if let Some(ref name) = name
+        && let Some(existing) = lima_db::queries::collections::find_collection_id_by_name(pool, &current.owner_id, name).await.map_err(db_error)?
+        && existing != collection_id
+    {
+        return Err(name_taken(&existing));
+    }
+    let visibility = payload.visibility.map(Visibility::as_str);
+    let found = lima_db::queries::collections::update_collection(pool, &collection_id, name.as_deref(), description.as_deref(), visibility, &now())
         .await
         .map_err(|e| match &e {
             sqlx::Error::Database(d) if d.is_unique_violation() => name_taken(""),
@@ -60,5 +66,5 @@ pub async fn update_collection(
     if !found {
         return Err(not_found());
     }
-    Ok(Json(load(pool, &collection_id).await?))
+    Ok(Json(load(pool, &viewer, &collection_id).await?))
 }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Layers, Plus, Star } from "lucide-react";
 
+import { useAuthUser } from "@/lib/auth";
 import { useCollections } from "@/lib/collections";
 import { useCollectionMembership, useFavourite, type Membership } from "@/lib/project-mutations";
 import {
@@ -13,7 +14,7 @@ import {
 } from "@/components/ui/command";
 
 /**
- * Searchable list of the user's collections; picking one toggles the project in it.
+ * Searchable list of the collections the user can change; picking one toggles the project in it.
  * Typing a new name offers to create the collection with the project in it.
  * Favourites is shown first and toggles the star.
  */
@@ -31,6 +32,7 @@ export function CollectionPickerDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const allQ = useCollections();
+  const me = useAuthUser();
   const { add, remove, create } = useCollectionMembership(projectId);
   const { toggle: toggleFavourite } = useFavourite(projectId, isFavourite);
   const [search, setSearch] = React.useState("");
@@ -40,9 +42,10 @@ export function CollectionPickerDialog({
   const member = new Set(collections.map((c) => c.id));
 
   const favourites = (allQ.data ?? []).find((c) => c.is_favourites);
-  const all = (allQ.data ?? []).filter((c) => !c.is_favourites);
+  const all = (allQ.data ?? []).filter((c) => !c.is_favourites && c.can_edit);
   const typed = search.trim().replace(/\s+/g, " ");
-  const exists = (allQ.data ?? []).some((c) => c.name.toLowerCase() === typed.toLowerCase());
+  // Names only have to be free among the user's own collections.
+  const exists = (allQ.data ?? []).some((c) => c.owner_id === me.id && c.name.toLowerCase() === typed.toLowerCase());
   const createValue = `__create__ ${typed}`;
   const options = [favourites, ...all].filter((c): c is NonNullable<typeof c> => !!c);
   const matches = typed ? options.filter((c) => c.name.toLowerCase().includes(typed.toLowerCase())) : options;

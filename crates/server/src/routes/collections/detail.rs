@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::{Collection, db_error, load};
+use crate::auth::CurrentUser;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::project::{ProjectListItem, with_summaries};
 use crate::state::AppState;
@@ -32,12 +33,13 @@ pub struct CollectionDetailParams {
     responses(
         (status = 200, description = "The collection and its projects", body = CollectionDetailResponse),
         (status = 400, description = "Unknown sort or order", body = ApiErrorBody),
-        (status = 404, description = "Collection not found", body = ApiErrorBody),
+        (status = 404, description = "Collection not found, or someone else's private one", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
 pub async fn collection_detail(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(collection_id): Path<String>,
     Query(params): Query<CollectionDetailParams>,
 ) -> Result<Json<CollectionDetailResponse>, ApiErrorResponse> {
@@ -49,10 +51,11 @@ pub async fn collection_detail(
         }
     };
     let pool = state.db.pool();
-    let collection = load(pool, &collection_id).await?;
+    let viewer = user.viewer();
+    let collection = load(pool, &viewer, &collection_id).await?;
     let projects = lima_db::queries::collections::collection_projects(pool, &collection_id, sort, descending)
         .await
         .map_err(db_error)?;
-    let projects = with_summaries(&state, projects).await?;
+    let projects = with_summaries(&state, &viewer, projects).await?;
     Ok(Json(CollectionDetailResponse { collection, projects }))
 }

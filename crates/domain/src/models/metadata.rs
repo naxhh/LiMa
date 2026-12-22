@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub const METADATA_FORMAT: &str = "lima-metadata";
-pub const METADATA_VERSION: u32 = 1;
+/// 2 added collection owners and visibility. Older files restore as owned by whoever restores them.
+pub const METADATA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MetadataBackup {
@@ -39,6 +40,9 @@ pub struct MetadataBackup {
 pub struct BackupCollectionSource {
     /// Name of the LiMa collection it fills.
     pub collection: String,
+    /// Username of that collection's owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// `printables`, `makerworld` or `thingiverse`.
     pub source: String,
     pub source_id: String,
@@ -88,6 +92,13 @@ pub struct BackupCollection {
     /// `favourites` for the built-in Favourites collection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_key: Option<String>,
+    /// Username of the owner. Users themselves are never in a backup: an owner this server
+    /// doesn't know (or none, in older backups) becomes whoever restores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// `shared` or `private`. Missing (older backups) means shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
     pub created_at: String,
 }
 
@@ -123,6 +134,9 @@ pub struct BackupMembership {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_key: Option<String>,
+    /// Username of the collection's owner (of whose Favourites it is, for `system_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     pub added_at: String,
 }
 

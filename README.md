@@ -161,13 +161,14 @@ disabled or demoted, and an admin can't disable or demote themselves.
 | | viewer | member | admin |
 |---|:---:|:---:|:---:|
 | Browse, search, stats, download, preview | yes | yes | yes |
-| Favourites | yes | yes | yes |
-| Create and edit projects, tags and collections; import from URLs; upload | no | yes | yes |
+| Favourites (each user has their own) | yes | yes | yes |
+| Create collections; edit projects and tags; import from URLs (including the Bambu login for MakerWorld); upload | no | yes | yes |
+| Edit or delete a collection and its projects | no | own | any |
 | Delete a project or file **to the trash**; restore; resolve duplicates | no | yes | yes |
 | Empty the trash, delete for good (also any delete while `LIMA_TRASH_DAYS=0`), remove a project from LiMa but keep its files | no | no | yes |
 | Merge or delete tags | no | no | yes |
 | Sync, ignored folders, collection sync history | no | no | yes |
-| Metadata backups and restore, Bambu login | no | no | yes |
+| Metadata backups and restore | no | no | yes |
 | Users, `/docs` and `/openapi.json` | no | no | yes |
 
 Roles are checked on the server for every request, and read from the database each time: a role
@@ -175,8 +176,21 @@ change or a disabled account applies to sessions that are already open. The web 
 role can't do. Imports and syncs started in the UI can only be followed by the user who started
 them (and admins).
 
-Collections and favourites are still shared by everyone for now; per-user collections come
-later.
+### Collections and favourites
+
+A collection belongs to the user who created it (or imported it) and is **shared** (everyone can
+see it) or **private** (only the owner and admins can). Choose when you create or edit it.
+Collection names are unique per owner, so two users can both have a "Printed". Only the owner and
+admins can rename or delete a collection, change its projects, or use its import source; other
+users see shared collections read-only, with the owner's name. A private collection never
+shows up for anyone else: not in the collection list, on project cards, or in searches.
+
+Favourites are each user's own and always private; the star on a card and `is:fav` mean yours.
+Admins see every collection (for management) except other people's Favourites. A scheduled sync
+runs as the collection's owner.
+
+When upgrading, existing collections and favourites go to the `admin` user: collections stay
+shared, Favourites become admin's private ones.
 
 ## Metadata backup and restore
 
@@ -188,6 +202,11 @@ The **Sync → Backups** page can back up now, download an export and restore. T
 losing the database: start LiMa, run a sync so the projects exist again, then restore the latest
 backup. Projects are matched by folder; a folder renamed since the backup is matched by its
 files' hashes.
+
+Backups keep who owns each collection (by username) and whether it is private. They never contain
+users or passwords: restore onto a server where a collection's owner doesn't exist, or from a
+backup made before collections had owners, and those collections go to the admin who restores
+them (shared, unless the backup says private).
 
 Put the backup folder on a different disk than the database when possible.
 
