@@ -1,9 +1,9 @@
 import * as React from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ListChecks, MoreHorizontal, Pencil, Star, Trash2 } from "lucide-react";
+import { ListChecks, Lock, MoreHorizontal, Pencil, Star, Trash2 } from "lucide-react";
 
-import { useCan } from "@/lib/auth";
+import { useAuthUser, useCan } from "@/lib/auth";
 import { apiNoBody } from "@/lib/api";
 import { COLLECTIONS_QUERY_KEY, invalidateCollections, useCollection, type Collection, type CollectionDetail } from "@/lib/collections";
 import { PROJECT_CACHE_KEYS, optimisticHandlers, patchProjects } from "@/lib/optimistic";
@@ -66,7 +66,9 @@ function CollectionDetailInner({ id }: { id: string }) {
       { replace: true },
     );
 
-  const canEdit = useCan()("edit");
+  // Members and admins edit collections they own (admins any): the server says which.
+  const canEdit = useCan()("edit") && !!c?.can_edit;
+  const me = useAuthUser();
   const [editing, setEditing] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
@@ -151,6 +153,11 @@ function CollectionDetailInner({ id }: { id: string }) {
                 ) : (
                   "// COLLECTION"
                 )}
+                {c?.visibility === "private" && !c.is_favourites ? (
+                  <span className="ml-2 flex items-center gap-1 text-dim">
+                    <Lock className="size-3" aria-hidden /> PRIVATE
+                  </span>
+                ) : null}
               </span>
               <h1 className="font-display text-[clamp(2.5rem,6vw,3.25rem)] leading-[1.1] font-semibold tracking-[-0.03em] break-words">
                 {c?.name ?? " "}
@@ -160,6 +167,7 @@ function CollectionDetailInner({ id }: { id: string }) {
               ) : null}
               {c ? (
                 <span className="font-mono text-[13px] text-muted-foreground">
+                  {c.owner_id === me.id ? "" : `by ${c.owner} · `}
                   {c.project_count} project{c.project_count === 1 ? "" : "s"} · {totalFiles} files · {formatBytes(totalBytes)}
                 </span>
               ) : null}
@@ -234,7 +242,7 @@ function CollectionDetailInner({ id }: { id: string }) {
                 <ProjectCard
                   key={p.id}
                   project={p}
-                  onRemove={canEdit || c.is_favourites ? () => removeM.mutate(p.id) : undefined}
+                  onRemove={canEdit || (c.is_favourites && c.can_edit) ? () => removeM.mutate(p.id) : undefined}
                   removeLabel={c.is_favourites ? "Remove from favourites" : "Remove from this collection"}
                   selection={selection.active ? { selected: selection.isSelected(p.id), onToggle: (range) => selection.toggle(p.id, range) } : undefined}
                   focused={grid.focusedId === p.id}

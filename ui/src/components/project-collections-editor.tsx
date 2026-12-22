@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Layers, Plus, X } from "lucide-react";
 
 import { useCan } from "@/lib/auth";
+import { useCollections } from "@/lib/collections";
 import { CollectionPickerDialog } from "@/components/collection-picker-dialog";
 import { useCollectionMembership, type Membership } from "@/lib/project-mutations";
 
@@ -28,6 +29,8 @@ export function ProjectCollectionsEditor({
   const [expanded, setExpanded] = React.useState(false);
   const canEdit = useCan()("edit");
   const { remove } = useCollectionMembership(projectId);
+  // Chips of other people's shared collections are read-only.
+  const editable = new Set((useCollections().data ?? []).filter((c) => c.can_edit).map((c) => c.id));
 
   const shown = expanded ? collections : collections.slice(0, VISIBLE);
   const extra = collections.length - VISIBLE;
@@ -38,13 +41,13 @@ export function ProjectCollectionsEditor({
         {shown.map((c) => (
           <span
             key={c.id}
-            className={`inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-input bg-card ${canEdit ? "pr-1" : "pr-2.5"} pl-2.5 text-xs`}
+            className={`inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-input bg-card ${canEdit && editable.has(c.id) ? "pr-1" : "pr-2.5"} pl-2.5 text-xs`}
           >
             <Layers className="size-3 shrink-0 text-signal" />
             <Link to={`/collections/${c.id}`} className="truncate hover:text-signal">
               {c.name}
             </Link>
-            {canEdit ? (
+            {canEdit && editable.has(c.id) ? (
               <button
                 type="button"
                 onClick={() => remove.mutate(c.id)}

@@ -16,7 +16,7 @@ export function CollectionFormDialog({
   onOpenChange,
   onSaved,
 }: {
-  collection?: Pick<Collection, "id" | "name" | "description" | "is_favourites">;
+  collection?: Pick<Collection, "id" | "name" | "description" | "is_favourites" | "visibility">;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved?: (c: Collection) => void;
@@ -24,16 +24,18 @@ export function CollectionFormDialog({
   const qc = useQueryClient();
   const [name, setName] = React.useState("");
   const [description, setDescription] = React.useState("");
+  const [visibility, setVisibility] = React.useState<Collection["visibility"]>("shared");
 
   React.useEffect(() => {
     if (!open) return;
     setName(collection?.name ?? "");
     setDescription(collection?.description ?? "");
+    setVisibility(collection?.visibility ?? "shared");
   }, [open, collection]);
 
   const saveM = useMutation({
     mutationFn: () => {
-      const body = { name: name.trim(), description: description.trim() };
+      const body = { name: name.trim(), description: description.trim(), ...(collection?.is_favourites ? {} : { visibility }) };
       return collection
         ? apiJson<Collection>("PATCH", `/collections/${collection.id}`, body)
         : apiJson<Collection>("POST", "/collections", body);
@@ -95,6 +97,30 @@ export function CollectionFormDialog({
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
+          {collection?.is_favourites ? null : (
+            <fieldset className="space-y-1.5">
+              <legend className="text-sm font-medium">Who can see it</legend>
+              {(
+                [
+                  ["shared", "Shared", "Everyone can see it. Only you and admins can change it."],
+                  ["private", "Private", "Only you and admins can see it."],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label key={value} className="flex cursor-pointer items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="collection-visibility"
+                    className="mt-1 size-3.5 accent-primary"
+                    checked={visibility === value}
+                    onChange={() => setVisibility(value)}
+                  />
+                  <span>
+                    {label} <span className="text-muted-foreground">· {hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           {saveM.isError ? <div className="text-sm text-destructive">{apiErrorMessage(saveM.error)}</div> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

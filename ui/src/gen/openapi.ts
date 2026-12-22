@@ -1166,14 +1166,23 @@ export interface components {
             created_at: string;
             description?: string;
             name: string;
+            /**
+             * @description Username of the owner. Users themselves are never in a backup: an owner this server
+             *     doesn't know (or none, in older backups) becomes whoever restores it.
+             */
+            owner?: string | null;
             /** @description `favourites` for the built-in Favourites collection. */
             system_key?: string | null;
+            /** @description `shared` or `private`. Missing (older backups) means shared. */
+            visibility?: string | null;
         };
         BackupCollectionSource: {
             /** @description Name of the LiMa collection it fills. */
             collection: string;
             items?: components["schemas"]["BackupSourceItem"][];
             keep_in_sync?: boolean;
+            /** @description Username of that collection's owner. */
+            owner?: string | null;
             /** @description `printables`, `makerworld` or `thingiverse`. */
             source: string;
             source_id: string;
@@ -1195,6 +1204,8 @@ export interface components {
             added_at: string;
             /** @description Collection name, or `None` when `system_key` identifies it. */
             name?: string | null;
+            /** @description Username of the collection's owner (of whose Favourites it is, for `system_key`). */
+            owner?: string | null;
             system_key?: string | null;
         };
         BackupProject: {
@@ -1323,6 +1334,8 @@ export interface components {
             new_password: string;
         };
         Collection: {
+            /** @description The caller can rename, delete and change the projects of this collection: the owner and admins. */
+            can_edit: boolean;
             /** @description Main images of up to 4 of the most recently added projects, for previews. */
             covers: components["schemas"]["CollectionCover"][];
             created_at: string;
@@ -1331,9 +1344,14 @@ export interface components {
             /** @description The built-in Favourites collection: always exists, can't be renamed or deleted. */
             is_favourites: boolean;
             name: string;
+            /** @description Username of the owner. */
+            owner: string;
+            owner_id: string;
             /** Format: int64 */
             project_count: number;
             updated_at: string;
+            /** @description `shared`: everyone can see it. `private`: only the owner (and admins) can. Favourites are always private. */
+            visibility: components["schemas"]["Visibility"];
         };
         CollectionCover: {
             asset_id: string;
@@ -1377,7 +1395,7 @@ export interface components {
         };
         CollectionPreviewResponse: {
             author?: string | null;
-            /** @description Already imported: the LiMa collection it went to. */
+            /** @description Already imported: the LiMa collection it went to (only when the caller can see it). */
             collection_id?: string | null;
             description: string;
             logged_in: boolean;
@@ -1467,8 +1485,9 @@ export interface components {
         CreateCollectionRequest: {
             /** @description Up to 2000 characters. */
             description?: string | null;
-            /** @description Trimmed, 1 to 100 characters. Unique ignoring case. */
+            /** @description Trimmed, 1 to 100 characters. Unique ignoring case among the caller's collections. */
             name: string;
+            visibility?: null | components["schemas"]["Visibility"];
         };
         CreateProjectRequest: {
             description?: string | null;
@@ -1835,6 +1854,7 @@ export interface components {
         PatchCollectionRequest: {
             description?: string | null;
             name?: string | null;
+            visibility?: null | components["schemas"]["Visibility"];
         };
         PatchProjectRequest: {
             description?: string | null;
@@ -1863,7 +1883,7 @@ export interface components {
         };
         ProjectDetailResponse: {
             assets: components["schemas"]["ProjectAssetResponse"][];
-            /** @description The user's collections containing the project, by name (Favourites is `is_favourite`). */
+            /** @description The collections containing the project that the caller can see, by name (their Favourites is `is_favourite`). */
             collections: components["schemas"]["ProjectCollectionResponse"][];
             created_at: string;
             description: string;
@@ -1889,7 +1909,7 @@ export interface components {
         ProjectListItem: components["schemas"]["ProjectRow"] & {
             /** Format: int64 */
             asset_count: number;
-            /** @description The user's collections containing the project (Favourites is reported as `is_favourite`). */
+            /** @description The collections containing the project that the caller can see (their Favourites is `is_favourite`). */
             collections: components["schemas"]["ProjectCollectionResponse"][];
             /** Format: int64 */
             image_count: number;
@@ -2231,6 +2251,8 @@ export interface components {
             role: components["schemas"]["Role"];
             username: string;
         };
+        /** @enum {string} */
+        Visibility: "shared" | "private";
         /** @description State of the filesystem watcher that triggers syncs automatically. */
         WatcherStatus: {
             /** @description Currently receiving filesystem events. */
@@ -2579,7 +2601,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every collection, sorted by name */
+            /** @description Your collections and the shared ones of other users (admins: every collection, but only their own Favourites), Favourites first then by name */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2630,7 +2652,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description A collection with that name already exists */
+            /** @description You already have a collection with that name */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2687,7 +2709,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Collection not found */
+            /** @description Collection not found, or someone else's private one */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2725,6 +2747,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Only the owner or an admin can delete a collection */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
             };
             /** @description Collection not found */
             404: {
@@ -2789,6 +2820,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Only the owner or an admin can change a collection */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection not found */
             404: {
                 headers: {
@@ -2798,7 +2838,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Name taken, or renaming Favourites */
+            /** @description Name taken, or renaming Favourites or making them shared */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2841,6 +2881,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Only the owner or an admin can change a collection's projects */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection or project not found */
             404: {
                 headers: {
@@ -2882,6 +2931,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Only the owner or an admin can change a collection's projects */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection or project not found */
             404: {
                 headers: {
@@ -2922,7 +2980,16 @@ export interface operations {
                     "application/json": components["schemas"]["CollectionSourceResponse"];
                 };
             };
-            /** @description Not imported from a site */
+            /** @description Only the collection's owner or an admin can use its source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or not imported from a site */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2966,7 +3033,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Not imported from a site */
+            /** @description Only the collection's owner or an admin can use its source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or not imported from a site */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2997,7 +3073,16 @@ export interface operations {
                     "application/json": components["schemas"]["StartSyncResponse"];
                 };
             };
-            /** @description Not imported from a site */
+            /** @description Only the collection's owner or an admin can use its source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or not imported from a site */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3108,7 +3193,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The others' tags, collections, favourite, and (where missing) description, source and cover were merged into the kept project, then the others were removed */
+            /** @description The others' tags, collections (every user's, Favourites included), and (where missing) description, source and cover were merged into the kept project, then the others were removed */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3997,7 +4082,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every tag, collection and project's metadata as a JSON file */
+            /** @description Every tag, collection (with its owner's username and visibility) and project's metadata as a JSON file. Users and passwords are never included. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4190,7 +4275,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role */
+            /** @description Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role; changing a collection needs its owner or an admin */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4199,7 +4284,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Collection not found */
+            /** @description Collection not found, or someone else's private one */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -5489,7 +5574,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Restored with its tags, collections and description. If its folder name was taken, it comes back as `<name>-restored`. */
+            /** @description Restored with its tags, collections (each back in its owner's collection, private ones included) and description. If its folder name was taken, it comes back as `<name>-restored`. */
             200: {
                 headers: {
                     [name: string]: unknown;
