@@ -22,5 +22,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["e2e", "playwright.config.ts"]
+  "include": ["e2e", "flows", "playwright.config.ts", "playwright.flows.config.ts"]
 }

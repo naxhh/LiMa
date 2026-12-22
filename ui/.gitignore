@@ -27,3 +27,6 @@ blob-report
 *.njsproj
 *.sln
 *.sw?
+flows/.auth
+playwright-report-flows
+test-results-flows

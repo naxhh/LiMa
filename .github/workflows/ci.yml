@@ -151,11 +151,78 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # The built image, run as a real process: the smoke test (scripts/system/run.sh), then the UI
+  # flows (ui/flows) in Chromium against a second container of the same image. The image comes
+  # from the same buildx cache as docker-build.
+  system:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LIMA_IMAGE: lima:ci
+      LIMA_URL: http://127.0.0.1:6767
+      # The first password of the admin in the container the flows run against.
+      LIMA_ADMIN_PASSWORD: flows-first-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.LIMA_IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: scripts/system/run.sh "$LIMA_IMAGE"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: ui
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: ui
+
+      - name: Start the server for the flows
+        run: |
+          docker run -d --name lima-flows -p 127.0.0.1:6767:6767 \
+            -e LIMA_ADMIN_PASSWORD="$LIMA_ADMIN_PASSWORD" "$LIMA_IMAGE"
+          for _ in $(seq 1 60); do
+            curl -fsS "$LIMA_URL/api/health" >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          docker logs lima-flows
+          echo "the server did not answer /api/health in 60s" >&2
+          exit 1
+
+      - name: Flows
+        run: pnpm test:flows
+        working-directory: ui
+
+      - name: Server log
+        if: failure()
+        run: docker logs lima-flows
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: flows-report
+          path: |
+            ui/playwright-report-flows
+            ui/test-results-flows
+          if-no-files-found: ignore
+          retention-days: 7
+
   # main only: publish `nightly` and `sha-<short>` once the whole run is green. The Extension and
   # Visual regression workflows are separate workflows, so they are waited for explicitly.
   publish-nightly:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, docker-build]
+    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, docker-build, system]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

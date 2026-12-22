@@ -15,6 +15,8 @@
     "test:visual:update": "./scripts/visual.sh --update-snapshots",
     "test:visual:release": "VISUAL_MODE=release ./scripts/visual.sh",
     "test:visual:release:update": "VISUAL_MODE=release ./scripts/visual.sh --update-snapshots",
+    "test:flows": "playwright test -c playwright.flows.config.ts",
+    "test:flows:release": "FLOWS_MODE=release playwright test -c playwright.flows.config.ts",
     "test:visual:local": "pnpm build && playwright test",
     "gen:api": "openapi-typescript ${OPENAPI_JSON:-../docs/openapi.json} -o src/gen/openapi.ts",
     "sync:design": "node scripts/sync-design.mjs"
