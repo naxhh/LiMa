@@ -1728,6 +1728,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lima-mcp"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "lima-server"
 version = "0.4.1"
 dependencies = [
