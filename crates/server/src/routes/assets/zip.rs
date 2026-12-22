@@ -245,11 +245,13 @@ pub async fn zip_entry(
             .unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(entry.size));
-    if params.download {
+    // A file that isn't a plain image is only ever a download: an html entry would run as this site.
+    if params.download || !crate::app::is_inline_safe(&mime) {
         headers.insert(
             header::CONTENT_DISPOSITION,
             crate::routes::project_download::content_disposition(&file_name),
         );
     }
+    crate::app::restrict_user_file(headers);
     Ok(res)
 }
