@@ -1441,6 +1441,13 @@ export interface components {
         };
         HealthResponse: {
             db: boolean;
+            /**
+             * @description Optional API features this server has, so clients that ship separately (the browser
+             *     extension) can tell what they may call. Names are only ever added.
+             */
+            features: string[];
+            /** @description Server version. */
+            version: string;
         };
         IgnoredFolderItem: {
             /** @description When it was removed from LiMa (RFC 3339). */

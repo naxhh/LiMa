@@ -50,7 +50,7 @@ The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/health` | Health check (DB ping) |
+| GET | `/health` | Health check (DB ping). Also `version` and `features`, the optional API features this server has (e.g. `bambu_token_header`), for clients that ship separately |
 
 ### Stats
 
@@ -134,7 +134,7 @@ Every response carries `Tus-Resumable: 1.0.0`. The largest upload is
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/imports/preview` | Read a model page (`{url}`): name, description, tags, images, files. Downloads nothing |
-| POST | `/imports` | Create the project now and download the chosen `file_ids` (+ images) in the background. `401 bambu_login_required` when a MakerWorld download has no working Bambu token |
+| POST | `/imports` | Create the project now and download the chosen `file_ids` (+ images) in the background. `401 bambu_login_required` when a MakerWorld download has no working Bambu token. The Bambu token is read from the `X-Bambu-Token` header (the browser extension sends it), else from the login cookie. The same applies to the other import routes and `/integrations/bambu/status` |
 | GET | `/imports/{job_id}` | Import progress (`downloading`, `importing`, `complete`, `failed`). A failed import removes its project. Jobs live in memory for an hour after they finish |
 | GET | `/integrations/bambu/status` | Whether this browser's Bambu token works |
 | POST | `/integrations/bambu/login` | Start a Bambu login (`{account, password}`) → `logged_in`, `code_sent` or `tfa_required` |
