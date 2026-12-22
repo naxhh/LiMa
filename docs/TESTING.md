@@ -340,7 +340,7 @@ the branch to be up to date, and forbids force pushes and deletions. The require
 
 `backend-static`, `backend-unit`, `backend-integration`, `contract`, `ui-static`, `ui-unit`,
 `docker-build`, `system`, `build` (the extension), `extension-integration`,
-`extension-pr-checklist` and `visual`.
+`extension-pr-checklist`, `visual` and `audit`.
 
 `publish-nightly` is deliberately not required: it only runs on `main`.
 
