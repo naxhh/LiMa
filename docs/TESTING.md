@@ -28,7 +28,8 @@ yet is marked **planned, phase Pn**.
 | UI visual | optional | Chromium 1440 + 390 | Chromium + Firefox at 390, 768, 1024, 1440 | exists |
 | UI flows against the real image | optional | Chromium | + Firefox and multiple widths | planned, phase P4 |
 | Extension static, unit and component | yes | yes | yes | exists |
-| Extension Chromium integration | optional | yes | yes | planned, phase P5 |
+| Extension Chromium integration | optional | yes | yes | exists |
+| Extension visual (popup, options) | optional | Chromium | Chromium | exists |
 | Dependency audit | - | PRs that change a lockfile | rc blocks on it | planned, phase P6 |
 | Live canary (real Printables, MakerWorld...) | - | - | rc report-only, manual dispatch | planned, phase P6 |
 
@@ -108,6 +109,9 @@ pnpm typecheck
 pnpm lint                 # eslint
 pnpm lint:firefox         # builds the Firefox output and runs web-ext lint on it
 pnpm test                 # unit and component tests
+pnpm exec playwright install chromium   # once
+pnpm test:e2e             # Chromium integration (builds the extension first)
+pnpm test:visual          # popup and options screenshots, in the CI Playwright image
 ```
 
 ## UI unit and component tests
@@ -162,6 +166,40 @@ LIMA_URL=http://localhost:6767 LIMA_TOKEN=lima_… node scripts/record-fixtures.
 
 See [extension/README.md](../extension/README.md#tests) for what it records and scrubs.
 
+### Extension integration
+
+Playwright (`extension/playwright.config.ts`, specs in `extension/e2e/`) launches Chromium with the
+built extension loaded (a persistent context, `--load-extension`, `channel: 'chromium'` for the
+headless mode that runs extensions). `pnpm build:e2e` builds it and makes one change to the manifest
+copy it tests: the optional host permissions become granted ones, because the real permission prompt
+cannot be clicked by a test. Everything else is the real build.
+
+- The three sites are served from `extension/test/fixtures/<site>/page.html` through `context.route`,
+  their images are one local picture, and **any other request is aborted** and fails the test.
+- Lima is `test/mock-lima.ts` behind a real local HTTP port (the background service worker's
+  requests cannot be routed by Playwright). It has accounts, API tokens and roles, and records what
+  the extension sent, typed from `src/gen/openapi.ts`.
+- `e2e/import.spec.ts`: the in-page button on each site (import with the saved defaults, the
+  Printables and Bambu login headers, a model already in the library, Thingiverse's refusal), the
+  API-token states (no token, revoked, a viewer, a Lima without accounts), the popup importing a
+  pasted link, and signing in with a token on the options page. Fake login cookies stand in for the
+  user's login; the real ones are tried by hand (see above).
+- `pnpm test:e2e` runs on the host with your own Chromium. CI runs the whole config in the pinned
+  Playwright image, as the `extension-integration` job.
+
+### Extension visual regression
+
+`e2e/visual.spec.ts` takes screenshots of the popup (first run, no token, nothing to import, a model
+with and without a login, a model already in the library, a refusal) and of the options page (first
+run, signed in, a bad token) against the PNGs in `extension/e2e/__screenshots__/`. It follows the
+rules of [ui/e2e/README.md](../ui/e2e/README.md): Lima mocked with fixed data on a fixed port, the
+clock frozen, one local picture for every image, the fonts shipped in the extension, baselines made
+in the pinned Playwright image (`pnpm test:visual`, which runs `scripts/e2e.sh`), committed, normal
+mode only (Chromium, the popup at its own 380px width, the options page at 800px). Update them
+with `pnpm test:visual:update` and read the diff. There is no release-mode matrix: the extension has
+no responsive layout to cover. They run inside the `extension-integration` job, so a screenshot
+change fails that check.
+
 ## CI jobs
 
 CI is a handful of workflows. Each row is a job and, once the PR is open, a status check.
@@ -176,6 +214,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `contract` | `ci.yml` | `pnpm gen:api` in `ui/` and `extension/` from `docs/openapi.json`, then `git diff --exit-code` on the two generated files |
 | `docker-build` | `ci.yml` | Builds the image without pushing |
 | `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
+| `extension-integration` | `extension.yml` | Extension Chromium integration and popup/options visual regression, in the pinned Playwright image |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
 
 `publish-nightly` (in `ci.yml`) is not a check: on a push to `main` it waits for every job above,

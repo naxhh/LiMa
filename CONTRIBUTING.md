@@ -83,6 +83,7 @@ pnpm typecheck
 pnpm lint
 pnpm lint:firefox
 pnpm test
+pnpm test:e2e       # Chromium with the extension loaded (playwright install chromium once)
 ```
 
 CI runs all of this on every pull request, plus the extension, the visual tests and a Docker build.

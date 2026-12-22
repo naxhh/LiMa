@@ -42,3 +42,35 @@ jobs:
         with:
           name: lima-extension
           path: extension/.output/*.zip
+
+  # Chromium with the built extension loaded: the flows (e2e/import.spec.ts) and the popup and
+  # options screenshots (e2e/visual.spec.ts). Third-party sites are served from test/fixtures and
+  # Lima is a local mock, so nothing here touches the network. Same image as scripts/e2e.sh and
+  # visual.yml: the browser build and system fonts decide the pixels.
+  extension-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --ipc=host
+    defaults:
+      run:
+        working-directory: extension
+    env:
+      HOME: /root
+    steps:
+      - uses: actions/checkout@v4
+      # Node 25+ dropped corepack; the image ships Node without it.
+      - run: npm install -g pnpm@12.25.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:e2e
+      - run: pnpm exec playwright test
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-e2e-report
+          path: |
+            extension/playwright-report
+            extension/test-results
+          if-no-files-found: ignore
+          retention-days: 7

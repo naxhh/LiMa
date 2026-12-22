@@ -13,6 +13,11 @@ export default defineConfig([
     languageOptions: { globals: globals.browser },
   },
   {
+    // Playwright fixtures are written `async ({}, use) => …`: `use` is not a React hook.
+    files: ['e2e/**/*.ts'],
+    rules: { 'react-hooks/rules-of-hooks': 'off', 'no-empty-pattern': 'off' },
+  },
+  {
     files: ['scripts/**/*.mjs', '*.config.{js,ts}'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },

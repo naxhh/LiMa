@@ -2,3 +2,5 @@ node_modules
 .output
 .wxt
 web-ext.config.ts
+playwright-report
+test-results
