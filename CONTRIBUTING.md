@@ -75,6 +75,7 @@ cargo nextest run --workspace          # --profile unit or --profile integration
 cd ui
 pnpm exec tsc -b
 pnpm lint
+pnpm test                              # unit and component tests (vitest); pnpm test:watch while you work
 pnpm build
 ```
 

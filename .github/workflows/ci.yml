@@ -88,6 +88,24 @@ jobs:
       - run: pnpm exec tsc -b
       - run: pnpm lint
 
+  ui-unit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
   # Builds the image without pushing. The same build, from the same cache, is what publish-nightly
   # pushes.
   docker-build:
@@ -106,7 +124,7 @@ jobs:
   # Visual regression workflows are separate workflows, so they are waited for explicitly.
   publish-nightly:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-static, backend-unit, backend-integration, ui-static, docker-build]
+    needs: [backend-static, backend-unit, backend-integration, ui-static, ui-unit, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
