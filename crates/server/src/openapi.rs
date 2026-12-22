@@ -57,6 +57,7 @@ use crate::{archive, collection_sync, routes};
         routes::uploads::upload_terminate,
 
         routes::imports::import_preview,
+        routes::import_lookup::import_lookup,
         routes::imports::start_import,
         routes::imports::import_status,
         routes::imports::discard_import,
@@ -98,6 +99,11 @@ use crate::{archive, collection_sync, routes};
     components(schemas(
         crate::models::http_error::ApiErrorBody,
         routes::health::HealthResponse,
+        routes::import_lookup::LookupRequest,
+        routes::import_lookup::LookupResponse,
+        routes::import_lookup::LookupItem,
+        routes::import_lookup::LookupProject,
+        routes::import_lookup::LookupCollection,
 
         routes::project::ListProjectsResponse,
         routes::project::ProjectListItem,

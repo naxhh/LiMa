@@ -20,6 +20,7 @@ pub mod project_download;
 pub mod project_favourite;
 pub mod bambu;
 pub mod imports;
+pub mod import_lookup;
 pub mod metadata;
 pub mod ignored_folders;
 pub mod trash;

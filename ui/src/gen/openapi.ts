@@ -340,6 +340,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/imports/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["import_lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/imports/preview": {
         parameters: {
             query?: never;
@@ -1607,6 +1623,33 @@ export interface components {
              */
             retention_days: number;
         };
+        LookupCollection: {
+            id: string;
+            name: string;
+        };
+        LookupItem: {
+            collection?: null | components["schemas"]["LookupCollection"];
+            /** @description `model`, `collection` or `unsupported`. */
+            kind: string;
+            project?: null | components["schemas"]["LookupProject"];
+            /** @description `printables`, `makerworld` or `thingiverse`. */
+            source?: string | null;
+            source_id?: string | null;
+            url: string;
+        };
+        LookupProject: {
+            /** @description Asset whose thumbnail shows it (the cover, or a model when it has no image). */
+            cover_asset_id?: string | null;
+            id: string;
+            name: string;
+        };
+        LookupRequest: {
+            urls: string[];
+        };
+        LookupResponse: {
+            /** @description One entry per requested URL, in the same order. */
+            items: components["schemas"]["LookupItem"][];
+        };
         MergeTagRequest: {
             /** @description Id of the tag to merge this tag into. */
             into_tag_id: string;
@@ -1766,7 +1809,6 @@ export interface components {
             removed: number;
             /** @description Trash items created, to restore from. */
             trash_ids: string[];
-            /** @description What `update_from_id` changed in the kept project, when one was given. */
             updated?: null | components["schemas"]["UpdatedFiles"];
         };
         /** @description What a restore did (or would do, for a dry run). */
@@ -1849,7 +1891,10 @@ export interface components {
             resume_job_id?: string | null;
             /** @description Defaults to the model tags. */
             tags?: string[] | null;
-            /** @description Apply the import to this project instead of creating a copy (the duplicate dialog's "Update existing project"). */
+            /**
+             * @description Apply the import to this project instead of creating a copy (the duplicate dialog's
+             *     "Update existing project").
+             */
             update_project_id?: string | null;
             url: string;
         };
@@ -2003,6 +2048,9 @@ export interface components {
             size_bytes: number;
             trashed_at: string;
         };
+        UpdateCollectionSourceRequest: {
+            keep_in_sync: boolean;
+        };
         UpdatedFiles: {
             /** Format: int64 */
             added: number;
@@ -2010,9 +2058,6 @@ export interface components {
             replaced: number;
             /** Format: int64 */
             unchanged: number;
-        };
-        UpdateCollectionSourceRequest: {
-            keep_in_sync: boolean;
         };
         /** @description State of the filesystem watcher that triggers syncs automatically. */
         WatcherStatus: {
@@ -3070,6 +3115,39 @@ export interface operations {
             };
             /** @description Unknown job (or finished more than an hour ago) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    import_lookup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Which of the links the library already has */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookupResponse"];
+                };
+            };
+            /** @description Too many links */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
