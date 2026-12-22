@@ -3,7 +3,8 @@
 # --- UI ---------------------------------------------------------------------
 FROM node:22-bookworm-slim AS ui
 
-RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
+# corepack reads the pnpm version from `packageManager` in ui/package.json.
+RUN corepack enable
 WORKDIR /app/ui
 
 COPY ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ./

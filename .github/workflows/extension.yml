@@ -1,11 +1,10 @@
 name: Extension
 
+# No path filter on purpose: a path-skipped required check stays pending forever.
 on:
   pull_request:
-    paths: ["extension/**", ".github/workflows/extension.yml"]
   push:
     branches: [main]
-    paths: ["extension/**", ".github/workflows/extension.yml"]
   workflow_dispatch:
 
 permissions:

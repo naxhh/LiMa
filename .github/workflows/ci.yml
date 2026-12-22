@@ -1,0 +1,165 @@
+name: CI
+
+# Every PR and every push to main runs everything. No path filters on purpose: a path-skipped
+# required check stays pending forever. Every job here is a required check on main; a new job
+# must be added to branch protection too (docs/TESTING.md).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  backend-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  backend-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --workspace --profile ci-unit
+      - name: Flaky tests
+        if: always()
+        run: python3 scripts/ci/flaky-summary.py target/nextest/ci-unit/junit.xml "unit tests"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-backend-unit
+          path: target/nextest/ci-unit/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  backend-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --workspace --profile ci-integration
+      - name: Flaky tests
+        if: always()
+        run: python3 scripts/ci/flaky-summary.py target/nextest/ci-integration/junit.xml "integration tests"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-backend-integration
+          path: target/nextest/ci-integration/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  ui-static:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc -b
+      - run: pnpm lint
+
+  # Builds the image without pushing. The same build, from the same cache, is what publish-nightly
+  # pushes.
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # main only: publish `nightly` and `sha-<short>` once the whole run is green. The Extension and
+  # Visual regression workflows are separate workflows, so they are waited for explicitly.
+  publish-nightly:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend-static, backend-unit, backend-integration, ui-static, docker-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for the Extension and Visual regression runs on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          for workflow in extension.yml visual.yml; do
+            for attempt in $(seq 1 120); do
+              result=$(gh run list --workflow "$workflow" --commit "$SHA" --event push --limit 1 \
+                --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+              echo "$workflow: ${result:-not started}"
+              case "$result" in
+                "completed success") break ;;
+                completed*) echo "$workflow did not succeed on $SHA; not publishing" >&2; exit 1 ;;
+              esac
+              sleep 20
+            done
+            case "$result" in
+              "completed success") ;;
+              *) echo "Timed out waiting for $workflow" >&2; exit 1 ;;
+            esac
+          done
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/naxhh/lima
+          flavor: latest=false
+          tags: |
+            type=raw,value=nightly
+            type=sha,prefix=sha-
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
