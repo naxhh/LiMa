@@ -215,7 +215,23 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `docker-build` | `ci.yml` | Builds the image without pushing |
 | `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
 | `extension-integration` | `extension.yml` | Extension Chromium integration and popup/options visual regression, in the pinned Playwright image |
+| `extension-pr-checklist` | `extension.yml` | On a PR that changes `extension/**`, the description must have the login-flow box ticked; passes on everything else (see below) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
+
+### Extension PR checklist
+
+[`.github/pull_request_template.md`](../.github/pull_request_template.md) has the line
+
+    - [ ] If this changes `extension/**`: I tried the login-dependent import flows by hand in a real browser.
+
+`extension-pr-checklist` lists the files of the PR through the API and, if any is under `extension/`
+(or was moved out of it), requires that exact line to be ticked in the description. It always runs
+(no path filter) and passes trivially when `extension/` is untouched and on pushes. The line is matched
+whole and must appear exactly once outside code blocks and HTML comments, so other text in the
+description cannot satisfy it (`scripts/ci/extension-checklist.py`; its tests are
+`python3 -m unittest scripts/ci/test_extension_checklist.py`). The job re-runs when the description
+is edited. Ticking the box is a statement that a person did it: CI cannot, since those flows need a
+real MakerWorld or Printables login.
 
 `publish-nightly` (in `ci.yml`) is not a check: on a push to `main` it waits for every job above,
 including the extension and visual runs on that commit, and only then publishes the image.

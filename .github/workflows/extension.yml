@@ -3,6 +3,8 @@ name: Extension
 # No path filter on purpose: a path-skipped required check stays pending forever.
 on:
   pull_request:
+    # `edited` re-runs the checklist when the description is edited.
+    types: [opened, edited, synchronize, reopened]
   push:
     branches: [main]
   workflow_dispatch:
@@ -15,6 +17,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A PR that changes extension/** must say a person tried the login-dependent flows (MakerWorld and
+  # Printables downloads need a real login, so CI cannot). It always runs and passes on anything
+  # else, including pushes: a skipped required check blocks merges.
+  extension-pr-checklist:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - if: github.event_name != 'pull_request'
+        run: echo 'Not a pull request, nothing to check.'
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+      - if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        # The live description and file list, not the event payload, so re-running the job sees an
+        # edit. Nothing from the description goes through the shell: it is written to a file.
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
+          python3 -m unittest scripts/ci/test_extension_checklist.py
+          python3 scripts/ci/extension-checklist.py --body-file "$RUNNER_TEMP/body.md" --files-file "$RUNNER_TEMP/files.txt"
+
   build:
     runs-on: ubuntu-latest
     defaults:
