@@ -637,6 +637,7 @@ pub(crate) async fn import_model_now(
     model: RemoteModel,
     files: Vec<RemoteFile>,
     bambu_token: Option<String>,
+    printables_token: Option<String>,
 ) -> Result<String, ModelImportError> {
     let now = now_rfc3339();
     let tags: Vec<String> = model.tags.iter().filter_map(|t| lima_domain::models::tag::normalize_tag_name(t)).collect();
@@ -670,7 +671,7 @@ pub(crate) async fn import_model_now(
         model,
         files,
         token: bambu_token,
-        printables_token: None,
+        printables_token,
         extract_zips: false,
         keep_zips: false,
         cover_name: None,
