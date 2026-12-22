@@ -106,6 +106,37 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
+  # The Rust snapshot test (backend-integration) keeps docs/openapi.json in step with the server;
+  # this job keeps the generated TypeScript types in step with the snapshot.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            ui/pnpm-lock.yaml
+            extension/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: ui
+      - run: pnpm install --frozen-lockfile
+        working-directory: extension
+      - run: pnpm gen:api
+        working-directory: ui
+      - run: pnpm gen:api
+        working-directory: extension
+      - name: Generated types are up to date
+        run: |
+          git diff --exit-code -- ui/src/gen/openapi.ts extension/src/gen/openapi.ts || {
+            echo "::error::Generated API types differ from docs/openapi.json. Run 'pnpm gen:api' in ui/ and extension/ and commit the result."
+            exit 1
+          }
+
   # Builds the image without pushing. The same build, from the same cache, is what publish-nightly
   # pushes.
   docker-build:
@@ -124,7 +155,7 @@ jobs:
   # Visual regression workflows are separate workflows, so they are waited for explicitly.
   publish-nightly:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-static, backend-unit, backend-integration, ui-static, ui-unit, docker-build]
+    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

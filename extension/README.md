@@ -110,8 +110,8 @@ pnpm test           # unit and component tests (vitest, jsdom, Testing Library)
 runs the extension's own client against a real server it starts on a throwaway library: it creates users and
 API tokens and checks the 401 and 403 states, an extension origin, revoking and the server log, with no mocks.
 
-`pnpm gen:api` regenerates `src/gen/openapi.ts` from a running Lima (`LIMA_URL`, default
-`http://localhost:6767`).
+`pnpm gen:api` regenerates `src/gen/openapi.ts` from the committed `docs/openapi.json` (see
+CONTRIBUTING.md, "API types and OpenAPI"). Set `OPENAPI_JSON` to a file or URL to read another document.
 
 ## Build and install
 
