@@ -9,7 +9,7 @@ yet is marked **planned, phase Pn**.
 |-------------|------|--------------|
 | **Dev** | Your machine | Any tier can be run. Nothing is enforced locally: no hooks, no retries. |
 | **CI** | Every pull request and every push to `main` | Runs everything, with no path filters. Every job is a required check. |
-| **Release** | A release-candidate tag (planned, phase P6) | The widest run: more browsers and widths, upgrade and audit checks. |
+| **Release** | A release-candidate tag (`v1.2.3-rc.1`, see [`release.yml`](../.github/workflows/release.yml)) | The widest run: everything CI runs, with more browsers and widths, plus the upgrade test, the full audit and the live canary. Then the very same image is promoted. |
 
 ## Tiers by environment
 
@@ -21,7 +21,7 @@ yet is marked **planned, phase Pn**.
 | Backend unit | yes | yes | yes | exists |
 | Backend integration | yes | yes | yes | exists |
 | Backend system (built image as a process) | optional | yes | yes | exists |
-| Backend upgrade (old data into the new image) | - | - | yes | planned, phase P6 |
+| Backend upgrade (old data into the new image) | - | - | yes (`scripts/system/upgrade.sh`) | exists |
 | Contract (API vs OpenAPI vs UI types) | yes | yes | yes | exists |
 | UI static (tsc, eslint) | yes | yes | yes | exists |
 | UI unit and component | yes | yes | yes | exists |
@@ -300,11 +300,14 @@ is a warning, never a red run.
 | Tag | Published when |
 |-----|----------------|
 | `nightly` | Every push to `main`, after the whole CI run on that commit is green |
-| `sha-<short>` | Same as `nightly` (and on release tags) |
-| `latest` | A stable release tag (`v1.2.3`, no `-` suffix). It means "the latest stable release" |
-| `1.2.3`, `1.2` | A release tag (`1.2` is skipped for a prerelease such as `v1.2.3-rc.1`) |
+| `sha-<short>` | Same as `nightly`, and for release candidates |
+| `1.2.3-rc.1` | A release candidate tag (`v1.2.3-rc.1`) whose full release run is green |
+| `1.2.3`, `1.2` | The final tag (`v1.2.3`) on the same commit: the release candidate's image gets these tags, **no rebuild** (the digest is the same) |
+| `latest` | Same, only when `1.2.3` is the newest stable release. It means "the latest stable release" |
 
-Pull requests build the image but never push it.
+`release.yml` is the only workflow that publishes release images. Pull requests build the image but
+never push it.
+
 
 ## Adding a required check
 

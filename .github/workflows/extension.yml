@@ -16,7 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: extension-${{ github.ref }}
+  # `github.workflow` is the caller's name when called, so a release dry run on a PR does not
+  # cancel (or get cancelled by) the PR's own run of this workflow.
+  group: ${{ github.workflow }}-extension-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
