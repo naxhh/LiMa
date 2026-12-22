@@ -20,13 +20,13 @@ yet is marked **planned, phase Pn**.
 | Backend static (fmt, clippy) | yes | yes | yes | exists |
 | Backend unit | yes | yes | yes | exists |
 | Backend integration | yes | yes | yes | exists |
-| Backend system (built image as a process) | optional | yes | yes | planned, phase P4 |
+| Backend system (built image as a process) | optional | yes | yes | exists |
 | Backend upgrade (old data into the new image) | - | - | yes | planned, phase P6 |
 | Contract (API vs OpenAPI vs UI types) | yes | yes | yes | exists |
 | UI static (tsc, eslint) | yes | yes | yes | exists |
 | UI unit and component | yes | yes | yes | exists |
 | UI visual | optional | Chromium 1440 + 390 | Chromium + Firefox at 390, 768, 1024, 1440 | exists |
-| UI flows against the real image | optional | Chromium | + Firefox and multiple widths | planned, phase P4 |
+| UI flows against the real image | optional | Chromium | + Firefox and multiple widths | exists |
 | Extension static, unit and component | yes | yes | yes | exists |
 | Extension Chromium integration | optional | yes | yes | exists |
 | Extension visual (popup, options) | optional | Chromium | Chromium | exists |
@@ -114,6 +114,45 @@ pnpm test:e2e             # Chromium integration (builds the extension first)
 pnpm test:visual          # popup and options screenshots, in the CI Playwright image
 ```
 
+## System tier and UI flows
+
+Both run against the real Docker image, as a running process, and need docker or podman.
+
+```bash
+docker build -t lima:dev .
+
+scripts/system/run.sh lima:dev          # smoke test, about 30 seconds, throwaway volumes
+scripts/system/run.sh lima:dev seed     # or the two halves, on volumes you name (see the script header)
+scripts/system/run.sh lima:dev verify
+
+docker run -d --name lima-flows -p 6767:6767 -e LIMA_ADMIN_PASSWORD=flows-first-password lima:dev
+cd ui
+pnpm exec playwright install chromium   # once
+LIMA_URL=http://127.0.0.1:6767 LIMA_ADMIN_PASSWORD=flows-first-password pnpm test:flows
+```
+
+**System smoke** (`scripts/system/run.sh <image> [smoke|seed|verify]`, bash and curl). `smoke` starts
+the image on empty volumes and checks: `/api/health` and the served UI; signing in as the admin with
+`LIMA_ADMIN_PASSWORD` and the forced password change; creating a project and uploading two files with
+tus; a collection; a container restart on the same volumes (the data and the new password survive,
+the files are served byte for byte, the project has a thumbnail); a folder dropped into the library
+being picked up by the watcher, and its model getting a rendered thumbnail. `seed` and `verify` are
+the first and the middle part of that, with fixed names (documented at the top of the script) so the
+release upgrade test can seed an old image with the old release's copy of the script and verify the
+new image with the new one.
+
+**UI flows** (`ui/flows`, `ui/playwright.flows.config.ts`) drive the UI of a server that is already
+running (`LIMA_URL`, no `webServer`) and assert behaviour, not pixels. They sign in once as the admin
+(`LIMA_ADMIN_PASSWORD` is the server's first password; the first run changes it to
+`LIMA_ADMIN_NEW_PASSWORD`, `flows-admin-password-2` by default, and later runs use that), seed data
+through the API where that is faster, and name everything with a random suffix, so they run in
+parallel and against a server that keeps its data. The flows: `01-sign-in` (with the forced password
+change), `02-create-project`, `03-upload-files` (tus), `04-viewer` (WebGL canvas is not blank),
+`05-tag-and-search`, `06-collection`, `07-delete-restore`, `08-command-palette`, `09-phone`. Chromium
+runs with software GL (`--use-angle=swiftshader`), so the viewer works without a GPU.
+`FLOWS_MODE=release pnpm test:flows` (`pnpm test:flows:release`) also runs Firefox (the viewer flow
+skips itself in a Firefox without WebGL) and widths 1440, 1024, 768 and 390.
+
 ## UI unit and component tests
 
 [vitest](https://vitest.dev) with jsdom and Testing Library, configured in `ui/vitest.config.ts`.
@@ -136,14 +175,14 @@ and are covered somewhere else:
 
 | Not testable at component level | Covered by |
 |---------------------------------|------------|
-| The WebGL model viewer (`model-viewer-canvas.tsx`) | UI flow "3D viewer canvas is non-blank" (planned, P4) |
-| CSS layout, overflow and the responsive nav | `ui/e2e/layout.spec.ts` and the phone-width flow (planned, P4) |
-| The virtualised grid (`react-virtual` needs real measurements) | Visual regression and the library flows (planned, P4) |
-| Real file inputs, the dropzone and tus uploads | The upload flow (planned, P4) |
-| The command palette and shortcuts (focus and key handling in a real browser) | Component test in `search-palette.test.tsx`, plus the keyboard flow (planned, P4) |
+| The WebGL model viewer (`model-viewer-canvas.tsx`) | Flow `04-viewer`: the canvas is not one flat colour |
+| CSS layout, overflow and the responsive nav | `ui/e2e/layout.spec.ts` and flow `09-phone` (bottom nav, no sideways scroll) |
+| The virtualised grid (`react-virtual` needs real measurements) | Visual regression and the library flows (`02-create-project`, `05-tag-and-search`, `07-delete-restore`) |
+| Real file inputs, the dropzone and tus uploads | Flows `02-create-project` and `03-upload-files` |
+| The command palette and shortcuts (focus and key handling in a real browser) | Component test in `search-palette.test.tsx`, plus flow `08-command-palette` |
 
 The rule: a pull request that adds a component with something jsdom cannot test adds a row to this
-table and a flow that covers it. Mark a flow that does not exist yet "planned" with its phase.
+table and a flow that covers it. Mark a flow that does not exist yet "planned".
 
 ## Extension tests
 
@@ -213,6 +252,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `ui-unit` | `ci.yml` | `pnpm test` in `ui/`: unit and component tests |
 | `contract` | `ci.yml` | `pnpm gen:api` in `ui/` and `extension/` from `docs/openapi.json`, then `git diff --exit-code` on the two generated files |
 | `docker-build` | `ci.yml` | Builds the image without pushing |
+| `system` | `ci.yml` | Builds the image (same cache as `docker-build`, loaded into the local daemon), runs `scripts/system/run.sh`, then starts a container and runs `pnpm test:flows` in Chromium |
 | `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
 | `extension-integration` | `extension.yml` | Extension Chromium integration and popup/options visual regression, in the pinned Playwright image |
 | `extension-pr-checklist` | `extension.yml` | On a PR that changes `extension/**`, the description must have the login-flow box ticked; passes on everything else (see below) |
