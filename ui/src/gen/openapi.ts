@@ -1212,6 +1212,11 @@ export interface components {
             /** @description Collection names (the built-in Favourites is listed by its key, see `BackupCollection`). */
             collections?: components["schemas"]["BackupMembership"][];
             created_at: string;
+            /**
+             * @description Username of the user who created the project. Only the trash snapshot of a project
+             *     carries it (so a restore keeps it); backups leave it out.
+             */
+            created_by?: string | null;
             description?: string;
             /** @description blake3 hashes of the project's files, sorted. Used to match renamed folders. */
             file_hashes?: string[];
@@ -1886,6 +1891,8 @@ export interface components {
             /** @description The collections containing the project that the caller can see, by name (their Favourites is `is_favourite`). */
             collections: components["schemas"]["ProjectCollectionResponse"][];
             created_at: string;
+            /** @description Username of the user who created the project through the API; null for projects found on disk and older ones. */
+            created_by?: string | null;
             description: string;
             folder_path: string;
             id: string;
@@ -1911,6 +1918,8 @@ export interface components {
             asset_count: number;
             /** @description The collections containing the project that the caller can see (their Favourites is `is_favourite`). */
             collections: components["schemas"]["ProjectCollectionResponse"][];
+            /** @description Username of the user who created the project through the API; null for projects found on disk and older ones. */
+            created_by?: string | null;
             /** Format: int64 */
             image_count: number;
             is_favourite: boolean;
@@ -2197,6 +2206,8 @@ export interface components {
             updated_at: string;
         };
         TrashItem: {
+            /** @description Username of the user who moved it to the trash; null when unknown (older items). */
+            deleted_by?: string | null;
             /** @description When it will be deleted for good (RFC 3339). */
             expires_at: string;
             /** Format: int64 */

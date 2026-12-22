@@ -115,6 +115,11 @@ The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at
 
 ### Projects
 
+Project list items and details carry a read-only `created_by`: the username of the user who created
+the project through the API (create, URL import, collection import; a synced collection acts as the
+user who started the run, else the collection's owner). It is `null` for projects found by the scanner
+and for projects that existed before it was recorded.
+
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/projects` | Create project (metadata only) |
@@ -234,8 +239,8 @@ Deleted projects move to `<library>/.lima-trash/<id>/` with their metadata kept,
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/trash` | Trashed projects (newest first) and the retention in days |
-| POST | `/trash/{trash_id}/restore` | Move the folder back, re-index it and reapply tags, collections, description and cover. Each collection membership goes back to its own owner's collection (private ones included); one the snapshot has no owner for goes to the user restoring. A taken folder name comes back as `<name>-restored` |
+| GET | `/trash` | Trashed projects (newest first) and the retention in days. Each item has a read-only `deleted_by`, the username of the user who trashed it (`null` for older items and for files replaced by an update) |
+| POST | `/trash/{trash_id}/restore` | Move the folder back, re-index it and reapply tags, collections, description, cover and `created_by`. Each collection membership goes back to its own owner's collection (private ones included); one the snapshot has no owner for goes to the user restoring. A taken folder name comes back as `<name>-restored` |
 | DELETE | `/trash/{trash_id}` | Delete one item for good |
 | DELETE | `/trash` | Empty the trash |
 
@@ -288,7 +293,7 @@ and so does every collection of a version 1 backup (shared). Version 1 files sti
 backup are ignored again, and dropped from the index if a sync had brought them back.
 Imported collections come back with their sync settings and what sync knew about each model,
 and duplicate groups marked "not duplicates" stay hidden (both are stored by folder, so they
-survive a rebuilt database).
+survive a rebuilt database). `created_by` and `deleted_by` are not part of backups.
 
 | Method | Path | Purpose |
 |--------|------|---------|
