@@ -28,7 +28,7 @@ Lima is a self-hosted library for 3D printing projects (https://github.com/naxhh
 
 Works with your own sign-in. MakerWorld and Printables only give files to signed-in users, so the extension passes your login on those sites to your Lima server for the import. Nothing is sent anywhere else.
 
-Requires a running Lima server (version 0.3.0 or newer). The extension has no server of its own, collects no data and has no analytics. Privacy policy: https://github.com/naxhh/LiMa/blob/main/extension/PRIVACY.md
+Requires a running Lima server (version 0.3.0 or newer). A Lima with accounts (0.4.0 and newer) needs an API token: create one on your Profile page in Lima and paste it in the extension's options. The extension has no server of its own, collects no data and has no analytics. Privacy policy: https://github.com/naxhh/LiMa/blob/main/extension/PRIVACY.md
 
 Open source: https://github.com/naxhh/LiMa/tree/main/extension
 ```

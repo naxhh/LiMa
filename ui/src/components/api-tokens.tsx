@@ -116,7 +116,7 @@ function expiryText(t: ApiToken): string {
 function TokenRow({ token: t, onRevoke }: { token: ApiToken; onRevoke: () => void }) {
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 last:border-b-0">
-      <div className="min-w-0 flex-1 basis-48">
+      <div className="min-w-0 flex-1 basis-full sm:basis-48">
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className={cn("truncate font-medium", t.expired && "text-muted-foreground line-through")}>{t.name}</span>
           {t.expired ? <Badge variant="destructive">Expired</Badge> : null}

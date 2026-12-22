@@ -65,7 +65,13 @@ pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) 
             }
         }
     } else {
-        if !same_origin(req.method(), req.headers()) {
+        // The check protects a session cookie from forged writes. A request with no cookie and no
+        // token has nothing to forge: it gets a plain 401 below (so an extension with no token
+        // saved is told to sign in, not that its origin is wrong). Login has no cookie to
+        // protect either, but a forged login would sign the victim in as someone else, so
+        // the open routes keep the check.
+        let anonymous = !matches!(access, Access::Open) && session::token_from_headers(req.headers()).is_none();
+        if !anonymous && !same_origin(req.method(), req.headers()) {
             return ApiErrorResponse::new(StatusCode::FORBIDDEN, "origin_mismatch", "The request does not come from this site").into_response();
         }
         if !matches!(access, Access::Open)

@@ -47,6 +47,20 @@ describe('quickImport', () => {
     );
   });
 
+  it('says what to do when Lima refuses the token or the role', async () => {
+    const refusals: [LimaError, string][] = [
+      [new LimaError('unauthenticated', 'Sign in to continue', 401), 'auth_missing'],
+      [new LimaError('invalid_token', 'The API token is invalid, expired or revoked', 401), 'auth_invalid'],
+      [new LimaError('insufficient_role', 'This needs the member role or higher', 403), 'auth_forbidden'],
+    ];
+    for (const [error, code] of refusals) {
+      vi.mocked(lima.lookup).mockRejectedValueOnce(error);
+      const result = await quickImport('http://lima', url);
+      expect(result).toMatchObject({ kind: 'error', code });
+      expect((result as { message: string }).message).toMatch(/token|role/i);
+    }
+  });
+
   it('reports a model the library already has without importing', async () => {
     vi.mocked(lima.lookup).mockResolvedValue({
       items: [{ url, kind: 'model', source: 'printables', project: { id: 'p9', name: 'Sword', cover_asset_id: null } }],

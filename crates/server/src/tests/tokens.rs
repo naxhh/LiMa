@@ -192,6 +192,19 @@ async fn only_bearer_requests_skip_the_origin_check() {
     req = Request::post("/api/projects").header("host", "lima.lan:6767").header("origin", "http://lima.lan:6767").header("cookie", &cookie).header("content-type", "application/json");
     assert_eq!(app.anonymous(req.body(Body::from(json!({ "name": "cookie" }).to_string())).unwrap()).await.0, StatusCode::CREATED);
 
+    // No credentials at all: a plain 401 whatever the origin, so a client with no token saved is told
+    // to sign in. A forged login is still refused.
+    let (status, _, bytes) = app.anonymous(Request::post("/api/projects").header("host", "lima.lan:6767").header("origin", EXTENSION).header("content-type", "application/json").body(Body::from("{}")).unwrap()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(String::from_utf8_lossy(&bytes).contains("\"unauthenticated\""));
+    let forged_login = Request::post("/api/auth/login")
+        .header("host", "lima.lan:6767")
+        .header("origin", EXTENSION)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "username": "mike", "password": "test-user-password" }).to_string()))
+        .unwrap();
+    assert_eq!(app.anonymous(forged_login).await.0, StatusCode::FORBIDDEN);
+
     // An invalid token buys no exemption: it is a 401, and nothing is written.
     let (status, ..) = bearer(&app, "lima_forged", Method::POST, "/api/projects", Some("https://evil.example"), create("forged")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

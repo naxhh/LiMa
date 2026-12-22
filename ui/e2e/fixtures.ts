@@ -386,6 +386,29 @@ export const createdUser: S["CreateUserResponse"] = {
   temporary_password: "tmp-pass-for-newbie",
 };
 
+const token = (t: Pick<S["TokenResponse"], "id" | "name" | "hint"> & Partial<S["TokenResponse"]>): S["TokenResponse"] => ({
+  created_at: "2025-12-01T10:00:00.000Z",
+  last_used_at: null,
+  expires_at: null,
+  expired: false,
+  ...t,
+});
+
+/** What the Profile page lists: a token in use, one never used that expires, one past its expiry. */
+export const tokens: { items: S["TokenResponse"][] } = {
+  items: [
+    token({ id: "tok-ext", name: "Browser extension", hint: "lima_Ab3", last_used_at: "2026-01-01T10:00:00.000Z" }),
+    token({ id: "tok-script", name: "Backup script", hint: "lima_Zq8", created_at: "2025-12-20T09:00:00.000Z", expires_at: "2026-03-20T09:00:00.000Z" }),
+    token({ id: "tok-old", name: "Old laptop", hint: "lima_K2x", created_at: "2025-09-01T10:00:00.000Z", last_used_at: "2025-11-02T08:00:00.000Z", expires_at: "2025-12-01T10:00:00.000Z", expired: true }),
+  ],
+};
+
+/** What `POST /api/tokens` answers in the visual tests: a fixed token and a fixed fake value. */
+export const createdToken: S["CreateTokenResponse"] = {
+  token: "lima_FAKEtokenForVisualTestsOnly0123456789abcdefg",
+  item: token({ id: "tok-new", name: "Laptop extension", hint: "lima_FAK", created_at: "2026-01-01T12:00:00.000Z" }),
+};
+
 const collection = (c: Pick<S["Collection"], "id" | "name" | "description" | "owner_id" | "owner" | "visibility" | "can_edit" | "updated_at"> & Partial<S["Collection"]>): S["Collection"] => ({
   is_favourites: false,
   project_count: 2,

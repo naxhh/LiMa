@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 
 import { collectionsWithOwners, me, stats } from "./fixtures";
 import { expectScreenshots, visit } from "./helpers";
@@ -62,6 +62,26 @@ test("admin: users", async ({ page }) => {
 test("profile", async ({ page }) => {
   await visit(page, "/profile", { theme: "light", ready: "text=Change password" });
   await expectScreenshots(page, "profile.png");
+});
+
+/** On a phone the capture is one screen tall, so the tokens card is scrolled to the top of it. */
+async function showApiTokens(page: Page) {
+  // Wider pages are captured whole: scrolling them would only move the sticky header.
+  if ((page.viewportSize()?.width ?? 1440) >= 768) return;
+  await page.getByRole("heading", { name: "API tokens" }).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
+test("profile: api tokens", async ({ page }) => {
+  await visit(page, "/profile", { theme: "light", ready: "text=Browser extension" });
+  await showApiTokens(page);
+  await expectScreenshots(page, "profile-api-tokens.png");
+});
+
+test("profile: no api tokens", async ({ page }) => {
+  await visit(page, "/profile", { theme: "dark", mock: { tokens: { items: [] } }, ready: "text=No API tokens yet" });
+  await showApiTokens(page);
+  await expectScreenshots(page, "profile-no-tokens.png");
 });
 
 test("user menu: admin", async ({ page }) => {

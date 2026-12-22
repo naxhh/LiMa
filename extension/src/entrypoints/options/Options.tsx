@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { MAKERWORLD_ORIGINS, hasAccess, requestAccess } from '../../lib/browser';
 import { DEFAULT_IMPORT, type ImportDefaults } from '../../lib/files';
-import { LimaError, lima, missingFeatures, normalizeBase, originPattern } from '../../lib/lima';
-import { importDefaults, limaBase, notifyEnabled } from '../../lib/settings';
+import { LimaError, authProblem, lima, missingFeatures, normalizeBase, originPattern, requiresToken } from '../../lib/lima';
+import { importDefaults, limaBase, notifyEnabled, saveToken, tokenFor } from '../../lib/settings';
 
-type Status = { tone: 'ok' | 'bad'; text: string } | null;
+type Status = { tone: 'ok' | 'warn' | 'bad'; text: string } | null;
 
 export function Options() {
   const [address, setAddress] = useState('');
+  const [token, setToken] = useState('');
   const [status, setStatus] = useState<Status>(null);
   const [defaults, setDefaults] = useState<ImportDefaults>(DEFAULT_IMPORT);
   const [makerworld, setMakerworld] = useState<boolean | null>(null);
@@ -17,14 +18,18 @@ export function Options() {
     void limaBase.getValue().then((base) => {
       if (base) {
         setAddress(base);
-        void test(base);
+        void tokenFor(base).then((saved) => {
+          setToken(saved ?? '');
+          void test(base, saved ?? '');
+        });
       }
     });
     void importDefaults.getValue().then(setDefaults);
     void notifyEnabled.getValue().then(setNotify);
   }, []);
 
-  async function test(base: string) {
+  /** Tests what is typed, saved or not: the address, then (on a Lima with accounts) the token. */
+  async function test(base: string, apiToken: string) {
     if (!(await hasAccess(base))) {
       setStatus({ tone: 'bad', text: 'The browser has not allowed access to this address yet. Press Save.' });
       return;
@@ -32,13 +37,28 @@ export function Options() {
     try {
       const health = await lima.health(base);
       const missing = missingFeatures(health);
+      if (missing.length) {
+        setStatus({ tone: 'bad', text: `Connected, but this Lima is too old for the extension (needs ${missing.join(', ')}).` });
+        return;
+      }
+      if (!requiresToken(health)) {
+        setStatus({ tone: 'ok', text: `Connected · Lima ${health.version} · no sign-in needed` });
+        return;
+      }
+      if (!apiToken) {
+        setStatus({ tone: 'warn', text: `Connected to Lima ${health.version}, which has accounts: paste an API token to sign in.` });
+        return;
+      }
+      const me = await lima.me(base, apiToken);
       setStatus(
-        missing.length
-          ? { tone: 'bad', text: `Connected, but this Lima is too old for the extension (needs ${missing.join(', ')}).` }
-          : { tone: 'ok', text: `Connected · Lima ${health.version}` },
+        me.role === 'viewer'
+          ? { tone: 'warn', text: `Signed in as ${me.username} (viewer) · Lima ${health.version}. Viewers can't import: ask an admin for the member role.` }
+          : { tone: 'ok', text: `Connected · Lima ${health.version} · signed in as ${me.username} (${me.role})` },
       );
     } catch (e) {
-      setStatus({ tone: 'bad', text: e instanceof LimaError ? e.message : String(e) });
+      const problem = authProblem(e);
+      if (problem) setStatus({ tone: 'bad', text: `${problem.title}. ${problem.message}` });
+      else setStatus({ tone: 'bad', text: e instanceof LimaError ? e.message : String(e) });
     }
   }
 
@@ -55,8 +75,10 @@ export function Options() {
       return;
     }
     await limaBase.setValue(base);
+    await saveToken(base, token.trim());
     setAddress(base);
-    await test(base);
+    setToken(token.trim());
+    await test(base, token.trim());
   }
 
   async function allowMakerworld() {
@@ -79,15 +101,32 @@ export function Options() {
           <div className="inline">
             <input id="lima-address" type="text" placeholder="http://lima.local:6767" value={address} onChange={(e) => setAddress(e.target.value)} />
             <button className="btn primary" onClick={() => void save()}>Save</button>
-            <button className="btn" disabled={!base} onClick={() => base && void test(base)}>Test</button>
+            <button className="btn" disabled={!base} onClick={() => base && void test(base, token.trim())}>Test connection</button>
           </div>
           {status && (
-            <div className={`status ${status.tone === 'bad' ? 'bad' : ''}`} role="status">
-              <span className={`dot ${status.tone === 'bad' ? 'bad' : ''}`} />
+            <div className={`status ${status.tone === 'ok' ? '' : status.tone}`} role="status">
+              <span className={`dot ${status.tone === 'ok' ? '' : status.tone}`} />
               {status.text}
             </div>
           )}
           <span className="hint">The browser asks permission for this address only.</span>
+        </div>
+
+        <div className="field">
+          <label htmlFor="lima-token">API token</label>
+          <input
+            id="lima-token"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="lima_…"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <span className="hint">
+            A Lima with accounts needs one; older Limas don't. Create it on your Profile page{base ? <> (<a href={`${base}/profile`} target="_blank" rel="noreferrer">{base.replace(/^https?:\/\//, '')}/profile</a>)</> : null}. It is kept in this browser and
+            sent only to this address; press Save to keep it. What the extension can do is what your account can do: a viewer's token can't import.
+          </span>
         </div>
 
         <hr className="sep" />

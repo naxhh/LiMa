@@ -12,6 +12,7 @@ the developer.
 The extension stores, in the browser's extension storage on your device:
 
 - the address of your Lima server,
+- the API token you pasted in the options, for each Lima address (a Lima with accounts needs one; you create it on your Lima's Profile page and can revoke it there at any time),
 - your import preferences (which kinds of files to preselect, whether to show notifications),
 - the ids of import jobs that are still running, so the popup can resume showing their progress.
 
@@ -21,6 +22,7 @@ Uninstalling the extension deletes all of it.
 
 Everything below goes only to **the Lima server address you entered**. You own that server.
 
+- Your API token, in an `Authorization` header with every request, so your Lima knows which account the extension acts for. It is sent only to the address it was saved for.
 - The link of the model or collection you ask to import, or the links on a page you are viewing, so
   the server can tell whether it already has them and can read the model's public page.
 - Your import choices (selected files and images, cover image, the "keep in sync" option).
