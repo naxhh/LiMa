@@ -1,13 +1,13 @@
 name: Visual regression
 
 # Normal (every PR and push to main): Chromium at 1440 and 390.
-# Release (tags v*): Chromium and Firefox at 390, 768, 1024 and 1440.
+# Release: Chromium and Firefox at 390, 768, 1024 and 1440. Run by the release candidate workflow
+# (release.yml calls this file with `mode: release`) and by hand with the `mode` input.
 # No path filter on purpose: a path-skipped required check stays pending forever.
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       mode:
@@ -27,7 +27,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: visual-${{ github.ref }}
+  # `github.workflow` is the caller's name when called, so a release dry run on a PR does not
+  # cancel (or get cancelled by) the PR's own run of this workflow.
+  group: ${{ github.workflow }}-visual-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -46,8 +48,8 @@ jobs:
       # Firefox refuses to start when $HOME (/github/home in a container job)
       # isn't owned by the running user.
       HOME: /root
-      # The `mode` input of a manual run or of a call, else release for a tag, else normal.
-      VISUAL_MODE: ${{ inputs.mode || (github.ref_type == 'tag' && 'release') || 'normal' }}
+      # The `mode` input of a manual run or of a call, else normal.
+      VISUAL_MODE: ${{ inputs.mode || 'normal' }}
     steps:
       - uses: actions/checkout@v4
 
