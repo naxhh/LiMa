@@ -3,8 +3,36 @@
 Sends the model page you're looking at on Printables, MakerWorld or Thingiverse to your Lima
 library. One codebase builds for Chrome and Firefox (Manifest V3, [WXT](https://wxt.dev), React).
 
-It talks to Lima's existing import API (`/api/imports/*`) and needs a Lima that reports the
+It talks to Lima's import API (`/api/imports/*`) and needs a Lima that reports the
 `bambu_token_header`, `import_lookup` and `printables_token_header` features in `/health`.
+
+## Signing in (Lima 0.4.0 and newer)
+
+A Lima with accounts answers every request with `401` until it knows who is asking, and the
+extension has no password to give. It uses an **API token** instead:
+
+1. In Lima open **Profile**, choose **New token**, name it (for example "Browser extension") and copy
+   the token: it is shown once.
+2. In the extension's options paste it in **API token**, press **Save**, then **Test connection**. It
+   reports the account it signed in as, for example `signed in as ana (member)`.
+
+The extension sends it as `Authorization: Bearer <token>` with every request to that address. It is kept
+in the extension's own storage, per Lima address (it is never sent to a different address), and no
+password is stored. A token acts as its user: importing needs the **member** role, so a viewer's token
+shows "Your account can't do this". Revoke the token on the Profile page to cut the extension off.
+
+What each state looks like:
+
+| State | Popup / button |
+|-------|----------------|
+| Lima has accounts, no token saved | "Add your API token" (button: "Lima: add your API token") |
+| Token revoked, expired, wrong, or the account is disabled (`401 invalid_token`) | "Your API token isn't valid" |
+| The account may not import (`403 insufficient_role`) | "Your account can't do this" |
+| The account still has a temporary password (`403 password_change_required`) | "Choose a new password first" |
+
+A Lima without accounts (older than 0.4.0) needs no token: the extension tells them apart by the
+`auth_required` feature in `/api/health`, and calls it as before. `X-Bambu-Token` and
+`X-Printables-Token` are sent beside the bearer token as always.
 
 ## How it works
 
@@ -47,6 +75,10 @@ pnpm typecheck
 pnpm test
 ```
 
+`pnpm test` runs the unit tests. `./scripts/e2e-real-server.sh` (after `cargo build -p lima-server`) also
+runs the extension's own client against a real server it starts on a throwaway library: it creates users and
+API tokens and checks the 401 and 403 states, an extension origin, revoking and the server log, with no mocks.
+
 `pnpm gen:api` regenerates `src/gen/openapi.ts` from a running Lima (`LIMA_URL`, default
 `http://localhost:6767`).
 
@@ -67,6 +99,13 @@ On first install the options page opens: enter your Lima address (for example
 `http://lima.local:6767`) and press **Save**.
 
 ## Release
+
+**Order: server first, then the extension.** Lima 0.4.0 turned accounts on, which breaks every
+extension older than 0.3.0 (it sends no credentials), and an extension that sends a token to a Lima
+older than 0.4.0 is harmless. So release the server (the `v*` tag and the Docker image) first, so
+people who update the extension find a Lima that has API tokens, and tag `extension-v0.3.0`
+afterwards. Users of the published 0.2.x extension keep working against a Lima older than 0.4.0 and
+need 0.3.0 after they update Lima.
 
 Bump `version` in `package.json`, merge, then push a tag `extension-v<version>`. The
 [release workflow](../.github/workflows/extension-release.yml) builds both zips and attaches them to a

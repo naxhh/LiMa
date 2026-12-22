@@ -1,4 +1,5 @@
-//! One layer in front of the whole app: the Origin check and the session requirement.
+//! One layer in front of the whole app: the Origin check and the sign-in requirement (a
+//! session cookie or an API token).
 
 use axum::{
     extract::{Request, State},
@@ -7,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use super::{session, unauthenticated};
+use super::{session, token, unauthenticated};
 use crate::models::http_error::ApiErrorResponse;
 use crate::state::AppState;
 
@@ -40,29 +41,54 @@ fn allowed_while_changing_password(path: &str) -> bool {
 }
 
 pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
-    if !same_origin(req.method(), req.headers()) {
-        return ApiErrorResponse::new(StatusCode::FORBIDDEN, "origin_mismatch", "The request does not come from this site").into_response();
-    }
-
     let path = req.uri().path().to_string();
     let access = access(&path);
     let secure = session::is_https(req.headers());
     let mut refreshed_token = None;
 
-    if !matches!(access, Access::Open)
-        && let Some(token) = session::token_from_headers(req.headers())
-    {
-        match session::resolve(state.db.pool(), &token).await {
-            Ok(Some(resolved)) => {
-                if resolved.refreshed {
-                    refreshed_token = Some(token);
-                }
-                req.extensions_mut().insert(resolved.user);
+    // A bearer token decides who the request is; a cookie sent beside it is ignored. A
+    // browser can't add an `Authorization` header to a cross-site request without a CORS
+    // preflight (LiMa answers none), so a request the token authenticates needs no Origin
+    // check: the browser extension sends `chrome-extension://` and `moz-extension://` origins.
+    let bearer = if matches!(access, Access::Open) { None } else { token::from_headers(req.headers()) };
+    if let Some(bearer) = bearer {
+        match token::resolve(state.db.pool(), &bearer).await {
+            Ok(Some(user)) => {
+                req.extensions_mut().insert(user);
             }
-            Ok(None) => {}
+            Ok(None) => {
+                return ApiErrorResponse::new(StatusCode::UNAUTHORIZED, "invalid_token", "The API token is invalid, expired or revoked").into_response();
+            }
             Err(e) => {
-                tracing::error!("Could not read the session: {e}");
+                tracing::error!("Could not read the API token: {e}");
                 return ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").into_response();
+            }
+        }
+    } else {
+        // The check protects a session cookie from forged writes. A request with no cookie and no
+        // token has nothing to forge: it gets a plain 401 below (so an extension with no token
+        // saved is told to sign in, not that its origin is wrong). Login has no cookie to
+        // protect either, but a forged login would sign the victim in as someone else, so
+        // the open routes keep the check.
+        let anonymous = !matches!(access, Access::Open) && session::token_from_headers(req.headers()).is_none();
+        if !anonymous && !same_origin(req.method(), req.headers()) {
+            return ApiErrorResponse::new(StatusCode::FORBIDDEN, "origin_mismatch", "The request does not come from this site").into_response();
+        }
+        if !matches!(access, Access::Open)
+            && let Some(token) = session::token_from_headers(req.headers())
+        {
+            match session::resolve(state.db.pool(), &token).await {
+                Ok(Some(resolved)) => {
+                    if resolved.refreshed {
+                        refreshed_token = Some(token);
+                    }
+                    req.extensions_mut().insert(resolved.user);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::error!("Could not read the session: {e}");
+                    return ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").into_response();
+                }
             }
         }
     }

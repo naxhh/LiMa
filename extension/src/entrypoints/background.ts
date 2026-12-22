@@ -1,8 +1,8 @@
 import { browser } from 'wxt/browser';
 import { hasAccess } from '../lib/browser';
-import { notifyEnabled } from '../lib/settings';
+import { notifyEnabled, tokenFor } from '../lib/settings';
 import { openFromNotification, notify, resume, track } from '../lib/jobs';
-import { lima, missingFeatures, projectUrl } from '../lib/lima';
+import { NO_TOKEN, authProblem, lima, missingFeatures, projectUrl, requiresToken } from '../lib/lima';
 import type { Message, PageStatus, QuickResult } from '../lib/messages';
 import { quickImport } from '../lib/quick-import';
 import { limaBase } from '../lib/settings';
@@ -21,6 +21,7 @@ async function pageStatus(url: string, tabId?: number): Promise<PageStatus> {
   try {
     const health = await lima.health(base);
     if (missingFeatures(health).length) return { state: 'unreachable' };
+    if (requiresToken(health) && !(await tokenFor(base))) return { state: 'auth', problem: NO_TOKEN() };
     const item = (await lima.lookup(base, [url])).items[0];
     if (!item || item.kind !== 'model') return { state: 'other' };
     if (tabId !== undefined) {
@@ -29,8 +30,9 @@ async function pageStatus(url: string, tabId?: number): Promise<PageStatus> {
       if (inLibrary) await browser.action.setBadgeBackgroundColor({ tabId, color: '#0e9f83' });
     }
     return { state: 'model', base, project: item.project ? { id: item.project.id, name: item.project.name } : null };
-  } catch {
-    return { state: 'unreachable' };
+  } catch (e) {
+    const problem = authProblem(e);
+    return problem ? { state: 'auth', problem } : { state: 'unreachable' };
   }
 }
 
@@ -54,6 +56,9 @@ async function handle(msg: Message, tabId?: number): Promise<unknown> {
       const j = await lima.job(base, msg.jobId).catch(() => null);
       return j && { status: j.status, done: j.done, total: j.total, projectId: j.project_id, error: j.error };
     }
+    case 'open-options':
+      await browser.runtime.openOptionsPage();
+      return null;
     case 'open-project': {
       const base = await connection();
       if (base) await browser.tabs.create({ url: projectUrl(base, msg.projectId) });

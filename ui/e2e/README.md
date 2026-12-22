@@ -65,8 +65,8 @@ e2e/
   fixtures.ts        # the data every page renders (fixed dates, ids, sizes)
   mocks.ts           # /api/** → fixtures (signed in as `me`; `signedOut` shows the login screen), /media/** → cover.svg, anything else 404s
   helpers.ts         # clock freeze, navigation, settle, screenshot
-  pages.spec.ts      # every route, the user menu, the Users and profile pages, the shared/private collections and a viewer's library (runs at every width)
-  desktop.spec.ts    # dark mode, header region, login and forced password change, dialogs (new user, temporary password, disable user, collection visibility) (1440 only)
+  pages.spec.ts      # every route, the user menu, the Users and profile pages (with and without API tokens), the shared/private collections and a viewer's library (runs at every width)
+  desktop.spec.ts    # dark mode, header region, login and forced password change, dialogs (new user, temporary password, disable user, collection visibility, new / created / revoke API token) (1440 only)
   layout.spec.ts     # overflow and nav invariants at 8 widths (no baselines)
   __screenshots__/<project>/*.png
 ```

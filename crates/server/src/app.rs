@@ -36,13 +36,15 @@ pub fn router(state: AppState) -> Router {
     // needs (viewer < member < admin). Add a new route to the group that fits; the test
     // `roles::every_route_has_a_role` fails for a route that is in none of the role tables.
 
-    // Any signed-in user: browsing, searching, downloading, and the user's own favourites.
+    // Any signed-in user: browsing, searching, downloading, the user's own favourites and API tokens.
     let everyone = Router::new()
         .route("/health", get(routes::health::health_check))
         .route("/auth/login", post(routes::auth::password::login))
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/me", get(routes::auth::me))
         .route("/auth/change-password", post(routes::auth::password::change_password))
+        .route("/tokens", get(routes::tokens::list_tokens).post(routes::tokens::create_token))
+        .route("/tokens/{token_id}", delete(routes::tokens::revoke_token)) // your own; admins can revoke any
         .route("/stats", get(routes::stats::library_stats))
         .route("/projects", get(routes::project::list_projects))
         .route("/projects/ids", get(routes::project::list_project_ids))
@@ -118,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .route("/users", get(routes::users::list_users).post(routes::users::create_user))
         .route("/users/{user_id}", patch(routes::users::update_user))
         .route("/users/{user_id}/revoke-sessions", post(routes::users::revoke_sessions))
+        .route("/users/{user_id}/tokens", get(routes::tokens::list_user_tokens))
         .route("/metadata/export", get(routes::metadata::export_metadata))
         .route(
             "/metadata/restore",

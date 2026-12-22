@@ -2,7 +2,7 @@
 
 Base URL: `/api`  
 All endpoints use JSON unless stated otherwise.  
-Every route needs a session cookie, except the ones under `/api/auth` that say otherwise and `GET /health`. See [Authentication](#authentication).
+Every route needs a session cookie or an API token, except the ones under `/api/auth` that say otherwise and `GET /health`. See [Authentication](#authentication).
 
 ---
 ## Conventions
@@ -52,6 +52,26 @@ are stored server-side and last 30 days after their last use.
 - `/media/*` needs a session. `/docs` and `/openapi.json` need an admin session. The web UI
   shell and its assets need none.
 
+**API tokens** are the credential for scripts and the browser extension, which can't sign in with
+a password. Create one on the Profile page (or with `POST /tokens`) and send it as
+`Authorization: Bearer lima_...`. A token acts as its user with that user's role, read from the
+database on every request, so a viewer's token can't import (`403` `insufficient_role`) and a
+disabled user's tokens stop working. Details:
+
+- A bearer request is the token's user: a session cookie sent beside it is ignored, and an
+  invalid token is a `401` `invalid_token` (it never falls back to the cookie). A token that was
+  revoked, has expired or belongs to a disabled user is invalid.
+- Bearer requests skip the `Origin` check above. A web page can't add an `Authorization` header
+  to a cross-site request (LiMa answers no CORS preflight), and the extension's own origin is
+  `chrome-extension://` or `moz-extension://`. Requests with a cookie keep the check.
+- Tokens are stored hashed and shown once, when they are created. They can't create, list or
+  revoke tokens: `/tokens` needs a browser session (`403` `session_required` for a token).
+- The same `password_change_required` rule applies to a token's user.
+- `/media/*`, `/docs` and `/openapi.json` accept tokens too (the last two for an admin's).
+- `GET /health` lists the feature `auth_required` (every request but `/health` and `/auth/*`
+  needs a credential) and `api_tokens`. A server without `auth_required` has no accounts and
+  needs none: that is how a client such as the extension tells an old server from a new one.
+
 The first `admin` password is printed in the server log on first start (or taken from
 `LIMA_ADMIN_PASSWORD`); `lima-server reset-password <username>` sets a new one.
 
@@ -62,9 +82,9 @@ request. A request that needs a higher role gets `403` with code `insufficient_r
 
 | Role needed | Routes |
 |-------------|--------|
-| any signed-in user | `GET /health`, `/auth/*`, `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`. `POST /projects/bulk` with `favourite` or `unfavourite` |
+| any signed-in user | `GET /health`, `/auth/*`, `/tokens*` (from a session), `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`. `POST /projects/bulk` with `favourite` or `unfavourite` |
 | member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `/integrations/bambu/*` (they only set or clear the caller's own browser cookie), `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
-| admin | `/users*`, `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/docs`, `/openapi.json` |
+| admin | `/users*` (including `GET /users/{id}/tokens`), `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/docs`, `/openapi.json` |
 
 A delete that can't be undone needs an admin even on a member route: `DELETE /projects/{id}`
 and `DELETE /projects/{id}/assets/{asset_id}` when the trash is off (`LIMA_TRASH_DAYS=0`),
@@ -83,6 +103,18 @@ the owner of its collection.
 | POST | `/auth/logout` | Ends the session and clears the cookie (`204`) |
 | GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password }`, or `401` |
 | POST | `/auth/change-password` | `{ current_password, new_password }` (10+ characters): clears `must_change_password` and signs out the user's other sessions (`204`) |
+
+### API tokens
+
+Everyone signed in has their own, from a browser session only (see [Authentication](#authentication)).
+At most 25 per user.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/tokens` | `{ items: [{ id, name, hint, created_at, last_used_at, expires_at, expired }] }`, newest first. `hint` is the token's first characters; the token itself is never returned again. `last_used_at` is updated at most every 10 minutes |
+| POST | `/tokens` | `{ name, expires_in_days? }`: a name of 1 to 64 characters (`400` `invalid_token_name`), and 1 to 3650 days (`400` `invalid_expiry`; leave it out for a token that never expires). `201` with `{ token, item }`: the token (`lima_` and 43 characters) is **only in this response**. `409` `too_many_tokens` |
+| DELETE | `/tokens/{token_id}` | Revokes it at once (`204`). Your own; admins can revoke any. Someone else's token is `404` `token_not_found` for everyone but admins |
+| GET | `/users/{user_id}/tokens` | Admins only: that user's tokens, same shape as `GET /tokens` |
 
 ### Users
 
@@ -105,7 +137,7 @@ The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/health` | Health check (DB ping). Also `version` and `features`, the optional API features this server has (e.g. `bambu_token_header`), for clients that ship separately |
+| GET | `/health` | Health check (DB ping). Also `version` and `features`, the optional API features this server has (e.g. `bambu_token_header`, `auth_required`, `api_tokens`), for clients that ship separately |
 
 ### Stats
 

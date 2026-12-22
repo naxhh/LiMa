@@ -35,7 +35,7 @@ feed of Printables, Thingiverse or MakerWorld.
   drop the ones removed upstream, on a schedule or with the Sync button.
 - **Duplicate detection.** Find projects that contain the same models and merge the one you
   want to keep.
-- **Users and roles.** Every request needs a session. Admins add users and give each the role
+- **Users and roles.** Every request needs a session or an API token. Admins add users and give each the role
   `viewer`, `member` or `admin`. See [Signing in](#signing-in) and [Users and roles](#users-and-roles).
 - **Trash and backups.** Deleted projects go to a trash folder first. Metadata can be backed up
   and restored from the Sync page.
@@ -82,6 +82,8 @@ model page, a right-click menu on links, and a notification when an import ends.
 existing project** for models you already have. Download the zips from the
 [extension releases](https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true) and see its README
 to install them. It needs a LiMa that reports the `printables_token_header` feature in `/api/health`.
+Since LiMa has accounts, the extension signs in with an **API token**: create one on your **Profile**
+page and paste it in the extension's options (see [API tokens](#api-tokens)).
 
 The extension is also the way to download **Printables** files: Printables only gives them to signed-in
 users, so the extension reads your printables.com login from your browser and sends it along. LiMa's own
@@ -191,6 +193,16 @@ Roles are checked on the server for every request, and read from the database ea
 change or a disabled account applies to sessions that are already open. The web UI hides what a
 role can't do: viewers have no **+ New** menu, and members get a **Tools** entry (trash and duplicates) where admins have **Admin**. Imports and syncs started in the UI can only be followed by the user who started
 them (and admins).
+
+### API tokens
+
+The browser extension and scripts can't use your password, so they use an API token. On your
+**Profile** page choose **New token**, give it a name (and optionally an expiry) and copy it: it is
+shown once. Send it as `Authorization: Bearer <token>`, or paste it in the extension's options. A
+token can do what its user can: a viewer's token can't import. Revoke it on the same page and it
+stops working at once; it also stops when the user is disabled. LiMa stores only a hash of it.
+Admins can list and revoke anyone's tokens through the API (`/api/users/{id}/tokens`,
+`DELETE /api/tokens/{id}`). See [docs/API.md](./docs/API.md#authentication).
 
 ### Collections and favourites
 

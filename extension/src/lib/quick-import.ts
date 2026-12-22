@@ -1,6 +1,6 @@
 import { LOGIN_SITES } from './browser';
 import { defaultSelection } from './files';
-import { LimaError, lima } from './lima';
+import { LimaError, authProblem, lima } from './lima';
 import type { QuickResult } from './messages';
 import { importDefaults } from './settings';
 
@@ -32,6 +32,8 @@ export async function quickImport(base: string, url: string): Promise<QuickResul
     );
     return { kind: 'started', jobId: started.job_id, name: preview.name };
   } catch (e) {
+    const problem = authProblem(e);
+    if (problem) return { kind: 'error', code: `auth_${problem.kind}`, message: `${problem.title}. ${problem.message}` };
     if (e instanceof LimaError) {
       if (e.code === 'duplicate_project') {
         const d = e.details as { project_id: string; name: string } | undefined;

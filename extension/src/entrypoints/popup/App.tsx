@@ -3,8 +3,8 @@ import { browser } from 'wxt/browser';
 import { storage } from 'wxt/utils/storage';
 import { LOGIN_SITES, hasAccess } from '../../lib/browser';
 import { DEFAULT_IMPORT, type ImportDefaults } from '../../lib/files';
-import { type CollectionPreview, LimaError, type LookupItem, type Preview, collectionUrl, lima, missingFeatures } from '../../lib/lima';
-import { importDefaults, limaBase } from '../../lib/settings';
+import { type AuthProblem, type CollectionPreview, LimaError, type LookupItem, NO_TOKEN, type Preview, authProblem, collectionUrl, lima, missingFeatures, requiresToken } from '../../lib/lima';
+import { importDefaults, limaBase, tokenFor } from '../../lib/settings';
 import { Banner, Shell, Spinner, openTab } from '../../ui/components';
 import { CollectionJobView } from './CollectionJobView';
 import { CollectionView } from './CollectionView';
@@ -21,6 +21,7 @@ type Boot =
   | { kind: 'unreachable'; base: string }
   | { kind: 'outdated'; base: string; missing: string[] }
   | { kind: 'unsupported'; base: string }
+  | { kind: 'auth'; base: string; problem: AuthProblem }
   | { kind: 'collection'; base: string; url: string; preview: CollectionPreview }
   | { kind: 'collection-imported'; base: string; collectionId: string; name: string }
   | { kind: 'collection-job'; base: string; url: string; jobId: string }
@@ -36,13 +37,21 @@ async function boot(pageUrl?: string): Promise<Boot> {
     const health = await lima.health(base);
     const missing = missingFeatures(health);
     if (missing.length) return { kind: 'outdated', base, missing };
+    if (requiresToken(health) && !(await tokenFor(base))) return { kind: 'auth', base, problem: NO_TOKEN() };
   } catch (e) {
     if (e instanceof LimaError && e.code === 'unreachable') return { kind: 'unreachable', base };
     return { kind: 'outdated', base, missing: ['health'] };
   }
 
   const url = pageUrl ?? (await browser.tabs.query({ active: true, currentWindow: true }))[0]?.url ?? '';
-  const { items } = await lima.lookup(base, [url]);
+  let items: LookupItem[];
+  try {
+    items = (await lima.lookup(base, [url])).items;
+  } catch (e) {
+    const problem = authProblem(e);
+    if (problem) return { kind: 'auth', base, problem };
+    throw e;
+  }
   const item = items[0];
   if (!item || item.kind === 'unsupported') return { kind: 'unsupported', base };
   if (item.kind === 'collection') return bootCollection(base, url, item);
@@ -63,7 +72,7 @@ async function boot(pageUrl?: string): Promise<Boot> {
     const preview = await lima.preview(base, url, login);
     return { kind: 'model', base, url, preview, existing: item.project, defaults: await importDefaults.getValue() };
   } catch (e) {
-    return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
+    return failed(base, url, e);
   }
 }
 
@@ -82,8 +91,15 @@ async function bootCollection(base: string, url: string, item: LookupItem): Prom
     const login = item.source === 'makerworld' ? { source: 'makerworld', token: await LOGIN_SITES.makerworld!.token() } : null;
     return { kind: 'collection', base, url, preview: await lima.collectionPreview(base, url, login) };
   } catch (e) {
-    return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
+    return failed(base, url, e);
   }
+}
+
+/** A failed preview: a credentials problem gets its own screen, anything else the error. */
+function failed(base: string, url: string, e: unknown): Boot {
+  const problem = authProblem(e);
+  if (problem) return { kind: 'auth', base, problem };
+  return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
 }
 
 async function forget(url: string) {
@@ -152,6 +168,24 @@ export function App() {
         <Shell host={host} ok={false}>
           <Banner tone="warn" title="Update your Lima server">
             This version of the extension needs a newer Lima ({state.missing.join(', ')}).
+          </Banner>
+        </Shell>
+      );
+    case 'auth':
+      return (
+        <Shell host={host} ok={false}>
+          <Banner
+            tone={state.problem.kind === 'missing' ? 'info' : 'warn'}
+            title={state.problem.title}
+            actions={
+              <>
+                <button className="btn sm primary" onClick={options}>Open options</button>
+                <button className="btn sm" onClick={() => openTab(`${state.base}/profile`)}>{state.problem.kind === 'forbidden' ? 'Open Lima' : 'Open your Lima profile'}</button>
+                <button className="btn sm" onClick={() => load()}>Try again</button>
+              </>
+            }
+          >
+            {state.problem.message}
           </Banner>
         </Shell>
       );

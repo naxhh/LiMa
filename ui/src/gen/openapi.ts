@@ -1013,6 +1013,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_tokens"];
+        put?: never;
+        post: operations["create_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trash": {
         parameters: {
             query?: never;
@@ -1140,6 +1172,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["revoke_sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_user_tokens"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1511,6 +1559,20 @@ export interface components {
             /** @description Trimmed, 1 to 64 characters. Unique ignoring case. */
             name: string;
         };
+        CreateTokenRequest: {
+            /**
+             * Format: int64
+             * @description Days until it stops working, 1 to 3650. Leave out for a token that never expires.
+             */
+            expires_in_days?: number | null;
+            /** @description What the token is for, 1 to 64 characters (for example "Browser extension"). */
+            name: string;
+        };
+        CreateTokenResponse: {
+            item: components["schemas"]["TokenResponse"];
+            /** @description The token. Shown only in this response: it is stored hashed and can't be read again. */
+            token: string;
+        };
         CreateUserRequest: {
             role: components["schemas"]["Role"];
             /** @description 3 to 32 characters from `a-z 0-9 . _ -`; capitals are lowercased. Case-insensitive unique. */
@@ -1767,6 +1829,9 @@ export interface components {
         ListTagsResponse: {
             items: components["schemas"]["Tag"][];
             next_cursor?: string | null;
+        };
+        ListTokensResponse: {
+            items: components["schemas"]["TokenResponse"][];
         };
         ListTrashResponse: {
             items: components["schemas"]["TrashItem"][];
@@ -2206,6 +2271,19 @@ export interface components {
              */
             project_count: number;
             updated_at: string;
+        };
+        TokenResponse: {
+            created_at: string;
+            /** @description Past its expiry: it no longer works, and stays listed until revoked. */
+            expired: boolean;
+            /** @description `None`: it never expires. */
+            expires_at?: string | null;
+            /** @description The first characters of the token, to tell tokens apart. The token itself is never shown again. */
+            hint: string;
+            id: string;
+            /** @description The last time it was used (updated at most every 10 minutes). */
+            last_used_at?: string | null;
+            name: string;
         };
         TrashItem: {
             /** @description Username of the user who moved it to the trash; null when unknown (older items). */
@@ -5498,6 +5576,125 @@ export interface operations {
             };
         };
     };
+    list_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your tokens, newest first (never the token values) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListTokensResponse"];
+                };
+            };
+            /** @description Made with an API token: tokens are managed from a browser session (code session_required) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    create_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. The token is in this response only. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateTokenResponse"];
+                };
+            };
+            /** @description Invalid name (code invalid_token_name) or expiry (code invalid_expiry) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Made with an API token (code session_required) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The user has 25 tokens already (code too_many_tokens) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Token id */
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked: it stops working at once. Admins can revoke any token. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Made with an API token (code session_required) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description No such token, or it is someone else's and you are not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     list_trash: {
         parameters: {
             query?: never;
@@ -6016,6 +6213,47 @@ export interface operations {
                 };
             };
             /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    list_user_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user's tokens, newest first (never the token values) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListTokensResponse"];
+                };
+            };
+            /** @description Admins only, from a browser session */
             403: {
                 headers: {
                     [name: string]: unknown;

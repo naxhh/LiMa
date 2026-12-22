@@ -54,7 +54,14 @@ export default defineContentScript({
       const mine = ++seq;
       show(null);
       const status = await send<PageStatus>({ type: 'page-status', url });
-      if (mine !== seq || status?.state !== 'model') return;
+      if (mine !== seq) return;
+      if (status?.state === 'auth') {
+        // Not signed in to Lima (or not allowed): say so instead of a button that would fail.
+        const { kind, title, message } = status.problem;
+        const fixable = kind === 'missing' || kind === 'invalid';
+        return show({ label: fixable ? 'Lima: add your API token' : `Lima: ${title}`, tone: 'err', title: message, onClick: fixable ? () => void send({ type: 'open-options' }) : undefined });
+      }
+      if (status?.state !== 'model') return;
       show(status.project ? inLibrary(status.project.id, status.project.name) : idle());
     }
 

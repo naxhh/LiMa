@@ -15,6 +15,7 @@ mod projects;
 mod search;
 mod sync;
 mod tags;
+mod tokens;
 mod tus;
 mod uploads;
 mod users;

@@ -19,7 +19,11 @@ pub struct HealthResponse {
 }
 
 /// See `HealthResponse::features`.
-const FEATURES: &[&str] = &["bambu_token_header", "import_lookup", "printables_token_header"];
+///
+/// `auth_required`: every call but `/api/health` and `/api/auth/*` needs a sign-in, so a client
+/// without a session sends an API token (`api_tokens`) as `Authorization: Bearer`. A server
+/// that lacks `auth_required` has no accounts and needs no credentials.
+const FEATURES: &[&str] = &["api_tokens", "auth_required", "bambu_token_header", "import_lookup", "printables_token_header"];
 
 #[utoipa::path(
     get,

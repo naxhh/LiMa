@@ -6,6 +6,7 @@ import { MIN_PASSWORD_LENGTH, useAuthUser, useChangePassword, useLogout, useSubm
 import { ROLES } from "@/lib/users";
 import { RoleBadge } from "@/components/role-badge";
 import { Avatar } from "@/components/user-menu";
+import { ApiTokensCard } from "@/components/api-tokens";
 import { Field } from "@/components/auth-screens";
 import { PageBody, PageHero } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ export function ProfilePage() {
         <div className="grid max-w-4xl items-start gap-5 md:grid-cols-2">
           <IdentityCard />
           <ChangePasswordCard />
+          <ApiTokensCard />
         </div>
       </PageBody>
     </div>

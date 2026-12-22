@@ -35,6 +35,8 @@ export type MockOptions = Partial<
     | "me"
     | "users"
     | "createdUser"
+    | "tokens"
+    | "createdToken"
   >
 > & {
   /** `/api/auth/me` answers 401, so the app shows the login screen. */
@@ -54,6 +56,7 @@ function resolve(pathname: string, f: Fixtures): unknown {
   // Exact paths first: a project id could otherwise look like `/projects/ids`.
   if (pathname === "/api/auth/me") return f.me;
   if (pathname === "/api/users") return { items: f.users };
+  if (pathname === "/api/tokens") return f.tokens;
   if (pathname === "/api/stats") return f.stats;
   if (pathname === "/api/projects/ids") return { ids: f.projects.map((p) => p.id), truncated: false };
   if (pathname === "/api/projects") return { items: f.projects, next_cursor: null };
@@ -96,8 +99,10 @@ export async function mockApi(page: Page, overrides: MockOptions = {}) {
       return json(route, { error: { code: "unauthenticated", message: "Sign in to continue" } }, 401);
     }
 
-    // The one write the visual tests exercise: creating a user answers with a fixed one.
+    // The writes the visual tests exercise: creating a user or a token answers with a fixed one.
     if (route.request().method() === "POST" && pathname === "/api/users") return json(route, data.createdUser, 201);
+
+    if (route.request().method() === "POST" && pathname === "/api/tokens") return json(route, data.createdToken, 201);
 
     // Reads only: a mutation in a visual test would be a bug, not a snapshot.
     if (route.request().method() !== "GET") return route.fulfill({ status: 204, body: "" });
