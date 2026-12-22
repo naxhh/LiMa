@@ -1,56 +1,222 @@
 name: Extension release
 
-# Tag `extension-v<version>` (matching extension/package.json) to publish the Chrome and Firefox
-# zips on a GitHub release. With the AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets set, the
-# Firefox build is also submitted to addons.mozilla.org as a new version of the listed add-on.
+# The browser extension release. See docs/RELEASING.md.
+#
+#   extension-v0.3.1-rc.1  (any extension-v* tag with a `-`)  runs the whole extension suite
+#                          (extension.yml: typecheck, eslint, web-ext lint, unit, Chromium integration
+#                          and visual) and attaches the Chrome and Firefox zips to a GitHub pre-release.
+#                          It NEVER submits to addons.mozilla.org.
+#   extension-v0.3.1       on the SAME commit is the owner's approval. It refuses unless a green rc run
+#                          exists for that exact commit, then takes the zips from the rc's pre-release
+#                          (the bytes that were tested), submits the Firefox build to AMO and publishes
+#                          the release. An extension release is never the repository's `latest`.
+#
+# The tag must match `version` in extension/package.json (without the -rc.N).
+#
+# Dry run: `workflow_dispatch` (input `dry_run`, always on) and pull requests that change this file run
+# every test and build step, but each step that publishes only prints what it would do. Only pushing
+# a tag publishes.
 on:
   push:
     tags: ["extension-v*"]
+  pull_request:
+    paths:
+      - .github/workflows/extension-release.yml
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run. Publishing steps only print what they would do (real releases come from pushing a tag)
+        type: boolean
+        default: true
+      tag:
+        description: "Tag to pretend to release, e.g. extension-v0.3.1-rc.1 (default: the next release candidate)"
+        type: string
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: extension-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
-    env:
-      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
-    defaults:
-      run:
-        working-directory: extension
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      kind: ${{ steps.tag.outputs.kind }}
+      version: ${{ steps.tag.outputs.version }}
+      dry_run: ${{ steps.tag.outputs.dry_run }}
+      previous: ${{ steps.tag.outputs.previous }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
         with:
-          package_json_file: extension/package.json
+          fetch-depth: 0
+      - id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG_INPUT: ${{ inputs.tag }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+        run: |
+          declared=$(node -p "require('./extension/package.json').version")
+          if [ "$EVENT" = push ]; then
+            tag="$GITHUB_REF_NAME"
+            dry_run=false
+          else
+            dry_run=true
+            if [ "$DRY_RUN_INPUT" = false ]; then
+              echo "::error::Real releases come from pushing a tag; a manual run is always a dry run." >&2
+              exit 1
+            fi
+            tag="$TAG_INPUT"
+            [ -n "$tag" ] || tag=$(python3 scripts/ci/release.py suggest-tag --prefix extension-v --version "$declared")
+          fi
+
+          # The tag must be for the version extension/package.json declares. A dry run only warns:
+          # it pretends to release a tag that does not exist.
+          if ! python3 scripts/ci/release.py parse --prefix extension-v --tag "$tag" --expect-version "$declared" >parsed.txt 2>parse-error.txt; then
+            if [ "$dry_run" = true ]; then
+              sed 's/^::error::/::warning::(dry run, a real tag would be refused) /' parse-error.txt >&2
+              python3 scripts/ci/release.py parse --prefix extension-v --tag "$tag" >parsed.txt
+            else
+              cat parse-error.txt >&2
+              exit 1
+            fi
+          fi
+          cat parsed.txt
+          {
+            echo "tag=$tag"
+            cat parsed.txt
+            echo "dry_run=$dry_run"
+            echo "previous=$(python3 scripts/ci/release.py previous-stable --prefix extension-v --tag "$tag")"
+          } >>"$GITHUB_OUTPUT"
+          if [ "$dry_run" = true ]; then
+            echo "::notice::DRY RUN of $tag: every publishing step only prints what it would do."
+          fi
+
+  # ---- Release candidate ------------------------------------------------------------------------
+
+  checks:
+    needs: prepare
+    if: needs.prepare.outputs.kind == 'rc'
+    uses: ./.github/workflows/extension.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  # The zips are the ones the `build` job of extension.yml made (and the tests ran against).
+  publish-rc:
+    needs: [prepare, checks]
+    if: needs.prepare.outputs.kind == 'rc'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lima-extension
+          path: zips
+      - name: Pre-release with the Chrome and Firefox zips
+        run: |
+          ls -l zips
+          for kind in chrome firefox sources; do
+            ls zips/lima-extension-*-"$kind".zip >/dev/null
+          done
+          args=("$TAG" zips/*.zip --prerelease --verify-tag --title "Lima extension $VERSION" --generate-notes)
+          [ -n "$PREVIOUS" ] && args+=(--notes-start-tag "$PREVIOUS")
+          if [ "$DRY_RUN" = true ]; then
+            echo "DRY RUN: would run: gh release create ${args[*]}"
+          elif gh release view "$TAG" >/dev/null 2>&1; then
+            echo "The release $TAG already exists (a re-run); leaving it as it is."
+          else
+            gh release create "${args[@]}"
+          fi
+
+  # ---- Final tag: approve the release candidate that was tested on this very commit -------------
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.kind == 'final'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      GH_TOKEN: ${{ github.token }}
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: extension/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-      - name: The tag must match the extension version
+      - name: A green release candidate must exist for this commit
+        id: gate
         run: |
-          version=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_NAME}" != "extension-v${version}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match extension/package.json version ${version}" >&2
+          if python3 scripts/ci/release.py green-rc --prefix extension-v --workflow extension-release.yml --tag "$TAG" --sha "$GITHUB_SHA" >gate.txt 2>gate-error.txt; then
+            cat gate.txt
+            cat gate.txt >>"$GITHUB_OUTPUT"
+          elif [ "$DRY_RUN" = true ]; then
+            sed 's/^::error::/::notice::(dry run, a real tag would be REFUSED) /' gate-error.txt >&2
+            echo "rc_tag=${TAG}-rc.1" >>"$GITHUB_OUTPUT"
+          else
+            cat gate-error.txt >&2
             exit 1
           fi
-      - run: pnpm zip
-      - run: pnpm zip:firefox
-      - name: Submit the Firefox build to addons.mozilla.org (listed)
-        if: env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != ''
+      - name: Take the zips of the release candidate
+        env:
+          RC_TAG: ${{ steps.gate.outputs.rc_tag }}
         run: |
+          if [ "$DRY_RUN" = true ]; then
+            echo "DRY RUN: would download the zips of $RC_TAG with: gh release download $RC_TAG --pattern '*.zip' --dir extension/.output"
+            exit 0
+          fi
+          mkdir -p extension/.output
+          gh release download "$RC_TAG" --pattern '*.zip' --dir extension/.output
+          # `web-ext sign` wants a directory: the Firefox zip, unpacked, is exactly the build output.
+          unzip -q extension/.output/lima-extension-*-firefox.zip -d extension/.output/firefox-mv3
+          ls -l extension/.output
+      - name: Submit the Firefox build to addons.mozilla.org (listed)
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            echo "DRY RUN: would run web-ext sign --channel=listed on the rc's Firefox build and sources zip"
+            exit 0
+          fi
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "AMO_JWT_ISSUER or AMO_JWT_SECRET is not set: not submitting to addons.mozilla.org."
+            exit 0
+          fi
+          cd extension
           # Listed versions are reviewed by Mozilla, so there is no signed file to wait for: it
           # appears on the add-on's page once approved and Firefox updates itself from there.
           npx --yes web-ext@8 sign --channel=listed --source-dir=.output/firefox-mv3 \
-            --amo-metadata=store/amo-metadata.json --upload-source-code=.output/lima-extension-$(node -p "require('./package.json').version")-sources.zip \
+            --amo-metadata=store/amo-metadata.json --upload-source-code=.output/lima-extension-${VERSION}-sources.zip \
             --approval-timeout=0 --artifacts-dir=.output/signed --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"
       - name: Publish the release
         env:
-          GH_TOKEN: ${{ github.token }}
+          RC_TAG: ${{ steps.gate.outputs.rc_tag }}
+          RC_RUN: ${{ steps.gate.outputs.rc_run }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" .output/*.zip --title "Lima extension ${GITHUB_REF_NAME#extension-v}" --generate-notes --latest=false
+          # An extension release is never the repository's latest (that is the server's).
+          args=("$TAG" extension/.output/*.zip --verify-tag --title "Lima extension $VERSION" --generate-notes --latest=false
+                --notes "Zips promoted from the tested release candidate \`$RC_TAG\` ($RC_RUN).")
+          [ -n "$PREVIOUS" ] && args+=(--notes-start-tag "$PREVIOUS")
+          if [ "$DRY_RUN" = true ]; then
+            echo "DRY RUN: would run: gh release create ${args[*]}"
+          else
+            gh release create "${args[@]}"
+          fi
