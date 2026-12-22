@@ -251,8 +251,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `ui-static` | `ci.yml` | `pnpm install --frozen-lockfile`, `pnpm exec tsc -b`, `pnpm lint` in `ui/` |
 | `ui-unit` | `ci.yml` | `pnpm test` in `ui/`: unit and component tests |
 | `contract` | `ci.yml` | `pnpm gen:api` in `ui/` and `extension/` from `docs/openapi.json`, then `git diff --exit-code` on the two generated files |
-| `docker-build` | `ci.yml` | Builds the image without pushing |
-| `system` | `ci.yml` | Builds the image (same cache as `docker-build`, loaded into the local daemon), runs `scripts/system/run.sh`, then starts a container and runs `pnpm test:flows` in Chromium |
+| `system` | `ci.yml` | Builds the image (loaded into the local daemon; a Dockerfile that stops building fails here, so there is no separate build-only job), runs `scripts/system/run.sh`, then starts a container and runs `pnpm test:flows` in Chromium |
 | `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
 | `extension-integration` | `extension.yml` | Extension Chromium integration and popup/options visual regression, in the pinned Playwright image |
 | `extension-pr-checklist` | `extension.yml` | On a PR that changes `extension/**`, the description must have the login-flow box ticked; passes on everything else (see below) |
@@ -339,7 +338,7 @@ Branch protection on `main` requires a pull request (no approval count), applies
 the branch to be up to date, and forbids force pushes and deletions. The required checks are:
 
 `backend-static`, `backend-unit`, `backend-integration`, `contract`, `ui-static`, `ui-unit`,
-`docker-build`, `system`, `build` (the extension), `extension-integration`,
+`system`, `build` (the extension), `extension-integration`,
 `extension-pr-checklist`, `visual` and `audit`.
 
 `publish-nightly` is deliberately not required: it only runs on `main`.
