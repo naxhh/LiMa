@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod users;
 pub mod health;
 pub mod project;
 pub mod project_create;

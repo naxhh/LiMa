@@ -27,13 +27,85 @@ pub fn router(state: AppState) -> Router {
     let thumbs_dir = ServeDir::new(state.paths.thumbnails());
 
     let state_for_auth = state.clone();
-    let api = Router::new()
+
+    // Every API route is in exactly one of these three groups, and the group sets the role it
+    // needs (viewer < member < admin). Add a new route to the group that fits; the test
+    // `roles::every_route_has_a_role` fails for a route that is in none of the role tables.
+
+    // Any signed-in user: browsing, searching, downloading, and the user's own favourites.
+    let everyone = Router::new()
         .route("/health", get(routes::health::health_check))
         .route("/auth/login", post(routes::auth::password::login))
         .route("/auth/logout", post(routes::auth::logout))
         .route("/auth/me", get(routes::auth::me))
         .route("/auth/change-password", post(routes::auth::password::change_password))
         .route("/stats", get(routes::stats::library_stats))
+        .route("/projects", get(routes::project::list_projects))
+        .route("/projects/ids", get(routes::project::list_project_ids))
+        .route("/projects/bulk", post(routes::project_bulk::bulk)) // member, except favourite/unfavourite: checked in the handler
+        .route("/projects/download", post(routes::project_download::download_many))
+        .route("/projects/{project_id}", get(routes::project_detail::project_detail))
+        .route("/projects/{project_id}/favourite", put(routes::project_favourite::add_favourite))
+        .route("/projects/{project_id}/favourite", delete(routes::project_favourite::remove_favourite))
+        .route("/projects/{project_id}/download", get(routes::project_download::project_download))
+        .route("/projects/{project_id}/assets/{asset_id}/zip", get(routes::assets::zip::zip_contents))
+        .route("/projects/{project_id}/assets/{asset_id}/zip/entry", get(routes::assets::zip::zip_entry))
+        .route("/projects/{project_id}/assets/{asset_id}/preview", get(routes::assets::preview::asset_preview))
+        .route("/tags", get(routes::tags::list::list_tags))
+        .route("/collections", get(routes::collections::list::list_collections))
+        .route("/collections/{collection_id}", get(routes::collections::detail::collection_detail));
+
+    // Members and admins: changing the library's content. Deleting is here too, but a
+    // delete that can't be undone (the trash is off, or `files=keep`) also checks for an admin
+    // in the handler.
+    let members = Router::new()
+        .route("/projects", post(routes::project_create::create_project))
+        .route("/projects/{project_id}", delete(routes::project_delete::project_delete))
+        .route("/projects/{project_id}", patch(routes::project_update::project_update))
+        .route("/projects/{project_id}/import", post(routes::project_import::project_import))
+        .route("/projects/{project_id}/assets/{asset_id}", delete(routes::assets::delete::asset_delete))
+        .route("/tags", post(routes::tags::create::create_tag))
+        .route("/tags/{tag_id}", patch(routes::tags::update::update_tag))
+        .route("/collections", post(routes::collections::create::create_collection))
+        .route("/collections/{collection_id}", patch(routes::collections::update::update_collection))
+        .route("/collections/{collection_id}", delete(routes::collections::delete::delete_collection))
+        .route("/collections/{collection_id}/projects", post(routes::collections::membership::add_project))
+        .route("/collections/{collection_id}/projects/{project_id}", delete(routes::collections::membership::remove_project))
+        .route("/collections/{collection_id}/source", get(routes::collection_import::get_collection_source).patch(routes::collection_import::update_collection_source))
+        .route("/collections/{collection_id}/source/sync", post(routes::collection_import::sync_collection_now))
+        .route("/bundles", post(routes::bundle_create::create_bundle)
+            .route_layer(DefaultBodyLimit::disable()),
+        )
+        .route("/bundles/new", post(routes::bundle_create::create_empty_bundle))
+        .route("/bundles/{bundle_id}", delete(routes::bundle_delete::bundle_delete))
+        .route("/uploads", options(routes::uploads::upload_capabilities))
+        .route("/uploads", post(routes::uploads::create_upload))
+        .route("/uploads/{upload_id}", head(routes::uploads::upload_status))
+        .route("/uploads/{upload_id}", patch(routes::uploads::upload_patch)
+            .route_layer(DefaultBodyLimit::disable()),
+        )
+        .route("/uploads/{upload_id}", delete(routes::uploads::upload_terminate))
+        .route("/imports", post(routes::imports::start_import))
+        .route("/imports/preview", post(routes::imports::import_preview))
+        .route("/imports/lookup", post(routes::import_lookup::import_lookup))
+        .route("/imports/{job_id}", get(routes::imports::import_status))
+        .route("/imports/{job_id}", delete(routes::imports::discard_import))
+        .route("/imports/collections", post(routes::collection_import::start_collection_import))
+        .route("/imports/collections/preview", post(routes::collection_import::collection_preview))
+        .route("/imports/collections/{job_id}", get(routes::collection_import::collection_job_status))
+        .route("/trash", get(routes::trash::list_trash))
+        .route("/trash/{trash_id}/restore", post(routes::trash::restore_trash))
+        .route("/duplicates", get(routes::duplicates::list_duplicates))
+        .route("/duplicates/resolve", post(routes::duplicates::resolve_duplicates))
+        .route("/duplicates/dismiss", post(routes::duplicates::dismiss_duplicates))
+        .route("/duplicates/dismissed", delete(routes::duplicates::clear_dismissed))
+        .route_layer(middleware::from_fn(auth::roles::member));
+
+    // Admins only: operations on the whole library and the server, and user management.
+    let admins = Router::new()
+        .route("/users", get(routes::users::list_users).post(routes::users::create_user))
+        .route("/users/{user_id}", patch(routes::users::update_user))
+        .route("/users/{user_id}/revoke-sessions", post(routes::users::revoke_sessions))
         .route("/metadata/export", get(routes::metadata::export_metadata))
         .route(
             "/metadata/restore",
@@ -43,62 +115,11 @@ pub fn router(state: AppState) -> Router {
         .route("/metadata/backups", post(routes::metadata::create_backup))
         .route("/metadata/backups/{name}", get(routes::metadata::download_backup))
         .route("/metadata/backups/{name}/restore", post(routes::metadata::restore_backup))
-        .route("/projects", get(routes::project::list_projects))
-        .route("/projects/ids", get(routes::project::list_project_ids))
-        .route ("/projects", post(routes::project_create::create_project))
-        .route("/projects/bulk", post(routes::project_bulk::bulk))
-        .route("/projects/download", post(routes::project_download::download_many))
-        .route("/projects/{project_id}", delete(routes::project_delete::project_delete))
-        .route("/projects/{project_id}", get(routes::project_detail::project_detail))
-        .route("/projects/{project_id}", patch(routes::project_update::project_update))
-        .route("/projects/{project_id}/favourite", put(routes::project_favourite::add_favourite))
-        .route("/projects/{project_id}/favourite", delete(routes::project_favourite::remove_favourite))
-        .route("/projects/{project_id}/download", get(routes::project_download::project_download))
-        .route("/projects/{project_id}/import", post(routes::project_import::project_import))
-        .route("/projects/{project_id}/assets/{asset_id}", delete(routes::assets::delete::asset_delete))
-        .route("/projects/{project_id}/assets/{asset_id}/zip", get(routes::assets::zip::zip_contents))
-        .route("/projects/{project_id}/assets/{asset_id}/zip/entry", get(routes::assets::zip::zip_entry))
-        .route("/projects/{project_id}/assets/{asset_id}/preview", get(routes::assets::preview::asset_preview))
-        
-        .route("/tags", get(routes::tags::list::list_tags))
-        .route("/tags", post(routes::tags::create::create_tag))
         .route("/tags/delete", post(routes::tags::delete_many::delete_tags))
-        .route("/tags/{tag_id}", patch(routes::tags::update::update_tag))
         .route("/tags/{tag_id}", delete(routes::tags::delete::delete_tag))
         .route("/tags/{tag_id}/merge", post(routes::tags::merge::merge_tag))
-        
-        .route("/collections", get(routes::collections::list::list_collections))
-        .route("/collections", post(routes::collections::create::create_collection))
-        .route("/collections/{collection_id}", get(routes::collections::detail::collection_detail))
-        .route("/collections/{collection_id}", patch(routes::collections::update::update_collection))
-        .route("/collections/{collection_id}", delete(routes::collections::delete::delete_collection))
-        .route("/collections/{collection_id}/projects", post(routes::collections::membership::add_project))
-        .route("/collections/{collection_id}/projects/{project_id}", delete(routes::collections::membership::remove_project))
-
-        .route("/bundles", post(routes::bundle_create::create_bundle)
-            .route_layer(DefaultBodyLimit::disable()),
-        )
-        .route("/bundles/new", post(routes::bundle_create::create_empty_bundle))
-        .route("/bundles/{bundle_id}", delete(routes::bundle_delete::bundle_delete))
-
-        .route("/uploads", options(routes::uploads::upload_capabilities))
-        .route("/uploads", post(routes::uploads::create_upload))
-        .route("/uploads/{upload_id}", head(routes::uploads::upload_status))
-        .route("/uploads/{upload_id}", patch(routes::uploads::upload_patch)
-            .route_layer(DefaultBodyLimit::disable()),
-        )
-        .route("/uploads/{upload_id}", delete(routes::uploads::upload_terminate))
-
-        .route("/imports", post(routes::imports::start_import))
-        .route("/imports/preview", post(routes::imports::import_preview))
-        .route("/imports/lookup", post(routes::import_lookup::import_lookup))
-        .route("/imports/{job_id}", get(routes::imports::import_status))
-        .route("/imports/{job_id}", delete(routes::imports::discard_import))
-        .route("/imports/collections", post(routes::collection_import::start_collection_import))
-        .route("/imports/collections/preview", post(routes::collection_import::collection_preview))
-        .route("/imports/collections/{job_id}", get(routes::collection_import::collection_job_status))
-        .route("/collections/{collection_id}/source", get(routes::collection_import::get_collection_source).patch(routes::collection_import::update_collection_source))
-        .route("/collections/{collection_id}/source/sync", post(routes::collection_import::sync_collection_now))
+        .route("/trash", delete(routes::trash::empty_trash))
+        .route("/trash/{trash_id}", delete(routes::trash::delete_trash_item))
         .route("/collection-syncs", get(routes::collection_syncs::list_collection_syncs))
         .route("/collection-syncs/runs/{run_id}", get(routes::collection_syncs::get_collection_sync_run))
         .route("/sync/history", get(routes::collection_syncs::sync_history))
@@ -109,7 +130,6 @@ pub fn router(state: AppState) -> Router {
         .route("/integrations/bambu/login/tfa", post(routes::bambu::bambu_login_tfa))
         .route("/integrations/bambu/token", post(routes::bambu::bambu_set_token))
         .route("/integrations/bambu/logout", post(routes::bambu::bambu_logout))
-
         .route("/sync/run", post(routes::sync::start_sync))
         .route("/sync/status", get(routes::sync::sync_status))
         .route("/sync/runs", get(routes::sync::list_sync_runs))
@@ -117,19 +137,18 @@ pub fn router(state: AppState) -> Router {
         .route("/sync/runs/{run_id}/events", get(routes::sync::list_sync_events))
         .route("/ignored-folders", get(routes::ignored_folders::list_ignored_folders))
         .route("/ignored-folders", delete(routes::ignored_folders::unignore_folder))
-        .route("/trash", get(routes::trash::list_trash))
-        .route("/trash", delete(routes::trash::empty_trash))
-        .route("/trash/{trash_id}", delete(routes::trash::delete_trash_item))
-        .route("/trash/{trash_id}/restore", post(routes::trash::restore_trash))
-        .route("/duplicates", get(routes::duplicates::list_duplicates))
-        .route("/duplicates/resolve", post(routes::duplicates::resolve_duplicates))
-        .route("/duplicates/dismiss", post(routes::duplicates::dismiss_duplicates))
-        .route("/duplicates/dismissed", delete(routes::duplicates::clear_dismissed));
-    
+        .route_layer(middleware::from_fn(auth::roles::admin));
+
+    let api = everyone.merge(members).merge(admins);
+
+    // The API docs show every route, so they are for admins.
+    let docs: Router = SwaggerUi::new("/docs").url("/openapi.json", ApiDoc::openapi()).into();
+    let docs = docs.route_layer(middleware::from_fn(auth::roles::admin));
+
     Router::new()
         .nest("/api", api)
         .with_state(state)
-        .merge(SwaggerUi::new("/docs").url("/openapi.json", ApiDoc::openapi()))
+        .merge(docs)
         .layer(
             ServiceBuilder::new()
                 .layer(CatchPanicLayer::new())

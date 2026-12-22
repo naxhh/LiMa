@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use lima_db::queries::projects_delete::DeleteProjectError;
 
+use crate::auth::{CurrentUser, Role};
 use crate::state::AppState;
 use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 use crate::trash::TrashError;
@@ -31,17 +32,23 @@ pub struct DeleteProjectResponse {
     responses(
         (status = 200, description = "Project deleted (or moved to the trash)", body = DeleteProjectResponse),
         (status = 400, description = "Unknown `files` mode", body = ApiErrorBody),
+        (status = 403, description = "Deleting for good (the trash is off) or `files=keep` needs the admin role", body = ApiErrorBody),
         (status = 404, description = "Project not found", body = ApiErrorBody),
         (status = 500, description = "Failed to delete project", body = ApiErrorBody),
     )
 )]
 pub async fn project_delete(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(project_id): Path<String>,
     Query(params): Query<DeleteProjectParams>,
 ) -> Result<Json<DeleteProjectResponse>, ApiErrorResponse> {
     use lima_db::queries::projects_delete::{delete_project, remove_project_keep_files};
 
+    // Only a move to the trash can be undone; anything else is for admins.
+    if !(state.trash_days > 0 && matches!(params.files.as_deref(), None | Some("delete"))) {
+        user.require(Role::Admin)?;
+    }
     let not_found = || ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project not found");
     let result = match params.files.as_deref() {
         None | Some("delete") if state.trash_days > 0 => {
