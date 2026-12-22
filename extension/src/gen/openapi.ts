@@ -1228,6 +1228,8 @@ export interface components {
         };
         CollectionJob: {
             collection_id: string;
+            /** @description The first import ended with nothing in the collection, so the collection was deleted. */
+            collection_removed: boolean;
             /** @description Model being imported. */
             current?: string | null;
             done: number;

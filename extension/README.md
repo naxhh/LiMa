@@ -4,7 +4,7 @@ Sends the model page you're looking at on Printables, MakerWorld or Thingiverse 
 library. One codebase builds for Chrome and Firefox (Manifest V3, [WXT](https://wxt.dev), React).
 
 It talks to Lima's existing import API (`/api/imports/*`) and needs a Lima that reports the
-`bambu_token_header` and `import_lookup` features in `/health`.
+`bambu_token_header`, `import_lookup` and `printables_token_header` features in `/health`.
 
 ## How it works
 
@@ -25,9 +25,15 @@ It talks to Lima's existing import API (`/api/imports/*`) and needs a Lima that 
 - **MakerWorld.** Downloads need a Bambu login. The extension reads the `token` cookie of
   makerworld.com from the browser and sends it in the `X-Bambu-Token` header with the import.
   It is never stored.
+- **Printables.** Printables only gives files to signed-in users. The extension reads the
+  `auth.access_token` cookie of printables.com and sends it in the `X-Printables-Token` header. Without
+  a login the popup says so and won't import files (images alone still import); the in-page button
+  and the right-click menu refuse in the same way.
+- **Collections that fail.** If every model of a new collection fails, Lima deletes the empty
+  collection and the popup says nothing was imported.
 - **Access.** Lima's address is whatever you enter in the options page. The extension asks the
   browser for permission to that one address (optional host permission) and nothing else, besides
-  makerworld.com for the cookie. Lima has no CORS headers on purpose: the extension's own
+  makerworld.com and printables.com for the login cookies. Lima has no CORS headers on purpose: the extension's own
   permission is what lets it call the API.
 
 ## Develop

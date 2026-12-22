@@ -72,6 +72,9 @@ function duplicateFromJob(job: ImportJob): DuplicateInfo | null {
   return d ? { projectId: d.project_id, name: d.name, coverAssetId: d.cover_asset_id ?? null, resumeJobId: job.id } : null;
 }
 
+/** The browser extension's releases (it is released on its own `extension-v*` tags). */
+const EXTENSION_RELEASES_URL = "https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true";
+
 export function ImportUrlDialog({
   open,
   onOpenChange,
@@ -143,7 +146,8 @@ export function ImportUrlDialog({
     },
   });
 
-  const needsLogin = !!preview?.login_required && selected.size > 0;
+  // `login_required` also covers Printables, whose sign-in only the browser extension can send.
+  const needsLogin = !!preview?.login_required && preview.source === "makerworld" && selected.size > 0;
   const bambuQ = useBambuStatus(isOpen && needsLogin);
   const loggedIn = bambuQ.data?.logged_in ?? false;
 
@@ -293,6 +297,13 @@ export function ImportUrlDialog({
             {previewM.isPending ? "Reading…" : "Fetch"}
           </Button>
         </form>
+        <p className="-mt-2 text-xs text-muted-foreground">
+          You can also import through{" "}
+          <a href={EXTENSION_RELEASES_URL} target="_blank" rel="noopener noreferrer" className="text-signal underline-offset-4 hover:underline">
+            the extension
+          </a>
+          .
+        </p>
         {previewM.isError && !collectionUrl ? (
           apiErrorCode(previewM.error) === "makerworld_captcha" ? (
             <CaptchaNotice url={url.trim()} />

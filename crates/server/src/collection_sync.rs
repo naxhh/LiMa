@@ -55,6 +55,8 @@ pub struct CollectionJob {
     /// Why the whole run stopped (e.g. the Bambu login expired).
     pub error: Option<String>,
     pub error_code: Option<String>,
+    /// The first import ended with nothing in the collection, so the collection was deleted.
+    pub collection_removed: bool,
     #[serde(skip)]
     pub finished_at: Option<i64>,
 }
@@ -143,11 +145,12 @@ pub async fn start(
             current: None,
             error: None,
             error_code: None,
+            collection_removed: false,
             finished_at: None,
         },
     );
     drop(jobs);
-    let (state, job_id) = (state.clone(), id.clone());
+    let (state, job_id, reason) = (state.clone(), id.clone(), reason.to_string());
     tokio::spawn(async move {
         let result = run(&state, &source, &job_id, selected, bambu_token, printables_token).await;
         let now = now_rfc3339();
@@ -155,7 +158,10 @@ pub async fn start(
         if let Err(e) = db::set_result(state.db.pool(), &source.id, &now, error.as_deref()).await {
             tracing::warn!("Could not record the sync result of collection {}: {e}", source.collection_id);
         }
+        // A new collection whose import left it empty is not worth keeping.
+        let removed = reason == "import" && delete_if_empty(&state, &source.collection_id).await;
         update(&state, &job_id, |j| {
+            j.collection_removed = removed;
             j.current = None;
             j.finished_at = Some(OffsetDateTime::now_utc().unix_timestamp());
             match result {
@@ -187,6 +193,22 @@ pub async fn start(
         }
     });
     id
+}
+
+/// Deletes the collection (and its site link) when it holds no projects. Returns whether it did.
+pub(crate) async fn delete_if_empty(state: &AppState, collection_id: &str) -> bool {
+    let pool = state.db.pool();
+    let count: Result<i64, _> = sqlx::query_scalar("SELECT COUNT(*) FROM collection_projects WHERE collection_id = ?1").bind(collection_id).fetch_one(pool).await;
+    if !matches!(count, Ok(0)) {
+        return false;
+    }
+    match lima_db::queries::collections::delete_collection(pool, collection_id).await {
+        Ok(deleted) => deleted,
+        Err(e) => {
+            tracing::warn!("Could not remove the empty collection {collection_id}: {e}");
+            false
+        }
+    }
 }
 
 #[derive(Debug)]
