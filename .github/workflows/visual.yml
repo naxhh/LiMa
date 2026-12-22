@@ -36,6 +36,9 @@ jobs:
       run:
         working-directory: ui
     env:
+      # Firefox refuses to start when $HOME (/github/home in a container job)
+      # isn't owned by the running user.
+      HOME: /root
       # `github.event.inputs` is safe for every event; the `inputs` context is
       # only defined for workflow_dispatch/workflow_call and invalidates the
       # whole workflow otherwise.
