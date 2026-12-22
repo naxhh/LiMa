@@ -14,9 +14,20 @@ COPY ui/ ./
 RUN pnpm build
 
 # --- Server ------------------------------------------------------------------
-FROM rust:1-bookworm AS server
-
+# Dependencies are compiled in their own layer (cargo-chef), keyed only on the manifests and
+# Cargo.lock, so a source-only change recompiles the workspace crates and nothing else.
+FROM rust:1-bookworm AS chef
+RUN cargo install cargo-chef --locked --version 0.1.79
 WORKDIR /app
+
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS server
+COPY --from=planner /app/recipe.json recipe.json
+RUN cargo chef cook --release -p lima-server --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY migrations ./migrations
