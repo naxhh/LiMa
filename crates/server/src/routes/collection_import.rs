@@ -14,6 +14,7 @@ use lima_importers::{ImportError, Source, Tokens};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
 use crate::collection_sync::{self, BAMBU_TOKEN, CollectionJob, source_name};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::bambu;
@@ -184,8 +185,8 @@ pub async fn collection_preview(State(state): State<AppState>, headers: HeaderMa
         (status = 409, description = "Already imported (code collection_already_imported)", body = ApiErrorBody),
     )
 )]
-pub async fn start_collection_import(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<StartCollectionImportRequest>) -> Response {
-    match start_inner(state, headers, body).await {
+pub async fn start_collection_import(State(state): State<AppState>, user: CurrentUser, headers: HeaderMap, Json(body): Json<StartCollectionImportRequest>) -> Response {
+    match start_inner(state, user, headers, body).await {
         Ok(r) => (StatusCode::ACCEPTED, Json(r)).into_response(),
         Err(r) => r,
     }
@@ -193,7 +194,7 @@ pub async fn start_collection_import(State(state): State<AppState>, headers: Hea
 
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn start_inner(state: AppState, headers: HeaderMap, body: StartCollectionImportRequest) -> Result<StartCollectionImportResponse, Response> {
+async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, body: StartCollectionImportRequest) -> Result<StartCollectionImportResponse, Response> {
     let c = parse(&body.url).map_err(IntoResponse::into_response)?;
     let remote = fetch(&state, &c).await.map_err(IntoResponse::into_response)?;
     let pool = state.db.pool();
@@ -239,7 +240,7 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartCollectionI
         created_at: now,
     };
     db::create(pool, &row).await.map_err(|e| db_error(e).into_response())?;
-    let job_id = collection_sync::start(&state, row, Some(selected), token, "import").await;
+    let job_id = collection_sync::start(&state, row, Some(selected), token, "import", Some(&user.id)).await;
     Ok(StartCollectionImportResponse { job_id, collection_id: collection.id })
 }
 
@@ -250,11 +251,11 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartCollectionI
     params(("job_id" = String, Path)),
     responses(
         (status = 200, description = "Progress of a collection import or sync", body = CollectionJob),
-        (status = 404, description = "Unknown job (or finished more than an hour ago)", body = ApiErrorBody),
+        (status = 404, description = "Unknown job, finished more than an hour ago, or started by another user (admins see every job)", body = ApiErrorBody),
     )
 )]
-pub async fn collection_job_status(State(state): State<AppState>, Path(job_id): Path<String>) -> Result<Json<CollectionJob>, ApiErrorResponse> {
-    collection_sync::job(&state, &job_id)
+pub async fn collection_job_status(State(state): State<AppState>, user: CurrentUser, Path(job_id): Path<String>) -> Result<Json<CollectionJob>, ApiErrorResponse> {
+    collection_sync::job_for(&state, &job_id, &user)
         .map(Json)
         .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Unknown import job"))
 }
@@ -266,11 +267,12 @@ async fn source_of(state: &AppState, collection_id: &str) -> Result<SourceRow, A
         .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "no_source", "This collection wasn't imported from a site"))
 }
 
-async fn source_response(state: &AppState, s: SourceRow) -> Result<CollectionSourceResponse, ApiErrorResponse> {
+async fn source_response(state: &AppState, user: &CurrentUser, s: SourceRow) -> Result<CollectionSourceResponse, ApiErrorResponse> {
     let items = db::items(state.db.pool(), &s.id).await.map_err(db_error)?;
     let has_login = s.source != "makerworld" || db::token(state.db.pool(), BAMBU_TOKEN).await.map_err(db_error)?.is_some();
     Ok(CollectionSourceResponse {
-        job_id: collection_sync::running_job(state, &s.collection_id),
+        // Only a job the user may follow; someone else's sync of it is not shown.
+        job_id: collection_sync::running_job(state, &s.collection_id).filter(|id| collection_sync::job_for(state, id, user).is_some()),
         models: items.len(),
         excluded: items.iter().filter(|i| i.excluded).count(),
         failed: items.iter().filter(|i| !i.excluded && i.project_id.is_none() && i.last_error.is_some()).count(),
@@ -294,9 +296,9 @@ async fn source_response(state: &AppState, s: SourceRow) -> Result<CollectionSou
         (status = 404, description = "Not imported from a site", body = ApiErrorBody),
     )
 )]
-pub async fn get_collection_source(State(state): State<AppState>, Path(collection_id): Path<String>) -> Result<Json<CollectionSourceResponse>, ApiErrorResponse> {
+pub async fn get_collection_source(State(state): State<AppState>, user: CurrentUser, Path(collection_id): Path<String>) -> Result<Json<CollectionSourceResponse>, ApiErrorResponse> {
     let s = source_of(&state, &collection_id).await?;
-    Ok(Json(source_response(&state, s).await?))
+    Ok(Json(source_response(&state, &user, s).await?))
 }
 
 #[utoipa::path(
@@ -315,6 +317,7 @@ pub async fn get_collection_source(State(state): State<AppState>, Path(collectio
 #[allow(clippy::result_large_err)]
 pub async fn update_collection_source(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(collection_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<UpdateCollectionSourceRequest>,
@@ -326,7 +329,7 @@ pub async fn update_collection_source(
     }
     db::set_keep_in_sync(state.db.pool(), &s.id, body.keep_in_sync).await.map_err(|e| db_error(e).into_response())?;
     let s = source_of(&state, &collection_id).await.map_err(IntoResponse::into_response)?;
-    Ok(Json(source_response(&state, s).await.map_err(IntoResponse::into_response)?))
+    Ok(Json(source_response(&state, &user, s).await.map_err(IntoResponse::into_response)?))
 }
 
 #[utoipa::path(
@@ -337,10 +340,17 @@ pub async fn update_collection_source(
     responses(
         (status = 202, description = "Sync started (or already running)", body = StartSyncResponse),
         (status = 404, description = "Not imported from a site", body = ApiErrorBody),
+        (status = 409, description = "Another user's sync of this collection is running (code sync_running)", body = ApiErrorBody),
     )
 )]
-pub async fn sync_collection_now(State(state): State<AppState>, Path(collection_id): Path<String>, headers: HeaderMap) -> Result<(StatusCode, Json<StartSyncResponse>), ApiErrorResponse> {
+pub async fn sync_collection_now(State(state): State<AppState>, user: CurrentUser, Path(collection_id): Path<String>, headers: HeaderMap) -> Result<(StatusCode, Json<StartSyncResponse>), ApiErrorResponse> {
     let s = source_of(&state, &collection_id).await?;
+    // Someone else's run of this collection is already going: don't hand out its job.
+    if let Some(running) = collection_sync::running_job(&state, &collection_id)
+        && collection_sync::job_for(&state, &running, &user).is_none()
+    {
+        return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "sync_running", "Another user is already syncing this collection"));
+    }
     // This browser's login first (and refresh the stored one with it), else the stored one.
     let token = if s.source == "makerworld" {
         match bambu::token_from_headers(&headers) {
@@ -355,6 +365,6 @@ pub async fn sync_collection_now(State(state): State<AppState>, Path(collection_
     } else {
         None
     };
-    let job_id = collection_sync::start(&state, s, None, token, "manual").await;
+    let job_id = collection_sync::start(&state, s, None, token, "manual", Some(&user.id)).await;
     Ok((StatusCode::ACCEPTED, Json(StartSyncResponse { job_id })))
 }

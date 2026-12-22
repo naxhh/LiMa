@@ -6,6 +6,7 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::auth::{CurrentUser, Role};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::project::{ProjectListItem, with_summaries};
 use crate::state::AppState;
@@ -221,11 +222,16 @@ pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<Dupli
     responses(
         (status = 200, description = "The others' tags, collections, favourite, and (where missing) description, source and cover were merged into the kept project, then the others were removed", body = ResolveDuplicatesResponse),
         (status = 400, description = "Nothing to remove, too many, or the kept project is also in the list", body = ApiErrorBody),
+        (status = 403, description = "Removing for good (the trash is off, or `keep_files`) needs the admin role", body = ApiErrorBody),
         (status = 404, description = "The project to keep doesn't exist", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn resolve_duplicates(State(state): State<AppState>, Json(req): Json<ResolveDuplicatesRequest>) -> Result<Json<ResolveDuplicatesResponse>, ApiErrorResponse> {
+pub async fn resolve_duplicates(State(state): State<AppState>, user: CurrentUser, Json(req): Json<ResolveDuplicatesRequest>) -> Result<Json<ResolveDuplicatesResponse>, ApiErrorResponse> {
+    // Only a move to the trash can be undone; anything else is for admins.
+    if req.remove == RemoveMode::KeepFiles || state.trash_days == 0 {
+        user.require(Role::Admin)?;
+    }
     let mut remove = req.remove_ids;
     remove.sort();
     remove.dedup();

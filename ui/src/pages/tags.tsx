@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Search, Sparkles, Tag as TagIcon, Trash2 } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { apiNoBody } from "@/lib/api";
 import { PROJECT_CACHE_KEYS, optimisticHandlers, patchProjects } from "@/lib/optimistic";
 import { TAGS_QUERY_KEY, apiErrorMessage, tagTextColor, useAllTags, type Tag } from "@/lib/tags";
@@ -22,6 +23,7 @@ import { TagFormDialog } from "@/components/tag-form-dialog";
 export function TagsPage() {
   const tagsQ = useAllTags();
   const statsQ = useLibraryStats();
+  const can = useCan();
   const [filter, setFilter] = React.useState("");
   const [editing, setEditing] = React.useState<Tag | null>(null);
   const [deleting, setDeleting] = React.useState<Tag | null>(null);
@@ -51,12 +53,14 @@ export function TagsPage() {
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-dim"
             />
           </label>
-          <Button asChild variant="outline">
-            <Link to="/admin/tags">
-              <Sparkles />
-              Clean up
-            </Link>
-          </Button>
+          {can("admin") ? (
+            <Button asChild variant="outline">
+              <Link to="/admin/tags">
+                <Sparkles />
+                Clean up
+              </Link>
+            </Button>
+          ) : null}
         </div>
       </PageHero>
 
@@ -92,18 +96,22 @@ export function TagsPage() {
                     </h2>
                     <span className="font-mono text-[11px] text-dim">{t.color}</span>
                   </div>
-                  <Button variant="ghost" size="icon-sm" onClick={() => setEditing(t)} aria-label={`Edit ${t.name}`} className="text-muted-foreground">
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setDeleting(t)}
-                    aria-label={`Delete ${t.name}`}
-                    className="text-destructive hover:text-destructive"
-                  >
-                    <Trash2 />
-                  </Button>
+                  {can("edit") ? (
+                    <Button variant="ghost" size="icon-sm" onClick={() => setEditing(t)} aria-label={`Edit ${t.name}`} className="text-muted-foreground">
+                      <Pencil />
+                    </Button>
+                  ) : null}
+                  {can("admin") ? (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => setDeleting(t)}
+                      aria-label={`Delete ${t.name}`}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      <Trash2 />
+                    </Button>
+                  ) : null}
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <div className="h-1 overflow-hidden rounded-sm bg-secondary">

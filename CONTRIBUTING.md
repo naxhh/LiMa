@@ -78,7 +78,7 @@ pnpm build
 ## API types and OpenAPI
 
 The UI's API types are generated from the running server. The document needs a session, so
-sign in with curl, save it, and point the generator at the file:
+sign in with curl as an admin, save it, and point the generator at the file:
 
 ```bash
 curl -c /tmp/lima.jar -H 'Origin: http://localhost:6767' -H 'content-type: application/json' \
@@ -91,7 +91,9 @@ pnpm gen:api   # reads /tmp/lima-openapi.json, or $OPENAPI_JSON
 A new data folder prints the admin password in the log (or set `LIMA_ADMIN_PASSWORD` for local
 runs); it must be changed before the API answers, so sign in once in the UI first.
 
-The OpenAPI document is also served at `/openapi.json` and browsable at `/docs` (signed in).
+The OpenAPI document is also served at `/openapi.json` and browsable at `/docs` (signed in as an admin).
+
+Every API route needs a role. Add a new route to one of the three groups in `crates/server/src/app.rs` (anyone signed in, members, admins) and to the table in `crates/server/src/tests/roles.rs`; the test fails for a route that is missing there.
 
 ## Database
 

@@ -2,6 +2,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 import { Layers, Plus, X } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { CollectionPickerDialog } from "@/components/collection-picker-dialog";
 import { useCollectionMembership, type Membership } from "@/lib/project-mutations";
 
@@ -25,6 +26,7 @@ export function ProjectCollectionsEditor({
   const open = pickerOpen ?? ownOpen;
   const setOpen = onPickerOpenChange ?? setOwnOpen;
   const [expanded, setExpanded] = React.useState(false);
+  const canEdit = useCan()("edit");
   const { remove } = useCollectionMembership(projectId);
 
   const shown = expanded ? collections : collections.slice(0, VISIBLE);
@@ -36,20 +38,22 @@ export function ProjectCollectionsEditor({
         {shown.map((c) => (
           <span
             key={c.id}
-            className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-input bg-card pr-1 pl-2.5 text-xs"
+            className={`inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-input bg-card ${canEdit ? "pr-1" : "pr-2.5"} pl-2.5 text-xs`}
           >
             <Layers className="size-3 shrink-0 text-signal" />
             <Link to={`/collections/${c.id}`} className="truncate hover:text-signal">
               {c.name}
             </Link>
-            <button
-              type="button"
-              onClick={() => remove.mutate(c.id)}
-              aria-label={`Remove from collection ${c.name}`}
-              className="grid size-5 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
-            >
-              <X className="size-3" />
-            </button>
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={() => remove.mutate(c.id)}
+                aria-label={`Remove from collection ${c.name}`}
+                className="grid size-5 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            ) : null}
           </span>
         ))}
         {extra > 0 ? (
@@ -61,14 +65,16 @@ export function ProjectCollectionsEditor({
             {expanded ? "less" : `+${extra} more`}
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-line-strong px-2.5 text-xs text-muted-foreground transition-colors hover:border-signal hover:text-foreground"
-        >
-          <Plus className="size-3" strokeWidth={2.5} />
-          Add to collection
-        </button>
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-line-strong px-2.5 text-xs text-muted-foreground transition-colors hover:border-signal hover:text-foreground"
+          >
+            <Plus className="size-3" strokeWidth={2.5} />
+            Add to collection
+          </button>
+        ) : null}
       </div>
       {open ? (
         <CollectionPickerDialog projectId={projectId} collections={collections} isFavourite={isFavourite} open={open} onOpenChange={setOpen} />

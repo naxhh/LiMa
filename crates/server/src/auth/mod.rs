@@ -6,6 +6,7 @@
 pub mod bootstrap;
 pub mod middleware;
 pub mod password;
+pub mod roles;
 pub mod session;
 pub mod throttle;
 
@@ -13,13 +14,13 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{StatusCode, request::Parts},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use utoipa::ToSchema;
 
 use crate::models::http_error::ApiErrorResponse;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Admin,
@@ -37,6 +38,28 @@ impl Role {
             _ => Self::Viewer,
         }
     }
+
+    /// Viewer < member < admin.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Viewer => 0,
+            Self::Member => 1,
+            Self::Admin => 2,
+        }
+    }
+
+    pub fn at_least(self, min: Role) -> bool {
+        self.rank() >= min.rank()
+    }
+
+    /// The value stored in `users.role`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Viewer => "viewer",
+        }
+    }
 }
 
 /// The signed-in user of a request. Read from the database row of the session, so a role
@@ -50,6 +73,20 @@ pub struct CurrentUser {
     pub must_change_password: bool,
     /// The session making this request (the hash of its cookie token).
     pub session_id: String,
+}
+
+impl CurrentUser {
+    /// For checks that depend on the request itself (the route groups in `roles` cover the
+    /// rest): 403 `insufficient_role` unless the user has at least `min`.
+    pub fn require(&self, min: Role) -> Result<(), ApiErrorResponse> {
+        if self.role.at_least(min) { Ok(()) } else { Err(roles::insufficient_role(min)) }
+    }
+
+    /// Background jobs belong to the user who started them; admins see all. A job with no
+    /// owner (a scheduled sync) is for admins only.
+    pub fn owns_job(&self, owner: Option<&str>) -> bool {
+        self.role == Role::Admin || owner == Some(self.id.as_str())
+    }
 }
 
 pub fn unauthenticated() -> ApiErrorResponse {

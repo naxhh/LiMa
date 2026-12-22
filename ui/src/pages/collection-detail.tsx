@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ListChecks, MoreHorizontal, Pencil, Star, Trash2 } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { apiNoBody } from "@/lib/api";
 import { COLLECTIONS_QUERY_KEY, invalidateCollections, useCollection, type Collection, type CollectionDetail } from "@/lib/collections";
 import { PROJECT_CACHE_KEYS, optimisticHandlers, patchProjects } from "@/lib/optimistic";
@@ -65,23 +66,25 @@ function CollectionDetailInner({ id }: { id: string }) {
       { replace: true },
     );
 
+  const canEdit = useCan()("edit");
   const [editing, setEditing] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   // Header keys: the grid's `d` (download) wins while a selection is active.
   useShortcuts({
     e: () => {
-      if (!c || c.is_favourites) return false;
+      if (!c || c.is_favourites || !canEdit) return false;
       setEditing(true);
     },
     d: () => {
-      if (!c || c.is_favourites || (selection.active && selection.ids.length > 0)) return false;
+      if (!c || c.is_favourites || !canEdit || (selection.active && selection.ids.length > 0)) return false;
       setConfirmDelete(true);
     },
   });
 
   const removeM = useMutation({
-    mutationFn: (projectId: string) => apiNoBody("DELETE", `/collections/${id}/projects/${projectId}`),
+    // Favourites are everyone's own: they go through the favourite route, which viewers may use.
+    mutationFn: (projectId: string) => apiNoBody("DELETE", c?.is_favourites ? `/projects/${projectId}/favourite` : `/collections/${id}/projects/${projectId}`),
     ...optimisticHandlers<string>(qc, {
       mutationKey: ["collection-edit", id],
       keys: [...PROJECT_CACHE_KEYS, COLLECTIONS_QUERY_KEY],
@@ -160,9 +163,9 @@ function CollectionDetailInner({ id }: { id: string }) {
                   {c.project_count} project{c.project_count === 1 ? "" : "s"} · {totalFiles} files · {formatBytes(totalBytes)}
                 </span>
               ) : null}
-              {c && !c.is_favourites ? <CollectionSourceBar collectionId={id} /> : null}
+              {c && !c.is_favourites && canEdit ? <CollectionSourceBar collectionId={id} /> : null}
             </div>
-            {c ? (
+            {c && canEdit ? (
               <div className="flex gap-2">
                 <Button variant="outline" onClick={() => setEditing(true)}>
                   <Pencil />
@@ -231,7 +234,7 @@ function CollectionDetailInner({ id }: { id: string }) {
                 <ProjectCard
                   key={p.id}
                   project={p}
-                  onRemove={() => removeM.mutate(p.id)}
+                  onRemove={canEdit || c.is_favourites ? () => removeM.mutate(p.id) : undefined}
                   removeLabel={c.is_favourites ? "Remove from favourites" : "Remove from this collection"}
                   selection={selection.active ? { selected: selection.isSelected(p.id), onToggle: (range) => selection.toggle(p.id, range) } : undefined}
                   focused={grid.focusedId === p.id}

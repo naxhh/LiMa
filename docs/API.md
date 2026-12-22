@@ -49,11 +49,31 @@ are stored server-side and last 30 days after their last use.
   match the `Host` (or `X-Forwarded-Host`), else `403` `origin_mismatch`. Without `Origin`
   they are accepted only when they carry no session cookie. Scripts that use the cookie must
   send `Origin: <the server's own origin>`.
-- `/media/*`, `/docs` and `/openapi.json` need a session too. The web UI shell and its assets
-  do not.
+- `/media/*` needs a session. `/docs` and `/openapi.json` need an admin session. The web UI
+  shell and its assets need none.
 
 The first `admin` password is printed in the server log on first start (or taken from
 `LIMA_ADMIN_PASSWORD`); `lima-server reset-password <username>` sets a new one.
+
+### Roles
+
+Users have one role: `viewer` < `member` < `admin`. The role is read from the database on every
+request. A request that needs a higher role gets `403` with code `insufficient_role`.
+
+| Role needed | Routes |
+|-------------|--------|
+| any signed-in user | `GET /health`, `/auth/*`, `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`. `POST /projects/bulk` with `favourite` or `unfavourite` |
+| member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
+| admin | `/users*`, `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/integrations/bambu/*`, `/docs`, `/openapi.json` |
+
+A delete that can't be undone needs an admin even on a member route: `DELETE /projects/{id}`
+and `DELETE /projects/{id}/assets/{asset_id}` when the trash is off (`LIMA_TRASH_DAYS=0`),
+`DELETE /projects/{id}?files=keep`, `POST /duplicates/resolve` with `remove: "keep_files"` (or
+with the trash off), and the bulk actions `delete` (trash off) and `remove_keep_files`.
+
+Background jobs (`/imports/{job_id}`, `/imports/collections/{job_id}`) belong to the user who
+started them. Anyone else, admins excepted, gets `404 job_not_found`. Scheduled syncs have no
+owner, so only admins can see them.
 
 ### Auth
 
@@ -64,11 +84,22 @@ The first `admin` password is printed in the server log on first start (or taken
 | GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password }`, or `401` |
 | POST | `/auth/change-password` | `{ current_password, new_password }` (10+ characters): clears `must_change_password` and signs out the user's other sessions (`204`) |
 
+### Users
+
+Admins only (see [Roles](#roles)). Users are never deleted, only disabled.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/users` | `{ items: [{ id, username, email, role, disabled, must_change_password, created_at, active_sessions, last_seen_at }] }`, admins first |
+| POST | `/users` | `{ username, role }`. Usernames are 3 to 32 characters from `a-z 0-9 . _ -` (capitals are lowercased), case-insensitive unique (`400` `invalid_username`, `409` `username_taken`). Answers `201` with `{ user, temporary_password }`: a random password that is **only in this response**, and `must_change_password` is true until the user picks their own |
+| PATCH | `/users/{user_id}` | `{ role?, disabled? }`. Disabling signs the user out everywhere. `409` `last_admin` if no active admin would be left; `409` `cannot_change_self` when an admin disables or demotes themselves |
+| POST | `/users/{user_id}/revoke-sessions` | Signs the user out everywhere: `{ revoked }`. For your own user it keeps the session making the request |
+
 ---
 
 ## API Endpoints
 
-The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at `/docs` (Swagger UI), both outside `/api`. This file is a summary.
+The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at `/docs` (Swagger UI), both outside `/api` and for admins. This file is a summary.
 
 ### Health
 

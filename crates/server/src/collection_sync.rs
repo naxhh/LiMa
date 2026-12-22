@@ -21,6 +21,7 @@ use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
 use crate::routes::imports::{ModelImportError, import_model_now, now_rfc3339};
 use crate::state::AppState;
 
@@ -55,6 +56,9 @@ pub struct CollectionJob {
     /// Why the whole run stopped (e.g. the Bambu login expired).
     pub error: Option<String>,
     pub error_code: Option<String>,
+    /// The user who started it (none for scheduled syncs): only they and admins can see it.
+    #[serde(skip)]
+    pub owner_id: Option<String>,
     #[serde(skip)]
     pub finished_at: Option<i64>,
 }
@@ -91,6 +95,11 @@ pub fn job(state: &AppState, id: &str) -> Option<CollectionJob> {
     state.collection_jobs.lock().unwrap().get(id).cloned()
 }
 
+/// The job, if `user` may see it (they started it, or they are an admin).
+pub fn job_for(state: &AppState, id: &str, user: &CurrentUser) -> Option<CollectionJob> {
+    job(state, id).filter(|j| user.owns_job(j.owner_id.as_deref()))
+}
+
 fn update(state: &AppState, job_id: &str, f: impl FnOnce(&mut CollectionJob)) {
     if let Some(job) = state.collection_jobs.lock().unwrap().get_mut(job_id) {
         f(job);
@@ -99,8 +108,9 @@ fn update(state: &AppState, job_id: &str, f: impl FnOnce(&mut CollectionJob)) {
 
 /// Starts a run in the background (or returns the one already running). `selected` limits a
 /// first import to those model ids; the others are remembered as excluded. `reason` is
-/// `import`, `manual` or `scheduled`, as shown in the run history.
-pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet<String>>, bambu_token: Option<String>, reason: &str) -> String {
+/// `import`, `manual` or `scheduled`, as shown in the run history. `owner` is the user who
+/// started it; only they and admins can follow the job.
+pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet<String>>, bambu_token: Option<String>, reason: &str, owner: Option<&str>) -> String {
     if let Some(id) = running_job(state, &source.collection_id) {
         return id;
     }
@@ -136,6 +146,7 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
             current: None,
             error: None,
             error_code: None,
+            owner_id: owner.map(str::to_string),
             finished_at: None,
         },
     );
@@ -367,7 +378,7 @@ pub fn spawn_scheduler(state: AppState, hours: u64) {
             for s in due {
                 let token = if s.source == "makerworld" { db::token(state.db.pool(), BAMBU_TOKEN).await.ok().flatten() } else { None };
                 let collection = s.collection_id.clone();
-                let job_id = start(&state, s, None, token, "scheduled").await;
+                let job_id = start(&state, s, None, token, "scheduled", None).await;
                 // One at a time, so the sites aren't hammered.
                 while job(&state, &job_id).is_some_and(|j| j.status == "running") {
                     tokio::time::sleep(Duration::from_secs(5)).await;

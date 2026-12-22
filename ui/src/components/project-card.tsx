@@ -9,6 +9,7 @@ import { tagTextColor } from "@/lib/tags";
 import { cn } from "@/lib/utils";
 import { MediaImage } from "@/components/media-image";
 import { ModelPlaceholder } from "@/components/model-placeholder";
+import { useCan } from "@/lib/auth";
 import { FavouriteButton } from "@/components/favourite-button";
 import { TagPickerDialog } from "@/components/tag-picker-dialog";
 import { CollectionPickerDialog } from "@/components/collection-picker-dialog";
@@ -47,6 +48,7 @@ export function ProjectCard({
   onOpen?: () => void;
 }) {
   const [picker, setPicker] = React.useState<"tags" | "collections" | null>(null);
+  const canEdit = useCan()("edit");
   const extraTags = p.tags.length - MAX_TAGS;
   // Projects without images show a preview of one of their models.
   const cover = p.main_image_id ?? p.preview_id;
@@ -144,6 +146,7 @@ export function ProjectCard({
               <X />
             </button>
           ) : null}
+          {canEdit ? (
           <button
             type="button"
             onClick={() => setPicker("collections")}
@@ -153,6 +156,8 @@ export function ProjectCard({
           >
             <Layers />
           </button>
+          ) : null}
+          {canEdit ? (
           <button
             type="button"
             onClick={() => setPicker("tags")}
@@ -162,6 +167,7 @@ export function ProjectCard({
           >
             <TagIcon />
           </button>
+          ) : null}
           {p.asset_count > 0 ? (
             <a
               href={projectDownloadUrl(p.id)}

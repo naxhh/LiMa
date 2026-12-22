@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useCan } from "@/lib/auth";
 import { apiNoBody } from "@/lib/api";
 import { formatBytes, timeAgo } from "@/lib/format";
 import { apiErrorMessage } from "@/lib/tags";
@@ -29,6 +30,7 @@ function daysUntil(iso: string): number {
 export function AdminTrashPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const isAdmin = useCan()("admin");
   const trashQ = useTrash();
   const items = trashQ.data?.items ?? [];
   const days = trashQ.data?.retention_days ?? 0;
@@ -80,15 +82,17 @@ export function AdminTrashPage() {
           {restoring === item.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}
           Restore
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-destructive hover:text-destructive"
-          disabled={purgeM.isPending}
-          onClick={() => setConfirm(item)}
-        >
-          Delete forever
-        </Button>
+        {isAdmin ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            disabled={purgeM.isPending}
+            onClick={() => setConfirm(item)}
+          >
+            Delete forever
+          </Button>
+        ) : null}
       </div>
     </li>
   );
@@ -110,10 +114,12 @@ export function AdminTrashPage() {
         <AdminNav
           trashCount={items.length}
           actions={
-            <Button variant="outline" size="sm" disabled={items.length === 0 || purgeM.isPending} onClick={() => setConfirm("all")}>
-              <Trash2 />
-              Empty trash
-            </Button>
+            isAdmin ? (
+              <Button variant="outline" size="sm" disabled={items.length === 0 || purgeM.isPending} onClick={() => setConfirm("all")}>
+                <Trash2 />
+                Empty trash
+              </Button>
+            ) : undefined
           }
         />
         {trashQ.isError ? <div className="text-sm text-destructive">{apiErrorMessage(trashQ.error)}</div> : null}

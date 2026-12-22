@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
+use crate::auth::{CurrentUser, Role};
 use crate::state::AppState;
 
 /// Most projects one request may touch.
@@ -71,13 +72,22 @@ fn clean_tags(tags: Vec<String>) -> Result<Vec<String>, ApiErrorResponse> {
     responses(
         (status = 200, description = "Applied; missing projects are skipped", body = BulkResponse),
         (status = 400, description = "Empty or too many ids, or bad tags", body = ApiErrorBody),
+        (status = 403, description = "Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role", body = ApiErrorBody),
         (status = 404, description = "Collection not found", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn bulk(State(state): State<AppState>, Json(req): Json<BulkRequest>) -> Result<Json<BulkResponse>, ApiErrorResponse> {
+pub async fn bulk(State(state): State<AppState>, user: CurrentUser, Json(req): Json<BulkRequest>) -> Result<Json<BulkResponse>, ApiErrorResponse> {
     use lima_db::queries::bulk;
 
+    // Favourites are for every role; the rest is for members. Only a move to the trash can
+    // be undone, so anything else that deletes is for admins.
+    match &req.action {
+        BulkAction::Favourite | BulkAction::Unfavourite => {}
+        BulkAction::Delete if state.trash_days == 0 => user.require(Role::Admin)?,
+        BulkAction::RemoveKeepFiles => user.require(Role::Admin)?,
+        _ => user.require(Role::Member)?,
+    }
     let mut ids = req.project_ids;
     ids.sort();
     ids.dedup();
