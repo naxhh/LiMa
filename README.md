@@ -116,8 +116,10 @@ new ones. To expose LiMa on another port, change `"6767:6767"` to `"8080:6767"`.
 The compose file builds the image from the Dockerfile in this repository. If you already have an
 image, replace `build: .` with your `image:` line.
 
-Published images are on `ghcr.io/naxhh/lima`. `latest` is the latest stable release; builds of
-`main` are published as `nightly`.
+Published images are on `ghcr.io/naxhh/lima`. `latest` is the latest stable release (`0.5.0`, and
+`0.5` for the newest patch of a minor); release candidates are `0.5.0-rc.1` and builds of `main` are
+published as `nightly`. A stable image is the exact image its release candidate was tested as. See
+[docs/RELEASING.md](./docs/RELEASING.md).
 
 ## Configuration
 
