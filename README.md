@@ -35,8 +35,8 @@ feed of Printables, Thingiverse or MakerWorld.
   drop the ones removed upstream, on a schedule or with the Sync button.
 - **Duplicate detection.** Find projects that contain the same models and merge the one you
   want to keep.
-- **Sign-in.** Every request needs a session. The first admin password is printed in the log on
-  first start. See [Signing in](#signing-in).
+- **Users and roles.** Every request needs a session. Admins add users and give each the role
+  `viewer`, `member` or `admin`. See [Signing in](#signing-in) and [Users and roles](#users-and-roles).
 - **Trash and backups.** Deleted projects go to a trash folder first. Metadata can be backed up
   and restored from the Sync page.
 - **API first.** A typed HTTP API with Swagger UI at `/docs` and the OpenAPI document at
@@ -150,6 +150,33 @@ cookie is marked `Secure`) and the original `Host` (or `X-Forwarded-Host`). Requ
 change data must carry an `Origin` that matches that host, which browsers do on their own.
 Sign-in attempts are throttled per username and address; behind a proxy the address is the last
 `X-Forwarded-For` entry, so make sure the proxy sets it.
+
+## Users and roles
+
+Admins manage people on the **Users** page (`/admin/users`), linked from the Profile page (click your name on Admin > Sync). A new user gets a random
+temporary password, shown to the admin once; they choose their own at first sign in. Users are
+never deleted, only disabled, which signs them out at once. The last active admin can't be
+disabled or demoted, and an admin can't disable or demote themselves.
+
+| | viewer | member | admin |
+|---|:---:|:---:|:---:|
+| Browse, search, stats, download, preview | yes | yes | yes |
+| Favourites | yes | yes | yes |
+| Create and edit projects, tags and collections; import from URLs; upload | no | yes | yes |
+| Delete a project or file **to the trash**; restore; resolve duplicates | no | yes | yes |
+| Empty the trash, delete for good (also any delete while `LIMA_TRASH_DAYS=0`), remove a project from LiMa but keep its files | no | no | yes |
+| Merge or delete tags | no | no | yes |
+| Sync, ignored folders, collection sync history | no | no | yes |
+| Metadata backups and restore, Bambu login | no | no | yes |
+| Users, `/docs` and `/openapi.json` | no | no | yes |
+
+Roles are checked on the server for every request, and read from the database each time: a role
+change or a disabled account applies to sessions that are already open. The web UI hides what a
+role can't do. Imports and syncs started in the UI can only be followed by the user who started
+them (and admins).
+
+Collections and favourites are still shared by everyone for now; per-user collections come
+later.
 
 ## Metadata backup and restore
 
