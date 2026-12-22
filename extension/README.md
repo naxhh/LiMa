@@ -102,6 +102,13 @@ pnpm test           # unit and component tests (vitest, jsdom, Testing Library)
   The sites sit behind bot protection, so Lima has to be the one that fetches them. Thingiverse
   needs `LIMA_THINGIVERSE_TOKEN` on that Lima; without it the recorded preview is the refusal, which
   the popup test accepts as well (re-recording with a token turns it into a normal preview).
+- **Chromium integration** (`pnpm test:e2e`, `e2e/`): Playwright loads the built extension in Chromium,
+  serves the three sites from the fixtures and talks to the mock Lima over a local port. Run
+  `pnpm exec playwright install chromium` once. See [docs/TESTING.md](../docs/TESTING.md#extension-integration).
+  Firefox has no integration test (Playwright cannot load Firefox WebExtensions).
+- **Visual regression** (`pnpm test:visual`): screenshots of the popup and options page, made in the
+  CI Playwright image through `scripts/e2e.sh` (needs docker or podman). `pnpm test:visual:update`
+  rewrites the baselines in `e2e/__screenshots__/`; read the diff before committing.
 - **Anything that needs a login** on a third-party site (the MakerWorld and Printables download
   flows) is tried by hand in a real browser, never in CI. A PR that changes `extension/**` ticks
   that box in its description.
