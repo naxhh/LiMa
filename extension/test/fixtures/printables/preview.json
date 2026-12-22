@@ -1,0 +1,60 @@
+{
+  "status": 200,
+  "body": {
+    "source": "printables",
+    "source_id": "3161",
+    "url": "https://www.printables.com/model/3161-3d-benchy",
+    "name": "3D BENCHY",
+    "description": "",
+    "author": "maker",
+    "license": "Creative Commons — Public Domain",
+    "tags": [
+      "boat",
+      "test",
+      "benchy",
+      "testmodel"
+    ],
+    "images": [
+      {
+        "url": "https://media.printables.com/media/prints/3161/images/20206_70fde6a0-6da1-4522-ba46-25f1bece7199/benchy.jpg",
+        "name": "benchy.jpg"
+      },
+      {
+        "url": "https://media.printables.com/media/prints/3161/images/20205_d6fc9f43-aa8d-466d-8f44-e0d20fe84f01/benchy-02.jpg",
+        "name": "benchy-02.jpg"
+      }
+    ],
+    "files": [
+      {
+        "id": "stl:49068",
+        "name": "3dbenchy.stl",
+        "size": 11285384,
+        "kind": "model",
+        "group": "Models"
+      },
+      {
+        "id": "gcode:240956",
+        "name": "BonkersBenchy_PLA_8m.bgcode",
+        "size": 546849,
+        "kind": "gcode",
+        "group": "G-code"
+      },
+      {
+        "id": "gcode:240957",
+        "name": "BenchyRules_PLA_14m.bgcode",
+        "size": 1198713,
+        "kind": "gcode",
+        "group": "G-code"
+      },
+      {
+        "id": "gcode:13745",
+        "name": "3dbenchy_015mm_pla_mk3_2h.gcode",
+        "size": 6726610,
+        "kind": "gcode",
+        "group": "G-code"
+      }
+    ],
+    "login_required": true,
+    "logged_in": false
+  }
+}

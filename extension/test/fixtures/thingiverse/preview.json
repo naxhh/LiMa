@@ -1,0 +1,11 @@
+{
+  "status": 412,
+  "body": {
+    "error": {
+      "code": "thingiverse_token_missing",
+      "message": "Thingiverse imports need an app token. Create one at thingiverse.com/apps/create and set LIMA_THINGIVERSE_TOKEN on the server.",
+      "details": null,
+      "request_id": null
+    }
+  }
+}
