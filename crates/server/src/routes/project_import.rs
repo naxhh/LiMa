@@ -1,8 +1,11 @@
+use std::sync::LazyLock;
+
 use axum::{
     extract::{Path, State},
     http::StatusCode,
     Json,
 };
+use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -235,6 +238,11 @@ pub async fn project_import(
     Ok(Json(ImportProjectResponse { imported: assets.len(), extracted }))
 }
 
+/// Thumbnails rendering at once: one per core, shared by every import so that
+/// simultaneous ones don't multiply the CPU and memory used.
+static THUMB_PERMITS: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)));
+
 /// Thumbnails for freshly imported images and models. Failures are only logged: the next
 /// sync retries any image without a thumbnail.
 pub(crate) async fn generate_thumbnails(
@@ -257,15 +265,24 @@ pub(crate) async fn generate_thumbnails(
         return;
     }
 
-    let result = tokio::task::spawn_blocking(move || {
-        for (source, dest) in jobs {
-            if let Err(e) = lima_indexer::thumbnails::generate_any(&source, &dest) {
-                tracing::warn!("Thumbnail generation failed for {}: {e}", source.display());
-            }
+    // Detached tasks, so the rest still renders if the client disconnects.
+    let tasks: Vec<_> = jobs
+        .into_iter()
+        .map(|(source, dest)| {
+            tokio::spawn(async move {
+                let _permit = THUMB_PERMITS.acquire().await;
+                tokio::task::spawn_blocking(move || {
+                    if let Err(e) = lima_indexer::thumbnails::generate_any(&source, &dest) {
+                        tracing::warn!("Thumbnail generation failed for {}: {e}", source.display());
+                    }
+                })
+                .await
+            })
+        })
+        .collect();
+    for task in tasks {
+        if let Err(e) = task.await.flatten() {
+            tracing::error!("Thumbnail task crashed: {e}");
         }
-    })
-    .await;
-    if let Err(e) = result {
-        tracing::error!("Thumbnail task crashed: {e}");
     }
 }
