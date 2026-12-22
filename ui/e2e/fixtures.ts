@@ -379,3 +379,34 @@ export const users: S["UserSummaryResponse"][] = [
   user({ id: "user-marta", username: "marta", role: "member", must_change_password: true, created_at: "2025-12-31T16:00:00.000Z" }),
   user({ id: "user-pablo", username: "pablo", role: "member", disabled: true, last_seen_at: "2025-12-02T14:00:00.000Z", created_at: "2025-11-15T10:00:00.000Z" }),
 ];
+
+/** What `POST /api/users` answers in the visual tests: a fixed user and a fixed fake password. */
+export const createdUser: S["CreateUserResponse"] = {
+  user: user({ id: "user-newbie", username: "newbie", role: "member", must_change_password: true, created_at: "2026-01-01T12:00:00.000Z" }),
+  temporary_password: "tmp-pass-for-newbie",
+};
+
+const collection = (c: Pick<S["Collection"], "id" | "name" | "description" | "owner_id" | "owner" | "visibility" | "can_edit" | "updated_at"> & Partial<S["Collection"]>): S["Collection"] => ({
+  is_favourites: false,
+  project_count: 2,
+  covers: [{ project_id: "p-aeroponic", asset_id: "asset-cover-a" }],
+  created_at: "2025-11-01T00:00:00.000Z",
+  ...c,
+});
+
+/**
+ * The collections list as a member sees it: their own private collection (lock), their own
+ * shared one, and another user's shared one (a "by marta" label, not editable).
+ */
+export const collectionsWithOwners: S["Collection"][] = [
+  { ...collections[0], owner_id: "user-ana", owner: "ana" },
+  collection({ id: "col-desk", name: "Desk toys", description: "Work in progress, not ready to share.", owner_id: "user-ana", owner: "ana", visibility: "private", can_edit: true, updated_at: "2025-12-30T09:00:00.000Z" }),
+  { ...collections[1], owner_id: "user-ana", owner: "ana" },
+  collection({ id: "col-upgrades", name: "Printer upgrades", description: "Mods for the shared printers.", owner_id: "user-marta", owner: "marta", visibility: "shared", can_edit: false, updated_at: "2025-12-28T15:00:00.000Z" }),
+];
+
+/** One of the member's own private collections, for the edit dialog. */
+export const privateCollectionDetail: S["CollectionDetailResponse"] = {
+  ...collectionsWithOwners[1],
+  projects: projects.filter((p) => p.id === "p-aeroponic" || p.id === "p-ender-feet"),
+};
