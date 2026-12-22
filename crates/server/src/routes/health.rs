@@ -19,7 +19,7 @@ pub struct HealthResponse {
 }
 
 /// See `HealthResponse::features`.
-const FEATURES: &[&str] = &["bambu_token_header"];
+const FEATURES: &[&str] = &["bambu_token_header", "import_lookup"];
 
 #[utoipa::path(
     get,

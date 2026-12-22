@@ -47,6 +47,21 @@ pub struct ModelRef {
     pub id: String,
 }
 
+impl ModelRef {
+    /// SQL `LIKE` patterns matching the `source_url` a project of this model was stored with,
+    /// whatever its title slug or language prefix (the URL the site shows today may differ from
+    /// the one stored at import time, and the id alone is what identifies the model).
+    pub fn url_like_patterns(&self) -> Vec<String> {
+        let id = &self.id;
+        let (host, marker) = match self.source {
+            Source::Printables => ("printables.com", "/model/"),
+            Source::Makerworld => ("makerworld.com", "/models/"),
+            Source::Thingiverse => ("thingiverse.com", "/thing:"),
+        };
+        ["", "-%", "/%", "?%"].iter().map(|end| format!("%{host}%{marker}{id}{end}")).collect()
+    }
+}
+
 /// Everything we can learn about a model before downloading anything.
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteModel {
