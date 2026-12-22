@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, EyeOff, Image as ImageIcon, MoreHorizontal, Pencil, Rotate3d, Search, Star, Trash2, File as FileIcon, FileArchive } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import type { components } from "@/gen/openapi";
 import { apiGet } from "@/lib/api";
 import { formatBytes, timeAgo } from "@/lib/format";
@@ -95,6 +96,10 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
   const deleteAssetM = useDeleteAsset(projectId);
   const deleteProjectM = useDeleteProject(projectId, project?.name ?? "project");
   const trashDays = useTrash().data?.retention_days ?? 0;
+  const can = useCan();
+  const canEdit = can("edit");
+  // Only a move to the trash can be undone, and members may do just that.
+  const canDelete = can("admin") || (canEdit && trashDays > 0);
 
   const [editing, setEditing] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
@@ -116,19 +121,20 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
     else toast(d > 0 ? "Last project" : "First project");
   };
   const ready = (fn: (p: ProjectDetail) => void) => () => (project ? fn(project) : false);
+  const write = (fn: (p: ProjectDetail) => void) => (canEdit ? ready(fn) : () => false);
   useShortcuts({
     u: () => void navigate(lastList()?.url ?? "/"),
     j: () => stepProject(1),
     k: () => stepProject(-1),
     f: ready(() => favourite.toggle()),
     d: ready((p) => (p.assets.length ? downloadUrl(projectDownloadUrl(p.id)) : void toast("Nothing to download"))),
-    t: ready(() => setPicker("tags")),
-    c: ready(() => setPicker("collections")),
-    a: ready(() => setPicker("collections")), // kept as an alias for muscle memory
-    "#": ready(() => setConfirmDelete(true)),
-    Delete: ready(() => setConfirmDelete(true)),
-    e: ready(() => setEditing(true)),
-    i: ready(() => setPicker("files")),
+    t: write(() => setPicker("tags")),
+    c: write(() => setPicker("collections")),
+    a: write(() => setPicker("collections")), // kept as an alias for muscle memory
+    "#": write(() => setConfirmDelete(true)),
+    Delete: write(() => setConfirmDelete(true)),
+    e: write(() => setEditing(true)),
+    i: write(() => setPicker("files")),
   });
 
   if (projectQ.isLoading) {
@@ -200,11 +206,14 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
               .filter((m) => sliceable(m.file_path))
               .map((m) => ({ url: libraryUrl(project.folder_path, m.file_path), name: fileName(m.file_path) }))}
           />
-          <ImportAssetsDialog projectId={project.id} onImported={refresh} {...pickerProps("files")} />
-          <Button variant="outline" onClick={() => setEditing(true)}>
-            <Pencil />
-            Edit
-          </Button>
+          {canEdit ? <ImportAssetsDialog projectId={project.id} onImported={refresh} {...pickerProps("files")} /> : null}
+          {canEdit ? (
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              <Pencil />
+              Edit
+            </Button>
+          ) : null}
+          {canEdit || current ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="icon" aria-label="More actions">
@@ -212,7 +221,7 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {current && current.id !== project.main_image_id ? (
+              {canEdit && current && current.id !== project.main_image_id ? (
                 <DropdownMenuItem onClick={() => patchM.mutate({ main_image_id: current.id })}>
                   <Star />
                   Use this image as cover
@@ -226,13 +235,16 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
                   </a>
                 </DropdownMenuItem>
               ) : null}
-              {current ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
-                <Trash2 />
-                Remove project…
-              </DropdownMenuItem>
+              {current && canEdit ? <DropdownMenuSeparator /> : null}
+              {canEdit ? (
+                <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+                  <Trash2 />
+                  Remove project…
+                </DropdownMenuItem>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
+          ) : null}
         </div>
       </div>
 
@@ -265,7 +277,7 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
         </aside>
       </div>
 
-      <Readme description={project.description} localImages={localImages} onAdd={() => setEditing(true)} />
+      <Readme description={project.description} localImages={localImages} onAdd={canEdit ? () => setEditing(true) : undefined} />
 
       <FilesTable
         project={project}
@@ -298,6 +310,7 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2.5">
+            {can("admin") ? (
             <button
               type="button"
               className="group rounded-xl border p-3.5 text-left transition-colors hover:border-line-strong hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -315,6 +328,8 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
                 dropped. Un-ignore it from Admin → Sync → Ignored folders to index it again.
               </p>
             </button>
+            ) : null}
+            {canDelete ? (
             <button
               type="button"
               className="group rounded-xl border border-destructive/40 p-3.5 text-left transition-colors hover:bg-destructive/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -333,6 +348,7 @@ function ProjectDetailInner({ projectId }: { projectId: string }) {
                   : `Removes the folder and its ${project.assets.length} file${project.assets.length === 1 ? "" : "s"} from disk. It can’t be undone.`}
               </p>
             </button>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmDelete(false)}>
@@ -367,7 +383,7 @@ function Readme({
 }: {
   description: string;
   localImages: LocalImage[];
-  onAdd: () => void;
+  onAdd?: () => void;
 }) {
   const [collapsed, setCollapsed] = React.useState<boolean>(() => {
     try {
@@ -392,6 +408,7 @@ function Readme({
   }, [description, collapsed, showAll]);
 
   if (!description.trim()) {
+    if (!onAdd) return null;
     return (
       <button type="button" onClick={onAdd} className="cursor-pointer self-start text-sm text-dim hover:text-foreground">
         + Add a description
@@ -636,6 +653,9 @@ function FilesTable({
 }) {
   const [confirm, setConfirm] = React.useState<ProjectAsset | null>(null);
   const trashDays = useTrash().data?.retention_days ?? 0;
+  const can = useCan();
+  const canCover = can("edit");
+  const canDeleteFile = can("admin") || (can("edit") && trashDays > 0);
   const [opened, setOpened] = React.useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setOpened((s) => {
@@ -711,6 +731,7 @@ function FilesTable({
                 const url = libraryUrl(project.folder_path, a.file_path);
                 const zip = isZip(a.file_path);
                 const open = zip && opened.has(a.id);
+                const setCover = canCover && a.kind === "image" && a.id !== project.main_image_id;
                 const Icon = a.kind === "model" ? Box : a.kind === "image" ? ImageIcon : zip ? FileArchive : FileIcon;
                 return (
                   <React.Fragment key={a.id}>
@@ -765,6 +786,7 @@ function FilesTable({
                               <Download />
                             </a>
                           </Button>
+                          {setCover || canDeleteFile ? (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button variant="ghost" size="icon-sm" aria-label={`More actions for ${a.file_path}`}>
@@ -772,18 +794,21 @@ function FilesTable({
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              {a.kind === "image" && a.id !== project.main_image_id ? (
+                              {setCover ? (
                                 <DropdownMenuItem onClick={() => onSetCover(a.id)}>
                                   <Star />
                                   Use as cover
                                 </DropdownMenuItem>
                               ) : null}
-                              <DropdownMenuItem variant="destructive" onClick={() => setConfirm(a)}>
-                                <Trash2 />
-                                Delete file
-                              </DropdownMenuItem>
+                              {canDeleteFile ? (
+                                <DropdownMenuItem variant="destructive" onClick={() => setConfirm(a)}>
+                                  <Trash2 />
+                                  Delete file
+                                </DropdownMenuItem>
+                              ) : null}
                             </DropdownMenuContent>
                           </DropdownMenu>
+                          ) : null}
                         </div>
                       </td>
                     </tr>

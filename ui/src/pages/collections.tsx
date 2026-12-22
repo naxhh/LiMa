@@ -2,6 +2,7 @@ import * as React from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, Star } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { useCollections } from "@/lib/collections";
 import { timeAgo } from "@/lib/format";
 import { apiErrorMessage } from "@/lib/tags";
@@ -13,6 +14,7 @@ import { CollectionFormDialog } from "@/components/collection-form-dialog";
 export function CollectionsPage() {
   const collectionsQ = useCollections();
   const navigate = useNavigate();
+  const canEdit = useCan()("edit");
   const [creating, setCreating] = React.useState(false);
   const collections = collectionsQ.data ?? [];
 
@@ -36,10 +38,12 @@ export function CollectionsPage() {
             <p className="mt-2 text-sm text-muted-foreground">
               Group projects however you like: a gift list, printer upgrades, things to print next.
             </p>
-            <Button className="mt-5" onClick={() => setCreating(true)}>
-              <Plus strokeWidth={2.4} />
-              Create your first collection
-            </Button>
+            {canEdit ? (
+              <Button className="mt-5" onClick={() => setCreating(true)}>
+                <Plus strokeWidth={2.4} />
+                Create your first collection
+              </Button>
+            ) : null}
           </div>
         ) : null}
 

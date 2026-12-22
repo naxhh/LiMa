@@ -1,7 +1,6 @@
 import * as React from "react";
 
-import { MIN_PASSWORD_LENGTH, useChangePassword, useLogin, useLogout, type AuthUser } from "@/lib/auth";
-import { apiErrorMessage } from "@/lib/tags";
+import { MIN_PASSWORD_LENGTH, useChangePassword, useLogin, useLogout, useSubmit, type AuthUser } from "@/lib/auth";
 import { LogoMark } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +22,7 @@ function AuthCard({ title, description, children }: { title: string; description
   );
 }
 
-function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+export function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
       <label htmlFor={id} className="text-sm font-medium">
@@ -32,25 +31,6 @@ function Field({ id, label, children }: { id: string; label: string; children: R
       {children}
     </div>
   );
-}
-
-/** Runs `action` and keeps its pending and error state for a form. */
-function useSubmit(action: () => Promise<void>) {
-  const [pending, setPending] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPending(true);
-    setError(null);
-    try {
-      await action();
-    } catch (err) {
-      setError(apiErrorMessage(err));
-    } finally {
-      setPending(false);
-    }
-  };
-  return { pending, error, submit };
 }
 
 export function LoginScreen() {

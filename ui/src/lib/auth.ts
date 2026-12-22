@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 
 import type { components } from "@/gen/openapi";
 import { ApiError, AUTH_INVALID_EVENT, apiGet, apiJson } from "@/lib/api";
+import { apiErrorMessage } from "@/lib/tags";
 
 export type AuthUser = components["schemas"]["UserResponse"];
 
@@ -44,6 +45,29 @@ export function useAuthUser(): AuthUser {
   return user;
 }
 
+export type Role = AuthUser["role"];
+
+const RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2 };
+
+/**
+ * What the UI offers each role: `edit` is for members and admins (import, create and change
+ * content, trash and duplicates), `admin` for admins only. The server enforces the same
+ * rules; this only hides controls that would answer 403.
+ */
+export type Capability = "edit" | "admin";
+
+const NEEDED: Record<Capability, Role> = { edit: "member", admin: "admin" };
+
+export function can(role: Role, capability: Capability): boolean {
+  return RANK[role] >= RANK[NEEDED[capability]];
+}
+
+/** `can("edit")` for the signed-in user. Only usable below the auth gate. */
+export function useCan(): (capability: Capability) => boolean {
+  const { role } = useAuthUser();
+  return (capability) => can(role, capability);
+}
+
 /** Changes the password and refreshes the user (the forced-change flag clears). */
 export function useChangePassword() {
   const qc = useQueryClient();
@@ -82,3 +106,22 @@ export function useLogout() {
 }
 
 export const MIN_PASSWORD_LENGTH = 10;
+
+/** Runs `action` and keeps its pending and error state for a form. */
+export function useSubmit(action: () => Promise<void>) {
+  const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPending(true);
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setPending(false);
+    }
+  };
+  return { pending, error, submit };
+}

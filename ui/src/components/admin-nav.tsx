@@ -1,7 +1,8 @@
 import * as React from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 
-import { ADMIN_SECTIONS } from "@/lib/admin";
+import { ADMIN_SECTIONS, USERS_SECTION } from "@/lib/admin";
+import { useCan } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 /** The shared admin sub-menu: a tab strip rendered under the PageHero on every admin page. */
@@ -14,6 +15,9 @@ export function AdminNav({
   duplicatesCount?: number;
   actions?: React.ReactNode;
 }) {
+  const can = useCan();
+  const onUsersPage = useLocation().pathname === USERS_SECTION.to;
+  const sections = [...ADMIN_SECTIONS, ...(onUsersPage ? [USERS_SECTION] : [])].filter((s) => can(s.capability));
   const counts: Record<string, number | undefined> = {
     "/admin/trash": trashCount,
     "/admin/duplicates": duplicatesCount,
@@ -21,7 +25,7 @@ export function AdminNav({
   return (
     <nav aria-label="Admin" className="flex flex-wrap items-end border-b">
       <div className="-mb-px flex min-w-0 flex-1 basis-full gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:basis-auto">
-        {ADMIN_SECTIONS.map((section) => {
+        {sections.map((section) => {
           const Icon = section.icon;
           return (
             <NavLink

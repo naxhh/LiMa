@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { TagBadge } from "@/components/tag-badge";
 import { TagPickerDialog } from "@/components/tag-picker-dialog";
 import { useSaveProjectTags, type ProjectTag } from "@/lib/project-mutations";
@@ -23,6 +24,7 @@ export function ProjectTagsEditor({
   const open = pickerOpen ?? ownOpen;
   const setOpen = onPickerOpenChange ?? setOwnOpen;
   const [expanded, setExpanded] = React.useState(false);
+  const canEdit = useCan()("edit");
   const saveM = useSaveProjectTags(projectId);
   const remove = (name: string) => saveM.mutate(tags.map((t) => t.name).filter((n) => n !== name));
 
@@ -34,7 +36,7 @@ export function ProjectTagsEditor({
       <div className="flex flex-wrap items-center gap-2">
         {tags.length === 0 ? <span className="text-sm text-muted-foreground">No tags</span> : null}
         {shown.map((t) => (
-          <TagBadge key={t.id} name={t.name} color={t.color} onRemove={() => remove(t.name)} />
+          <TagBadge key={t.id} name={t.name} color={t.color} onRemove={canEdit ? () => remove(t.name) : undefined} />
         ))}
         {extra > 0 ? (
           <button
@@ -45,14 +47,16 @@ export function ProjectTagsEditor({
             {expanded ? "less" : `+${extra} more`}
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-xs text-muted-foreground transition-colors hover:border-signal hover:text-foreground disabled:opacity-50"
-        >
-          <Plus className="size-3" strokeWidth={2.5} />
-          Add tag
-        </button>
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-xs text-muted-foreground transition-colors hover:border-signal hover:text-foreground disabled:opacity-50"
+          >
+            <Plus className="size-3" strokeWidth={2.5} />
+            Add tag
+          </button>
+        ) : null}
       </div>
       {open ? <TagPickerDialog projectId={projectId} tags={tags} open={open} onOpenChange={setOpen} /> : null}
     </div>

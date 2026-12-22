@@ -1098,6 +1098,54 @@ export interface paths {
         patch: operations["upload_patch"];
         trace?: never;
     };
+    "/api/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_users"];
+        put?: never;
+        post: operations["create_user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_user"];
+        trace?: never;
+    };
+    "/api/users/{user_id}/revoke-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revoke_sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1437,6 +1485,16 @@ export interface components {
             /** @description Trimmed, 1 to 64 characters. Unique ignoring case. */
             name: string;
         };
+        CreateUserRequest: {
+            role: components["schemas"]["Role"];
+            /** @description 3 to 32 characters from `a-z 0-9 . _ -`; capitals are lowercased. Case-insensitive unique. */
+            username: string;
+        };
+        CreateUserResponse: {
+            /** @description Shown this once and never stored in the clear: the user must change it at first sign in. */
+            temporary_password: string;
+            user: components["schemas"]["UserSummaryResponse"];
+        };
         DeleteAssetResponse: {
             /** @description The trash item to restore the file from; none when the trash is off. */
             trash_id?: string | null;
@@ -1692,6 +1750,9 @@ export interface components {
              */
             retention_days: number;
         };
+        ListUsersResponse: {
+            items: components["schemas"]["UserSummaryResponse"][];
+        };
         LoginRequest: {
             password: string;
             username: string;
@@ -1913,6 +1974,13 @@ export interface components {
             /** @description The restored project. */
             project_id: string;
         };
+        RevokeSessionsResponse: {
+            /**
+             * Format: int64
+             * @description Sessions removed.
+             */
+            revoked: number;
+        };
         /** @enum {string} */
         Role: "admin" | "member" | "viewer";
         SharedFileCopy: {
@@ -2126,6 +2194,10 @@ export interface components {
         UpdateCollectionSourceRequest: {
             keep_in_sync: boolean;
         };
+        UpdateUserRequest: {
+            disabled?: boolean | null;
+            role?: null | components["schemas"]["Role"];
+        };
         UpdatedFiles: {
             /** Format: int64 */
             added: number;
@@ -2138,6 +2210,23 @@ export interface components {
             email?: string | null;
             id: string;
             /** @description The user must change their password before using anything else. */
+            must_change_password: boolean;
+            role: components["schemas"]["Role"];
+            username: string;
+        };
+        UserSummaryResponse: {
+            /**
+             * Format: int64
+             * @description Sessions that haven't expired.
+             */
+            active_sessions: number;
+            created_at: string;
+            /** @description A disabled user can't sign in, and their sessions are gone. */
+            disabled: boolean;
+            email?: string | null;
+            id: string;
+            /** @description The last time one of them was used. */
+            last_seen_at?: string | null;
             must_change_password: boolean;
             role: components["schemas"]["Role"];
             username: string;
@@ -2917,6 +3006,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Another user's sync of this collection is running (code sync_running) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     list_duplicates: {
@@ -3021,6 +3119,15 @@ export interface operations {
             };
             /** @description Nothing to remove, too many, or the kept project is also in the list */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Removing for good (the trash is off, or `keep_files`) needs the admin role */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3325,7 +3432,7 @@ export interface operations {
                     "application/json": components["schemas"]["CollectionJob"];
                 };
             };
-            /** @description Unknown job (or finished more than an hour ago) */
+            /** @description Unknown job, finished more than an hour ago, or started by another user (admins see every job) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3441,7 +3548,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportJobResponse"];
                 };
             };
-            /** @description Unknown job (or finished more than an hour ago) */
+            /** @description Unknown job, finished more than an hour ago, or started by another user (admins see every job) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3471,7 +3578,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unknown job */
+            /** @description Unknown job, or started by another user (admins can discard every job) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4083,6 +4190,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection not found */
             404: {
                 headers: {
@@ -4251,6 +4367,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Deleting for good (the trash is off) or `files=keep` needs the admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Project not found */
             404: {
                 headers: {
@@ -4344,6 +4469,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteAssetResponse"];
+                };
+            };
+            /** @description Deleting for good (the trash is off) needs the admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
             /** @description Asset not found in the specified project */
@@ -5619,6 +5753,181 @@ export interface operations {
             };
             /** @description Failed writing the chunk */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    list_users: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every user, admins first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListUsersResponse"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    create_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Created with a random temporary password, returned only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateUserResponse"];
+                };
+            };
+            /** @description Invalid username (code invalid_username) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The username is taken (code username_taken) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    update_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. Disabling a user signs them out everywhere. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSummaryResponse"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The change would leave no active admin (code last_admin), or an admin is disabling or demoting themselves (code cannot_change_self) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user is signed out everywhere (for yourself: everywhere but here) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeSessionsResponse"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description No such user */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

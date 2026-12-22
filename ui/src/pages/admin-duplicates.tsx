@@ -2,6 +2,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 import { Box, Check, Copy, EyeOff, FileBox, Image as ImageIcon, Loader2, Star, Trash2 } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PageBody, PageHero } from "@/components/layout";
@@ -195,6 +196,8 @@ function mergePreview(keep: DuplicateProject, others: DuplicateProject[]): strin
 
 function ResolveDialog({ open, keep, others, onClose }: { open: boolean; keep: DuplicateProject; others: DuplicateProject[]; onClose: () => void }) {
   const days = useTrash().data?.retention_days ?? 0;
+  // Members can only move copies to the trash; anything final is for admins.
+  const isAdmin = useCan()("admin");
   const resolve = useResolveDuplicates();
   const merged = mergePreview(keep, others);
   const [updateFromId, setUpdateFromId] = React.useState<string | null>(null);
@@ -261,6 +264,7 @@ function ResolveDialog({ open, keep, others, onClose }: { open: boolean; keep: D
         </div>
         <p className="text-sm font-medium">Then, for the {n}:</p>
         <div className="grid gap-2.5">
+          {isAdmin || days > 0 ? (
           <button type="button" className={`${choice} border-destructive/40 hover:bg-destructive/10`} onClick={() => run("trash")}>
             <div className="flex items-center gap-2 font-medium text-destructive">
               <Trash2 className="size-4" />
@@ -270,6 +274,8 @@ function ResolveDialog({ open, keep, others, onClose }: { open: boolean; keep: D
               {days > 0 ? `Their folders go to LiMa’s trash. Restore them from Admin → Trash for ${days} days.` : "Their folders are deleted from disk. This can’t be undone."}
             </p>
           </button>
+          ) : null}
+          {isAdmin ? (
           <button type="button" className={`${choice} hover:border-line-strong hover:bg-secondary/60`} onClick={() => run("keep_files")}>
             <div className="flex items-center gap-2 font-medium">
               <EyeOff className="size-4 text-muted-foreground" />
@@ -277,6 +283,7 @@ function ResolveDialog({ open, keep, others, onClose }: { open: boolean; keep: D
             </div>
             <p className="mt-1 text-sm text-muted-foreground">Files stay on disk and sync stops picking the folders up.</p>
           </button>
+          ) : null}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
