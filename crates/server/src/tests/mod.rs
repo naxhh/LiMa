@@ -2,6 +2,7 @@
 //! Nothing runs in the background (no watcher, backups or schedulers).
 
 mod auth;
+mod collections;
 mod delivery;
 mod duplicates;
 mod import_lookup;
@@ -63,7 +64,7 @@ impl TestApp {
         }
         let db = lima_db::Db::connect(&paths.database_url).await.unwrap();
         db.migrate().await.unwrap();
-        lima_db::queries::collections::ensure_favourites(db.pool(), &crate::backups::now()).await.unwrap();
+        lima_db::queries::collections::ensure_all_favourites(db.pool(), &crate::backups::now()).await.unwrap();
         crate::auth::bootstrap::ensure_first_passwords(db.pool(), Some(ADMIN_PASSWORD)).await.unwrap();
         sqlx::query("UPDATE users SET must_change_password = 0").execute(db.pool()).await.unwrap();
         let settings = Settings { trash_days, collection_sync_hours: 0, auto_backup: None, backup_keep: 7, thingiverse_token: None, watcher: false, upload_max_bytes: crate::uploads::DEFAULT_MAX_BYTES };
@@ -72,6 +73,11 @@ impl TestApp {
         let mut app = Self { router: crate::app::router(state.clone()), state, cookie: None, dir, keep_dir: false };
         app.cookie = Some(app.login_cookie("admin", ADMIN_PASSWORD).await);
         app
+    }
+
+    /// The seeded admin's session cookie.
+    pub fn admin_cookie(&self) -> String {
+        self.cookie.clone().expect("the app is signed in as the admin")
     }
 
     /// Signs in (without any session) and returns the `name=value` of the session cookie.

@@ -200,7 +200,9 @@ async fn sync_folder(state: &AppState, folder: &str) -> Result<(), TrashError> {
 }
 
 /// Moves the folder back, indexes it and reapplies its metadata. Returns the project id.
-pub async fn restore(state: &AppState, id: &str) -> Result<String, TrashError> {
+/// Collections the snapshot has no owner for (trashed before collections had owners) go to
+/// `user_id`, the user restoring it.
+pub async fn restore(state: &AppState, id: &str, user_id: &str) -> Result<String, TrashError> {
     let pool = state.db.pool();
     let row = trash::get(pool, id).await?.ok_or(TrashError::NotFound)?;
     if let Some(file_path) = row.file_path.clone() {
@@ -219,7 +221,7 @@ pub async fn restore(state: &AppState, id: &str) -> Result<String, TrashError> {
     for p in &mut snapshot.projects {
         p.folder_path = folder.clone();
     }
-    if let Err(e) = lima_db::queries::metadata::restore_metadata(pool, &snapshot, false, &crate::backups::now()).await {
+    if let Err(e) = lima_db::queries::metadata::restore_metadata(pool, &snapshot, false, &crate::backups::now(), user_id).await {
         tracing::warn!("Restored {folder} but couldn't reapply its metadata: {e:?}");
     }
     sqlx::query_scalar::<_, String>("SELECT id FROM projects WHERE folder_path = ?1")

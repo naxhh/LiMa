@@ -84,6 +84,11 @@ impl CurrentUser {
 
     /// Background jobs belong to the user who started them; admins see all. A job with no
     /// owner (a scheduled sync) is for admins only.
+    /// Who is asking, for the queries that only show the collections this user may see.
+    pub fn viewer(&self) -> lima_db::queries::collections::Viewer {
+        lima_db::queries::collections::Viewer { id: self.id.clone(), admin: self.role == Role::Admin }
+    }
+
     pub fn owns_job(&self, owner: Option<&str>) -> bool {
         self.role == Role::Admin || owner == Some(self.id.as_str())
     }

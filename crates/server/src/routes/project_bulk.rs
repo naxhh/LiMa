@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::auth::{CurrentUser, Role};
+use crate::routes::collections::editable;
 use crate::state::AppState;
 
 /// Most projects one request may touch.
@@ -72,15 +73,15 @@ fn clean_tags(tags: Vec<String>) -> Result<Vec<String>, ApiErrorResponse> {
     responses(
         (status = 200, description = "Applied; missing projects are skipped", body = BulkResponse),
         (status = 400, description = "Empty or too many ids, or bad tags", body = ApiErrorBody),
-        (status = 403, description = "Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role", body = ApiErrorBody),
-        (status = 404, description = "Collection not found", body = ApiErrorBody),
+        (status = 403, description = "Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role; changing a collection needs its owner or an admin", body = ApiErrorBody),
+        (status = 404, description = "Collection not found, or someone else's private one", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
 pub async fn bulk(State(state): State<AppState>, user: CurrentUser, Json(req): Json<BulkRequest>) -> Result<Json<BulkResponse>, ApiErrorResponse> {
     use lima_db::queries::bulk;
 
-    // Favourites are for every role; the rest is for members. Only a move to the trash can
+    // Favourites (the caller's own) are for every role; the rest is for members. Only a move to the trash can
     // be undone, so anything else that deletes is for admins.
     match &req.action {
         BulkAction::Favourite | BulkAction::Unfavourite => {}
@@ -100,15 +101,18 @@ pub async fn bulk(State(state): State<AppState>, user: CurrentUser, Json(req): J
     let pool = state.db.pool();
     let now = crate::backups::now();
     let collection_missing = || ApiErrorResponse::new(StatusCode::NOT_FOUND, "collection_not_found", "Collection not found");
-    let favourites = || async { lima_db::queries::collections::ensure_favourites(pool, &now).await.map_err(db_error) };
+    let favourites = || async { lima_db::queries::collections::ensure_favourites(pool, &user.id, &now).await.map_err(db_error) };
+    let viewer = user.viewer();
 
     let affected = match req.action {
         BulkAction::AddTags { tags } => bulk::add_tags(pool, &ids, &clean_tags(tags)?, &now).await.map_err(db_error)?,
         BulkAction::RemoveTags { tags } => bulk::remove_tags(pool, &ids, &clean_tags(tags)?).await.map_err(db_error)?,
         BulkAction::AddToCollection { collection_id } => {
+            editable(pool, &viewer, &collection_id).await?;
             bulk::add_to_collection(pool, &collection_id, &ids, &now).await.map_err(db_error)?.ok_or_else(collection_missing)?
         }
         BulkAction::RemoveFromCollection { collection_id } => {
+            editable(pool, &viewer, &collection_id).await?;
             bulk::remove_from_collection(pool, &collection_id, &ids, &now).await.map_err(db_error)?.ok_or_else(collection_missing)?
         }
         BulkAction::Favourite => bulk::add_to_collection(pool, &favourites().await?, &ids, &now).await.map_err(db_error)?.unwrap_or(0),

@@ -121,7 +121,8 @@ mod tests {
         assert_eq!(count(pool, "SELECT COUNT(*) FROM project_tags").await, 2);
         assert_eq!(count(pool, "SELECT COUNT(*) FROM tags").await, 2, "tags themselves stay");
 
-        let c = crate::queries::collections::create_collection(pool, "Desk", "", "t").await.unwrap();
+        let me: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'").fetch_one(pool).await.unwrap();
+        let c = crate::queries::collections::create_collection(pool, &me, "Desk", "", "shared", "t").await.unwrap();
         crate::queries::collections::add_project(pool, &c.id, &other, "t").await.unwrap();
         assert_eq!(add_to_collection(pool, &c.id, &ids, "t2").await.unwrap(), Some(2));
         assert_eq!(add_to_collection(pool, &c.id, &ids, "t3").await.unwrap(), Some(0));

@@ -56,7 +56,7 @@ pub struct CollectionJob {
     /// Why the whole run stopped (e.g. the Bambu login expired).
     pub error: Option<String>,
     pub error_code: Option<String>,
-    /// The user who started it (none for scheduled syncs): only they and admins can see it.
+    /// The user who started it, or the collection's owner for a scheduled sync: only they and admins can see it.
     #[serde(skip)]
     pub owner_id: Option<String>,
     #[serde(skip)]
@@ -109,18 +109,20 @@ fn update(state: &AppState, job_id: &str, f: impl FnOnce(&mut CollectionJob)) {
 /// Starts a run in the background (or returns the one already running). `selected` limits a
 /// first import to those model ids; the others are remembered as excluded. `reason` is
 /// `import`, `manual` or `scheduled`, as shown in the run history. `owner` is the user who
-/// started it; only they and admins can follow the job.
+/// started it (a scheduled run has none: it belongs to the collection's owner); only they and
+/// admins can follow the job.
 pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet<String>>, bambu_token: Option<String>, reason: &str, owner: Option<&str>) -> String {
     if let Some(id) = running_job(state, &source.collection_id) {
         return id;
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let name: String = sqlx::query_scalar("SELECT name FROM collections WHERE id = ?1")
+    let (name, collection_owner): (String, Option<String>) = sqlx::query_as("SELECT name, owner_id FROM collections WHERE id = ?1")
         .bind(&source.collection_id)
         .fetch_optional(state.db.pool())
         .await
         .ok()
         .flatten()
+        .map(|(name, owner)| (name, Some(owner)))
         .unwrap_or_default();
     if let Err(e) = db::create_run(state.db.pool(), &id, &source.collection_id, &name, &source.source, reason, &now_rfc3339()).await {
         tracing::warn!("Could not record the collection sync run: {e}");
@@ -146,7 +148,7 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
             current: None,
             error: None,
             error_code: None,
-            owner_id: owner.map(str::to_string),
+            owner_id: owner.map(str::to_string).or(collection_owner),
             finished_at: None,
         },
     );

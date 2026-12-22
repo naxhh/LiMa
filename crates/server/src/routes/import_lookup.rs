@@ -5,6 +5,7 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
 use crate::collection_sync::source_name;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
@@ -64,7 +65,7 @@ fn db_error(e: sqlx::Error) -> ApiErrorResponse {
         (status = 400, description = "Too many links", body = ApiErrorBody),
     )
 )]
-pub async fn import_lookup(State(state): State<AppState>, Json(body): Json<LookupRequest>) -> Result<Json<LookupResponse>, ApiErrorResponse> {
+pub async fn import_lookup(State(state): State<AppState>, user: CurrentUser, Json(body): Json<LookupRequest>) -> Result<Json<LookupResponse>, ApiErrorResponse> {
     if body.urls.len() > MAX_URLS {
         return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "too_many_urls", "Look up at most 200 links at a time."));
     }
@@ -86,6 +87,7 @@ pub async fn import_lookup(State(state): State<AppState>, Json(body): Json<Looku
             item.source = Some(source_name(c.source).into());
             if let Some(linked) = lima_db::queries::collection_sources::by_source(pool, source_name(c.source), &c.id).await.map_err(db_error)?
                 && let Some(col) = lima_db::queries::collections::get_collection(pool, &linked.collection_id).await.map_err(db_error)?
+                && col.visible_to(&user.viewer())
             {
                 item.collection = Some(LookupCollection { id: col.id, name: col.name });
             }

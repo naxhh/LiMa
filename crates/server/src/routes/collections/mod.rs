@@ -8,8 +8,8 @@ pub mod membership;
 pub mod update;
 
 use axum::http::StatusCode;
-use lima_db::queries::collections::{CollectionRow, CoverImage};
-use serde::Serialize;
+use lima_db::queries::collections::{CollectionRow, CoverImage, Viewer};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::models::http_error::ApiErrorResponse;
@@ -24,6 +24,13 @@ pub struct Collection {
     pub description: String,
     /// The built-in Favourites collection: always exists, can't be renamed or deleted.
     pub is_favourites: bool,
+    pub owner_id: String,
+    /// Username of the owner.
+    pub owner: String,
+    /// `shared`: everyone can see it. `private`: only the owner (and admins) can. Favourites are always private.
+    pub visibility: Visibility,
+    /// The caller can rename, delete and change the projects of this collection: the owner and admins.
+    pub can_edit: bool,
     pub project_count: i64,
     /// Main images of up to 4 of the most recently added projects, for previews.
     pub covers: Vec<CollectionCover>,
@@ -37,13 +44,33 @@ pub struct CollectionCover {
     pub asset_id: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    Shared,
+    Private,
+}
+
+impl Visibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => lima_db::queries::collections::SHARED,
+            Self::Private => lima_db::queries::collections::PRIVATE,
+        }
+    }
+}
+
 impl Collection {
-    pub(crate) fn from_row(row: CollectionRow, covers: Vec<CoverImage>) -> Self {
+    pub(crate) fn from_row(row: CollectionRow, covers: Vec<CoverImage>, viewer: &Viewer) -> Self {
         Self {
+            can_edit: row.editable_by(viewer),
+            visibility: if row.visibility == lima_db::queries::collections::PRIVATE { Visibility::Private } else { Visibility::Shared },
             id: row.id,
             name: row.name,
             description: row.description,
             is_favourites: row.system_key.as_deref() == Some(lima_db::queries::collections::FAVOURITES_KEY),
+            owner_id: row.owner_id,
+            owner: row.owner,
             project_count: row.project_count,
             covers: covers
                 .into_iter()
@@ -94,12 +121,31 @@ pub(crate) fn name_taken(existing_id: &str) -> ApiErrorResponse {
         .with_details(serde_json::json!({ "collection_id": existing_id }))
 }
 
+pub(crate) fn forbidden() -> ApiErrorResponse {
+    ApiErrorResponse::new(StatusCode::FORBIDDEN, "collection_forbidden", "Only the owner or an admin can change this collection")
+}
+
+/// A collection the viewer can see, or 404: one they can't see doesn't exist for them.
+pub(crate) async fn visible(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id: &str) -> Result<CollectionRow, ApiErrorResponse> {
+    lima_db::queries::collections::get_collection(pool, id)
+        .await
+        .map_err(db_error)?
+        .filter(|row| row.visible_to(viewer))
+        .ok_or_else(not_found)
+}
+
+/// A collection the viewer can change: 404 when they can't see it, 403 when they can only look.
+pub(crate) async fn editable(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id: &str) -> Result<CollectionRow, ApiErrorResponse> {
+    let row = visible(pool, viewer, id).await?;
+    if row.editable_by(viewer) { Ok(row) } else { Err(forbidden()) }
+}
+
 /// Loads one collection with its covers, or 404.
-pub(crate) async fn load(pool: &sqlx::Pool<sqlx::Sqlite>, id: &str) -> Result<Collection, ApiErrorResponse> {
-    let row = lima_db::queries::collections::get_collection(pool, id).await.map_err(db_error)?.ok_or_else(not_found)?;
+pub(crate) async fn load(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id: &str) -> Result<Collection, ApiErrorResponse> {
+    let row = visible(pool, viewer, id).await?;
     let mut covers = lima_db::queries::collections::cover_images(pool, std::slice::from_ref(&row.id), COVERS_PER_COLLECTION)
         .await
         .map_err(db_error)?;
     let c = covers.remove(&row.id).unwrap_or_default();
-    Ok(Collection::from_row(row, c))
+    Ok(Collection::from_row(row, c, viewer))
 }
