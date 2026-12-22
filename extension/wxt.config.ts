@@ -24,6 +24,9 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: 'lima-importer@lima.local',
+        // Where Firefox looks for new versions of the signed add-on. The release workflow keeps
+        // updates.json on this rolling release.
+        update_url: 'https://github.com/naxhh/LiMa/releases/download/extension-updates/updates.json',
         // Firefox asks every new extension to declare data collection. Nothing leaves the
         // user's own Lima server.
         data_collection_permissions: { required: ['none'] },
