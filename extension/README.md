@@ -59,3 +59,17 @@ pnpm zip            # and zip:firefox: store-ready archives in .output
 
 On first install the options page opens: enter your Lima address (for example
 `http://lima.local:6767`) and press **Save**.
+
+## Release
+
+Bump `version` in `package.json`, merge, then push a tag `extension-v<version>`. The
+[release workflow](../.github/workflows/extension-release.yml) builds both zips and attaches them to a
+GitHub release (it fails if the tag and the version differ). Every PR touching `extension/` also
+uploads the zips as a build artifact.
+
+- **Chrome:** load the unzipped Chrome build as an unpacked extension (no store needed), or upload
+  the zip to the Chrome Web Store.
+- **Firefox:** release builds of Firefox only keep add-ons that Mozilla has signed. For a private
+  install, submit the Firefox zip as an *unlisted* add-on at addons.mozilla.org (or run
+  `web-ext sign --channel=unlisted` with API keys) and install the signed `.xpi`. The
+  `-sources.zip` is what Mozilla's reviewers ask for with a built add-on.
