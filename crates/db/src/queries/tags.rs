@@ -493,4 +493,86 @@ mod tests {
         assert_eq!(delete_tags(pool, &[]).await.unwrap(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// Every project has exactly one FTS row, with its current name and tags.
+    async fn assert_index_in_sync(pool: &Pool<Sqlite>, step: &str) {
+        let sorted = |rows: Vec<(String, String, String)>| -> Vec<(String, String, Vec<String>)> {
+            rows.into_iter()
+                .map(|(id, name, tags)| {
+                    let mut tags: Vec<String> = tags.split_whitespace().map(str::to_string).collect();
+                    tags.sort();
+                    (id, name, tags)
+                })
+                .collect()
+        };
+        let indexed = sqlx::query_as("SELECT project_id, name, tags FROM projects_fts ORDER BY project_id").fetch_all(pool).await.unwrap();
+        let expected = sqlx::query_as(
+            "SELECT p.id, p.name, COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM projects p
+             LEFT JOIN project_tags pt ON pt.project_id = p.id LEFT JOIN tags t ON t.id = pt.tag_id
+             GROUP BY p.id ORDER BY p.id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(sorted(indexed), sorted(expected), "{step}");
+        // Fails when the inverted index doesn't match the stored text.
+        sqlx::query("INSERT INTO projects_fts(projects_fts) VALUES ('integrity-check')").execute(pool).await.expect(step);
+        let orphans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects_fts_rows WHERE project_id NOT IN (SELECT id FROM projects)")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(orphans, 0, "{step}");
+    }
+
+    #[tokio::test]
+    async fn search_index_follows_every_change() {
+        let (db, dir) = db().await;
+        let pool = db.pool();
+        let gone = project(pool, "vase", &["gift", "PLA"]).await;
+        let dragon = project(pool, "dragon", &["gift", "toy"]).await;
+        let bins = project(pool, "bins", &["PLA"]).await;
+        project(pool, "untagged", &[]).await;
+        assert_index_in_sync(pool, "create").await;
+        assert_eq!(search(pool, "toy").await, vec!["dragon"]);
+
+        sqlx::query("UPDATE projects SET name = 'wyvern' WHERE id = ?1").bind(&dragon).execute(pool).await.unwrap();
+        assert_index_in_sync(pool, "rename project").await;
+        assert!(search(pool, "dragon").await.is_empty());
+        assert_eq!(search(pool, "wyvern toy").await, vec!["wyvern"], "tags survive a rename");
+
+        // The FK cascade fires the project_tags trigger for a project that no longer exists.
+        sqlx::query("DELETE FROM projects WHERE id = ?1").bind(&gone).execute(pool).await.unwrap();
+        assert_index_in_sync(pool, "delete project").await;
+        assert_eq!(search(pool, "gift").await, vec!["wyvern"]);
+
+        // The deleted project left a gap, so VACUUM may renumber the implicit rowids of `projects`.
+        sqlx::query("VACUUM").execute(pool).await.unwrap();
+        assert_index_in_sync(pool, "vacuum").await;
+
+        crate::queries::bulk::add_tags(pool, &[dragon.clone(), bins.clone()], &["printed".into(), "desk".into()], NOW).await.unwrap();
+        assert_index_in_sync(pool, "add tags").await;
+        assert_eq!(search(pool, "printed desk").await.len(), 2);
+        crate::queries::bulk::remove_tags(pool, std::slice::from_ref(&bins), &["desk".into()]).await.unwrap();
+        assert_index_in_sync(pool, "remove tag").await;
+        assert_eq!(search(pool, "desk").await, vec!["wyvern"]);
+
+        let tag = async |name: &str| find_tag_id_by_name(pool, name).await.unwrap().unwrap();
+        update_tag(pool, &tag("printed").await, Some("finished"), None, NOW).await.unwrap();
+        assert_index_in_sync(pool, "rename tag").await;
+        assert_eq!(search(pool, "finished").await.len(), 2);
+        assert!(search(pool, "printed").await.is_empty());
+
+        merge_tag(pool, &tag("toy").await, &tag("PLA").await).await.unwrap();
+        assert_index_in_sync(pool, "merge tag").await;
+        assert_eq!(search(pool, "PLA").await.len(), 2);
+        assert!(search(pool, "toy").await.is_empty());
+
+        delete_tag(pool, &tag("finished").await).await.unwrap();
+        assert_index_in_sync(pool, "delete tag").await;
+        assert!(search(pool, "finished").await.is_empty());
+
+        project(pool, "lamp", &["gift"]).await;
+        assert_index_in_sync(pool, "create after delete and vacuum").await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
