@@ -62,8 +62,7 @@ fn too_many_attempts(wait: std::time::Duration) -> Response {
     request_body = LoginRequest,
     responses(
         (status = 200, description = "Signed in: the session cookie is set", body = UserResponse),
-        (status = 401, description = "Wrong username or password, a username over 128 characters, or the account is disabled", body = ApiErrorBody),
-        (status = 413, description = "Request body over 8 KiB"),
+        (status = 401, description = "Wrong username or password, or the account is disabled", body = ApiErrorBody),
         (status = 429, description = "Too many failed attempts", body = ApiErrorBody),
     )
 )]

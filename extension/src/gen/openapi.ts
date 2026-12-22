@@ -2454,7 +2454,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Wrong username or password, a username over 128 characters, or the account is disabled */
+            /** @description Wrong username or password, or the account is disabled */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2462,13 +2462,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
-            };
-            /** @description Request body over 8 KiB */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Too many failed attempts */
             429: {
