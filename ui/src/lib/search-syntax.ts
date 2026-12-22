@@ -75,6 +75,14 @@ export function hasFreeWords(query: string): boolean {
 }
 
 /**
+ * Whether starring a project or changing its collections can change the results.
+ * Only these filters look at that; plain words match names and tags.
+ */
+export function filtersByMembership(query: string): boolean {
+  return tokenize(query).some((raw) => /^-?(in|collection|col|is):/.test(tokenKey(raw)));
+}
+
+/**
  * Splits the query into tokens the same way the server does (`search_syntax.rs::tokens`):
  * whitespace separates, and quotes keep the space inside a token (quotes stay in the raw
  * token here, so they can be rebuilt verbatim).

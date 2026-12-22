@@ -108,6 +108,7 @@ function CollectionDetailInner({ id }: { id: string }) {
       },
       errorTitle: `Couldn't remove from ${c?.name ?? "the collection"}`,
       invalidate: [...PROJECT_CACHE_KEYS, COLLECTIONS_QUERY_KEY],
+      membershipOnly: true,
     }),
   });
   const deleteM = useMutation({

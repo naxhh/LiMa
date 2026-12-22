@@ -33,6 +33,8 @@ export async function invalidateCollections(qc: QueryClient, projectId?: string)
   await Promise.all([
     qc.invalidateQueries({ queryKey: COLLECTIONS_QUERY_KEY }),
     qc.invalidateQueries({ queryKey: ["collection"] }),
+    // Library searches can filter by collection name: reload them next time they're opened.
+    qc.invalidateQueries({ queryKey: ["projects"], refetchType: "none" }),
     projectId ? qc.invalidateQueries({ queryKey: ["project", projectId] }) : null,
   ]);
 }

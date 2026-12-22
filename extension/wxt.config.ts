@@ -18,6 +18,9 @@ export default defineConfig({
       '*://*.thingiverse.com/*',
     ],
     optional_host_permissions: ['http://*/*', 'https://*/*'],
+    // Firefox's default MV3 policy adds `upgrade-insecure-requests`, which turns a Lima on a plain
+    // http LAN address into https and breaks every request. This is the default minus that.
+    content_security_policy: { extension_pages: "script-src 'self'; object-src 'self';" },
     browser_specific_settings: {
       gecko: {
         id: 'lima-importer@lima.local',

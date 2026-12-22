@@ -66,6 +66,7 @@ export function useCollectionMembership(projectId: string) {
       },
       errorTitle: (id) => `Couldn't add to ${nameOf(id)}`,
       invalidate: keys,
+      membershipOnly: true,
     }),
   });
 
@@ -84,6 +85,7 @@ export function useCollectionMembership(projectId: string) {
       },
       errorTitle: (id) => `Couldn't remove from ${nameOf(id)}`,
       invalidate: keys,
+      membershipOnly: true,
     }),
   });
 
@@ -91,7 +93,15 @@ export function useCollectionMembership(projectId: string) {
     mutationFn: async (name: string) => {
       const c = await apiJson<Collection>("POST", "/collections", { name });
       await apiNoBody("POST", `/collections/${c.id}/projects`, { project_id: projectId });
+      return c;
     },
+    // Swap the temporary id for the real one.
+    onSuccess: ({ id, name }, typed) =>
+      patchProjects(
+        qc,
+        (p) => ({ ...p, collections: [...p.collections.filter((c) => c.id !== id && c.id !== `pending:${typed}`), { id, name }] }),
+        projectId,
+      ),
     ...optimisticHandlers<string>(qc, {
       mutationKey: projectMutationKey(projectId),
       keys,
@@ -101,6 +111,7 @@ export function useCollectionMembership(projectId: string) {
       },
       errorTitle: (name) => `Couldn't create “${name}”`,
       invalidate: keys,
+      membershipOnly: true,
     }),
   });
 
@@ -135,6 +146,7 @@ export function useFavourite(projectId: string, isFavourite: boolean) {
       },
       errorTitle: (on) => (on ? "Couldn't add to favourites" : "Couldn't remove from favourites"),
       invalidate: keys,
+      membershipOnly: true,
     }),
   });
   return { on: isFavourite, toggle: () => m.mutate(!isFavourite) };

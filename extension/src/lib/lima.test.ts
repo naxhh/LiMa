@@ -16,8 +16,10 @@ describe('normalizeBase', () => {
 });
 
 describe('addresses', () => {
-  it('builds a permission pattern from the origin only', () => {
-    expect(originPattern('http://nas:6767/lima')).toBe('http://nas:6767/*');
+  it('builds a permission pattern from the scheme and host only', () => {
+    expect(originPattern('http://nas:6767/lima')).toBe('http://nas/*');
+    expect(originPattern('https://lima.example.com')).toBe('https://lima.example.com/*');
+    expect(originPattern('http://[::1]:6767')).toBe('http://[::1]/*');
   });
   it('links a project', () => {
     expect(projectUrl('http://nas:6767', 'a b')).toBe('http://nas:6767/projects/a%20b');
