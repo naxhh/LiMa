@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { missingFeatures, normalizeBase, originPattern, projectUrl } from './lima';
+import { collectionUrl, missingFeatures, normalizeBase, originPattern, projectUrl } from './lima';
 
 describe('normalizeBase', () => {
   it('adds http and drops trailing slashes', () => {
@@ -21,6 +21,9 @@ describe('addresses', () => {
   });
   it('links a project', () => {
     expect(projectUrl('http://nas:6767', 'a b')).toBe('http://nas:6767/projects/a%20b');
+  });
+  it('links a collection', () => {
+    expect(collectionUrl('http://nas:6767', 'c1')).toBe('http://nas:6767/collections/c1');
   });
 });
 
