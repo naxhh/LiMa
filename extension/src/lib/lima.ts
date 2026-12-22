@@ -9,6 +9,11 @@ export type Job = Schemas['ImportJobResponse'];
 export type LookupItem = Schemas['LookupItem'];
 export type StartImport = Schemas['StartImportRequest'];
 export type StartedImport = Schemas['StartImportResponse'];
+export type CollectionPreview = Schemas['CollectionPreviewResponse'];
+export type CollectionModel = Schemas['CollectionPreviewModel'];
+export type StartCollection = Schemas['StartCollectionImportRequest'];
+export type StartedCollection = Schemas['StartCollectionImportResponse'];
+export type CollectionJob = Schemas['CollectionJob'];
 
 /** Features the extension needs from the server (`/health` lists what it has). */
 export const REQUIRED_FEATURES = ['bambu_token_header', 'import_lookup'] as const;
@@ -50,6 +55,10 @@ export function missingFeatures(health: Health): string[] {
 
 export function projectUrl(base: string, projectId: string): string {
   return `${base}/projects/${encodeURIComponent(projectId)}`;
+}
+
+export function collectionUrl(base: string, collectionId: string): string {
+  return `${base}/collections/${encodeURIComponent(collectionId)}`;
 }
 
 export function thumbUrl(base: string, projectId: string, assetId: string): string {
@@ -102,5 +111,10 @@ export const lima = {
   startImport: (base: string, body: StartImport, bambuToken?: string | null) =>
     call<StartedImport>(base, '/imports', { body, bambuToken }),
   job: (base: string, id: string) => call<Job>(base, `/imports/${encodeURIComponent(id)}`),
+  collectionPreview: (base: string, url: string, bambuToken?: string | null) =>
+    call<CollectionPreview>(base, '/imports/collections/preview', { body: { url }, bambuToken }),
+  startCollection: (base: string, body: StartCollection, bambuToken?: string | null) =>
+    call<StartedCollection>(base, '/imports/collections', { body, bambuToken }),
+  collectionJob: (base: string, id: string) => call<CollectionJob>(base, `/imports/collections/${encodeURIComponent(id)}`),
   discardJob: (base: string, id: string) => call<void>(base, `/imports/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

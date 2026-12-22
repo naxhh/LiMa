@@ -7,11 +7,13 @@ interface Props {
   jobId: string;
   pageUrl: string;
   onClose: () => void | Promise<void>;
+  /** The job ended (done or failed) and its result is on screen: no need to bring it back next time. */
+  onSettled: () => void;
   /** A duplicate import was resumed: the same job runs again. */
   onRestart: (jobId: string) => void;
 }
 
-export function JobView({ base, jobId, pageUrl, onClose, onRestart }: Props) {
+export function JobView({ base, jobId, pageUrl, onClose, onSettled, onRestart }: Props) {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,6 +40,11 @@ export function JobView({ base, jobId, pageUrl, onClose, onRestart }: Props) {
       clearTimeout(timer);
     };
   }, [base, jobId]);
+
+  const ended = job?.status === 'complete' || job?.status === 'failed';
+  useEffect(() => {
+    if (ended) onSettled();
+  }, [ended, onSettled]);
 
   async function resume(updateProjectId?: string) {
     setBusy(true);

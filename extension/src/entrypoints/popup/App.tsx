@@ -3,9 +3,11 @@ import { browser } from 'wxt/browser';
 import { storage } from 'wxt/utils/storage';
 import { bambuToken, hasAccess } from '../../lib/browser';
 import { DEFAULT_IMPORT, type ImportDefaults } from '../../lib/files';
-import { LimaError, type LookupItem, type Preview, lima, missingFeatures } from '../../lib/lima';
+import { type CollectionPreview, LimaError, type LookupItem, type Preview, collectionUrl, lima, missingFeatures } from '../../lib/lima';
 import { importDefaults, limaBase } from '../../lib/settings';
 import { Banner, Shell, Spinner, openTab } from '../../ui/components';
+import { CollectionJobView } from './CollectionJobView';
+import { CollectionView } from './CollectionView';
 import { JobView } from './JobView';
 import { ModelView } from './ModelView';
 
@@ -19,7 +21,9 @@ type Boot =
   | { kind: 'unreachable'; base: string }
   | { kind: 'outdated'; base: string; missing: string[] }
   | { kind: 'unsupported'; base: string }
-  | { kind: 'collection'; base: string }
+  | { kind: 'collection'; base: string; url: string; preview: CollectionPreview }
+  | { kind: 'collection-imported'; base: string; collectionId: string; name: string }
+  | { kind: 'collection-job'; base: string; url: string; jobId: string }
   | { kind: 'failed'; base: string; error: LimaError; url: string }
   | { kind: 'job'; base: string; jobId: string; url: string }
   | { kind: 'model'; base: string; url: string; preview: Preview; existing: LookupItem['project']; defaults: ImportDefaults };
@@ -41,7 +45,7 @@ async function boot(pageUrl?: string): Promise<Boot> {
   const { items } = await lima.lookup(base, [url]);
   const item = items[0];
   if (!item || item.kind === 'unsupported') return { kind: 'unsupported', base };
-  if (item.kind === 'collection') return { kind: 'collection', base };
+  if (item.kind === 'collection') return bootCollection(base, url, item);
 
   const saved = (await jobs.getValue())[url];
   if (saved) {
@@ -57,6 +61,25 @@ async function boot(pageUrl?: string): Promise<Boot> {
     const token = item.source === 'makerworld' ? await bambuToken() : null;
     const preview = await lima.preview(base, url, token);
     return { kind: 'model', base, url, preview, existing: item.project, defaults: await importDefaults.getValue() };
+  } catch (e) {
+    return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
+  }
+}
+
+async function bootCollection(base: string, url: string, item: LookupItem): Promise<Boot> {
+  const saved = (await jobs.getValue())[`collection:${url}`];
+  if (saved) {
+    try {
+      await lima.collectionJob(base, saved);
+      return { kind: 'collection-job', base, url, jobId: saved };
+    } catch {
+      await forget(`collection:${url}`);
+    }
+  }
+  if (item.collection) return { kind: 'collection-imported', base, collectionId: item.collection.id, name: item.collection.name };
+  try {
+    const token = item.source === 'makerworld' ? await bambuToken() : null;
+    return { kind: 'collection', base, url, preview: await lima.collectionPreview(base, url, token) };
   } catch (e) {
     return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
   }
@@ -147,10 +170,35 @@ export function App() {
       );
     case 'collection':
       return (
+        <CollectionView
+          base={state.base}
+          url={state.url}
+          preview={state.preview}
+          onStarted={async (jobId) => {
+            const all = await jobs.getValue();
+            await jobs.setValue({ ...all, [`collection:${state.url}`]: jobId });
+            setState({ kind: 'collection-job', base: state.base, url: state.url, jobId });
+          }}
+        />
+      );
+    case 'collection-imported':
+      return (
         <Shell host={host}>
-          <Banner title="This is a collection">Collection imports are coming to the extension. For now, paste the link into Lima's import dialog.</Banner>
-          <button className="btn block" onClick={() => openTab(state.base)}>Open Lima</button>
+          <Banner tone="ok" title="This collection is in your library">Imported as “{state.name}”.</Banner>
+          <button className="btn primary block" onClick={() => openTab(collectionUrl(state.base, state.collectionId))}>Open collection</button>
         </Shell>
+      );
+    case 'collection-job':
+      return (
+        <CollectionJobView
+          base={state.base}
+          jobId={state.jobId}
+          onSettled={() => void forget(`collection:${state.url}`)}
+          onClose={async () => {
+            await forget(`collection:${state.url}`);
+            window.close();
+          }}
+        />
       );
     case 'failed':
       return (
@@ -175,6 +223,7 @@ export function App() {
           base={state.base}
           jobId={state.jobId}
           pageUrl={state.url}
+          onSettled={() => void forget(state.url)}
           onClose={async () => {
             await forget(state.url);
             window.close();

@@ -12,6 +12,9 @@ It talks to Lima's existing import API (`/api/imports/*`) and needs a Lima that 
   (`POST /imports/preview`), then shows the files and images to pick. Import starts
   `POST /imports` and follows the job (`GET /imports/{id}`). A model the library already has offers
   "Update existing project", "Open in Lima" or "Import anyway".
+- **Collections.** On a collection page the popup lists its models (those already in the library are
+  linked, not downloaded), with an optional "Keep in sync", and follows the import. A collection
+  already imported opens in Lima instead.
 - **In-page button.** On model pages a small "Send to Lima" button floats in the corner. One click
   imports with the defaults from the options page (models and images unless you change it); if the
   library already has the model it reads "In Lima · Open". The toolbar icon shows a check on such pages.

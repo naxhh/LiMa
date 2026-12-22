@@ -127,6 +127,16 @@ svg { display: block; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .progress i { transition: none; } }
 
+.listing { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.li { display: grid; grid-template-columns: 18px 36px 1fr auto; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 12.5px; cursor: pointer; }
+.li:last-child { border-bottom: 0; }
+.li:hover { background: var(--muted); }
+.li .thumb { width: 36px; height: 36px; border-radius: 6px; }
+.li input { margin: 0; accent-color: var(--primary); }
+.li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.li .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--signal-soft); color: var(--primary); font-weight: 600; }
+.list-scroll { max-height: 220px; overflow-y: auto; }
+
 /* options page */
 .options { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 20px; }
 body.options-body { background: var(--background); }
