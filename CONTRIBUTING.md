@@ -90,6 +90,13 @@ CI runs all of this on every pull request, plus the extension, the visual tests 
 [docs/TESTING.md](./docs/TESTING.md) has the test tiers, the CI job names and how to add a required
 check.
 
+## Releasing
+
+Releases are cut by pushing tags: a release candidate (`v0.5.0-rc.1`) runs the whole suite and
+publishes the candidate image, and the final tag (`v0.5.0`) on the same commit promotes that very
+image. The extension works the same way with `extension-v*` tags. The steps, the manual checklist and
+how to dry-run the pipeline are in [docs/RELEASING.md](./docs/RELEASING.md).
+
 ## API types and OpenAPI
 
 The server's OpenAPI document is committed as `docs/openapi.json`, and the API types in

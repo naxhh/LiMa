@@ -35,7 +35,7 @@ yet is marked **planned, phase Pn**.
 
 Firefox has no integration test: Playwright cannot load Firefox WebExtensions (it has no supported
 way to install one into Firefox). Firefox is covered by `web-ext lint` on the Firefox build in CI,
-and a manual Firefox check of the extension is part of the [release checklist](#release-checklist).
+and a manual Firefox check of the extension is part of the [release checklist](./RELEASING.md#manual-checklist).
 
 Anything that depends on user state (a login or a session on Printables, MakerWorld or Thingiverse)
 is **dev-only, never CI**: the extension reads the user's login cookies, and a CI run has none.
@@ -277,6 +277,10 @@ real MakerWorld or Printables login.
 `publish-nightly` (in `ci.yml`) is not a check: on a push to `main` it waits for every job above,
 including the extension and visual runs on that commit, and only then publishes the image.
 
+`release.yml` and `extension-release.yml` are not checks either: they run on release tags (and as a
+dry run on a PR that changes the release files, or by hand), and **call** `ci.yml`, `visual.yml` and
+`extension.yml`, so the jobs above are the same ones a release runs. See [RELEASING.md](./RELEASING.md).
+
 ## Dependency audit and live canary
 
 **Audit** (`scripts/ci/audit.sh`): `cargo audit` for `Cargo.lock` and `pnpm audit --prod` for `ui/` and
@@ -342,8 +346,4 @@ the branch to be up to date, and forbids force pushes and deletions. The require
 
 ## Release checklist
 
-Phase P6 owns this list. The extension items so far:
-
-<!-- P6: merge the full release checklist here. P5 added only the line below. -->
-- [ ] Manual Firefox check of the extension (load the Firefox build, open a model page on each
-  site, import once): Playwright cannot automate Firefox WebExtensions.
+Moved to [RELEASING.md](./RELEASING.md#manual-checklist), together with how a release is cut.
