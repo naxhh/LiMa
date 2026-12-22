@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MAKERWORLD_ORIGINS, bambuToken, requestAccess } from '../../lib/browser';
+import { LOGIN_SITES, requestAccess } from '../../lib/browser';
 import { type CollectionPreview, LimaError, lima } from '../../lib/lima';
 import { Banner, Shell, openTab } from '../../ui/components';
 
@@ -17,10 +17,12 @@ export function CollectionView({ base, url, preview, onStarted }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LimaError | null>(null);
 
-  const needsLogin = preview.login_required && selected.size > 0;
+  const site = LOGIN_SITES[preview.source];
+  const host = site ? new URL(site.home).hostname.replace('www.', '') : '';
+  const needsLogin = !!site && preview.login_required && selected.size > 0;
   useEffect(() => {
-    if (preview.login_required) void bambuToken().then(setToken);
-  }, [preview.login_required]);
+    if (site && preview.login_required) void site.token().then(setToken);
+  }, [site, preview.login_required]);
 
   const toggle = (id: string) =>
     setSelected((prev) => {
@@ -31,12 +33,12 @@ export function CollectionView({ base, url, preview, onStarted }: Props) {
     });
 
   async function start() {
-    if (needsLogin) await requestAccess(MAKERWORLD_ORIGINS);
+    if (needsLogin && site) await requestAccess(site.origins);
     setBusy(true);
     setError(null);
     try {
-      const bambu = needsLogin ? await bambuToken() : null;
-      const started = await lima.startCollection(base, { url, model_ids: [...selected], keep_in_sync: keepInSync }, bambu);
+      const login = needsLogin && site ? { source: preview.source, token: await site.token() } : null;
+      const started = await lima.startCollection(base, { url, model_ids: [...selected], keep_in_sync: keepInSync }, login);
       await onStarted(started.job_id);
     } catch (e) {
       setError(e instanceof LimaError ? e : new LimaError('unknown', String(e)));
@@ -71,18 +73,18 @@ export function CollectionView({ base, url, preview, onStarted }: Props) {
       </div>
 
       {error && <Banner tone="err" title={error.code === 'collection_already_imported' ? 'Already imported' : "Couldn't start the import"}>{error.message}</Banner>}
-      {needsLogin && !token && (
+      {needsLogin && site && !token && (
         <Banner
           tone="warn"
-          title="Log in to download from MakerWorld"
+          title={`Log in to download from ${site.name}`}
           actions={
             <>
-              <button className="btn sm" onClick={() => openTab('https://makerworld.com/')}>Open makerworld.com</button>
-              <button className="btn sm" onClick={() => void requestAccess(MAKERWORLD_ORIGINS).then(bambuToken).then(setToken)}>I've logged in</button>
+              <button className="btn sm" onClick={() => openTab(site.home)}>Open {host}</button>
+              <button className="btn sm" onClick={() => void requestAccess(site.origins).then(site.token).then(setToken)}>I've logged in</button>
             </>
           }
         >
-          MakerWorld only lets signed-in users download. Log in on makerworld.com in this browser, then try again.
+          {site.name} only lets signed-in users download. Log in on {host} in this browser, then try again.
         </Banner>
       )}
       {preview.truncated && <Banner tone="warn" title="Only the first 1,000 models">The collection has more; the rest are left out.</Banner>}
@@ -111,8 +113,11 @@ export function CollectionView({ base, url, preview, onStarted }: Props) {
           <input type="checkbox" checked={keepInSync} onChange={(e) => setKeepInSync(e.target.checked)} />
           Keep in sync <small>(adds new models, trashes removed ones)</small>
         </label>
-        {keepInSync && preview.login_required && (
+        {keepInSync && preview.source === 'makerworld' && (
           <p className="note">For MakerWorld, your login is kept on your Lima server so it can sync in the background.</p>
+        )}
+        {keepInSync && preview.source === 'printables' && (
+          <p className="note">Printables logins are not kept, so a background sync can add new models but not download their files.</p>
         )}
       </div>
     </Shell>

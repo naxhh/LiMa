@@ -100,7 +100,14 @@ fn update(state: &AppState, job_id: &str, f: impl FnOnce(&mut CollectionJob)) {
 /// Starts a run in the background (or returns the one already running). `selected` limits a
 /// first import to those model ids; the others are remembered as excluded. `reason` is
 /// `import`, `manual` or `scheduled`, as shown in the run history.
-pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet<String>>, bambu_token: Option<String>, reason: &str) -> String {
+pub async fn start(
+    state: &AppState,
+    source: SourceRow,
+    selected: Option<HashSet<String>>,
+    bambu_token: Option<String>,
+    printables_token: Option<String>,
+    reason: &str,
+) -> String {
     if let Some(id) = running_job(state, &source.collection_id) {
         return id;
     }
@@ -142,7 +149,7 @@ pub async fn start(state: &AppState, source: SourceRow, selected: Option<HashSet
     drop(jobs);
     let (state, job_id) = (state.clone(), id.clone());
     tokio::spawn(async move {
-        let result = run(&state, &source, &job_id, selected, bambu_token).await;
+        let result = run(&state, &source, &job_id, selected, bambu_token, printables_token).await;
         let now = now_rfc3339();
         let error = result.as_ref().err().map(|e| e.message.clone());
         if let Err(e) = db::set_result(state.db.pool(), &source.id, &now, error.as_deref()).await {
@@ -211,7 +218,14 @@ async fn add_to_collection(state: &AppState, collection_id: &str, project_id: &s
     }
 }
 
-async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<HashSet<String>>, bambu_token: Option<String>) -> Result<(), RunError> {
+async fn run(
+    state: &AppState,
+    s: &SourceRow,
+    job_id: &str,
+    selected: Option<HashSet<String>>,
+    bambu_token: Option<String>,
+    printables_token: Option<String>,
+) -> Result<(), RunError> {
     let pool = state.db.pool();
     let source = parse_source(&s.source).ok_or_else(|| RunError::new("unsupported", format!("Unknown source {}", s.source)))?;
     let remote = fetch(state, source, &s.source_id).await?;
@@ -267,7 +281,7 @@ async fn run(state: &AppState, s: &SourceRow, job_id: &str, selected: Option<Has
             } else {
                 None
             };
-            import_model_now(state, model, files, token).await
+            import_model_now(state, model, files, token, printables_token.clone()).await
         }
         .await;
 
@@ -367,7 +381,7 @@ pub fn spawn_scheduler(state: AppState, hours: u64) {
             for s in due {
                 let token = if s.source == "makerworld" { db::token(state.db.pool(), BAMBU_TOKEN).await.ok().flatten() } else { None };
                 let collection = s.collection_id.clone();
-                let job_id = start(&state, s, None, token, "scheduled").await;
+                let job_id = start(&state, s, None, token, None, "scheduled").await;
                 // One at a time, so the sites aren't hammered.
                 while job(&state, &job_id).is_some_and(|j| j.status == "running") {
                     tokio::time::sleep(Duration::from_secs(5)).await;

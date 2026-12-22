@@ -225,9 +225,19 @@ pub async fn import_preview(
             .into_iter()
             .map(|f| ImportFile { id: f.id, name: f.name, size: f.size, kind: f.kind, group: f.group })
             .collect(),
-        login_required: m.source.downloads_need_login(),
-        logged_in: bambu::token_from_headers(&headers).is_some(),
+        login_required: m.source.downloads_need_login() || m.source == lima_importers::Source::Printables,
+        logged_in: match m.source {
+            lima_importers::Source::Printables => printables_token_from_headers(&headers).is_some(),
+            _ => bambu::token_from_headers(&headers).is_some(),
+        },
     }))
+}
+
+/// Header the browser extension sends the user's printables.com token in.
+pub const PRINTABLES_TOKEN_HEADER: &str = "x-printables-token";
+
+pub fn printables_token_from_headers(headers: &HeaderMap) -> Option<String> {
+    headers.get(PRINTABLES_TOKEN_HEADER).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
 pub(crate) fn source_name(m: &RemoteModel) -> &'static str {
@@ -315,6 +325,8 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
         None
     };
 
+    let printables_token = if model.source == lima_importers::Source::Printables { printables_token_from_headers(&headers) } else { None };
+
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
         None => (create_import_project(&state, &model, &body).await?.id, true),
@@ -333,6 +345,7 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
         images,
         files,
         token,
+        printables_token,
         extract_zips: body.extract_zips,
         keep_zips: body.keep_zips,
         cover_name,
@@ -395,6 +408,7 @@ async fn resume_import(state: AppState, body: StartImportRequest, job_id: &str) 
         images: vec![],
         files: vec![],
         token: None,
+        printables_token: None,
         extract_zips: pending.extract_zips,
         keep_zips: pending.keep_zips,
         cover_name: pending.cover_name,
@@ -591,6 +605,8 @@ struct ImportTask {
     images: Vec<RemoteImage>,
     files: Vec<RemoteFile>,
     token: Option<String>,
+    /// The user's printables.com token, for Printables downloads.
+    printables_token: Option<String>,
     extract_zips: bool,
     keep_zips: bool,
     /// Image file to use as the cover; `None` keeps the first one.
@@ -621,6 +637,7 @@ pub(crate) async fn import_model_now(
     model: RemoteModel,
     files: Vec<RemoteFile>,
     bambu_token: Option<String>,
+    printables_token: Option<String>,
 ) -> Result<String, ModelImportError> {
     let now = now_rfc3339();
     let tags: Vec<String> = model.tags.iter().filter_map(|t| lima_domain::models::tag::normalize_tag_name(t)).collect();
@@ -654,6 +671,7 @@ pub(crate) async fn import_model_now(
         model,
         files,
         token: bambu_token,
+        printables_token,
         extract_zips: false,
         keep_zips: false,
         cover_name: None,
@@ -787,7 +805,11 @@ impl ImportTask {
             }
             for file in &self.files {
                 self.update(|j| j.current = Some(file.name.clone()));
-                let tokens = lima_importers::Tokens { bambu: self.token.as_deref(), thingiverse: self.state.thingiverse_token.as_deref() };
+                let tokens = lima_importers::Tokens {
+                    bambu: self.token.as_deref(),
+                    printables: self.printables_token.as_deref(),
+                    thingiverse: self.state.thingiverse_token.as_deref(),
+                };
                 let res = lima_importers::download_file(http, &self.model, file, tokens, dir).await;
                 if self.collect(&file.name, res, &mut metas).await? {
                     files_ok += 1;
@@ -905,6 +927,12 @@ impl ImportTask {
             Err(ImportError::LoginRequired) => {
                 return Err(Fatal { code: "bambu_login_required", message: "Bambu rejected the login. Log in again and retry.".into() });
             }
+            Err(ImportError::PrintablesLoginRequired) => {
+                return Err(Fatal {
+                    code: "printables_login_required",
+                    message: "Printables only gives files to signed-in users. Log in on printables.com in this browser and retry.".into(),
+                });
+            }
             Err(ImportError::CaptchaRequired) => {
                 return Err(Fatal {
                     code: "makerworld_captcha",
@@ -930,3 +958,19 @@ impl ImportTask {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn printables_token_comes_from_its_header() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(printables_token_from_headers(&headers), None);
+        headers.insert(PRINTABLES_TOKEN_HEADER, HeaderValue::from_static("  "));
+        assert_eq!(printables_token_from_headers(&headers), None);
+        headers.insert(PRINTABLES_TOKEN_HEADER, HeaderValue::from_static(" abc.def "));
+        assert_eq!(printables_token_from_headers(&headers).as_deref(), Some("abc.def"));
+    }
+}

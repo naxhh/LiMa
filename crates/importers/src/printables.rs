@@ -197,23 +197,31 @@ pub(crate) fn to_model(p: Print) -> RemoteModel {
     }
 }
 
-/// Signed download link for one file (valid for about a day).
-pub async fn download_url(client: &reqwest::Client, print_id: &str, file: &RemoteFile) -> Result<String> {
+/// Signed download link for one file. Printables only hands these to signed-in users (an
+/// anonymous request is refused with `turnstile_verification_failed`), so `token` is the
+/// user's `auth.access_token`.
+pub async fn download_url(client: &reqwest::Client, print_id: &str, file: &RemoteFile, token: Option<&str>) -> Result<String> {
     let (ty, id) = file.id.split_once(':').ok_or_else(|| ImportError::UnknownFile(file.id.clone()))?;
-    let data: DownloadData = gql(
-        client,
-        DOWNLOAD,
-        json!({ "id": id, "printId": print_id, "fileType": ty }),
-    )
-    .await?;
-    let result = data.get_download_link;
+    let variables = json!({ "id": id, "printId": print_id, "fileType": ty });
+    let mut req = client.post(API).json(&json!({ "query": DOWNLOAD, "variables": variables }));
+    if let Some(token) = token {
+        req = req.bearer_auth(token);
+    }
+    let res = req.send().await?;
+    let status = res.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(ImportError::PrintablesLoginRequired);
+    }
+    let body: Gql<DownloadData> = res.json().await.map_err(|e| upstream(format!("{status}: {e}")))?;
+    if let Some(err) = body.errors.first() {
+        return Err(upstream(err.message.clone()));
+    }
+    let result = body.data.ok_or_else(|| upstream(format!("{status}: empty response")))?.get_download_link;
+    let errors = result.errors.map(|e| e.to_string()).unwrap_or_default();
     match (result.ok, result.output) {
         (true, Some(out)) => Ok(out.link),
-        _ => Err(upstream(format!(
-            "no download link for {}: {}",
-            file.name,
-            result.errors.map(|e| e.to_string()).unwrap_or_default()
-        ))),
+        _ if errors.contains("turnstile_verification_failed") => Err(ImportError::PrintablesLoginRequired),
+        _ => Err(upstream(format!("no download link for {}: {errors}", file.name))),
     }
 }
 

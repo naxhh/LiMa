@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use crate::collection_sync::{self, BAMBU_TOKEN, CollectionJob, source_name};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::bambu;
-use crate::routes::imports::{fetch_error, now_rfc3339};
+use crate::routes::imports::{fetch_error, now_rfc3339, printables_token_from_headers};
 use crate::state::AppState;
 
 #[derive(Deserialize, ToSchema)]
@@ -168,8 +168,11 @@ pub async fn collection_preview(State(state): State<AppState>, headers: HeaderMa
         models,
         truncated: remote.truncated,
         collection_id: linked.map(|l| l.collection_id),
-        login_required: remote.source.downloads_need_login(),
-        logged_in: bambu::token_from_headers(&headers).is_some(),
+        login_required: remote.source.downloads_need_login() || remote.source == Source::Printables,
+        logged_in: match remote.source {
+            Source::Printables => printables_token_from_headers(&headers).is_some(),
+            _ => bambu::token_from_headers(&headers).is_some(),
+        },
     }))
 }
 
@@ -206,6 +209,7 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartCollectionI
 
     let selected: HashSet<String> = body.model_ids.into_iter().collect();
     let token = if remote.source == Source::Makerworld && !selected.is_empty() { Some(bambu_token(&state, &headers).await?) } else { None };
+    let printables_token = printables_token_from_headers(&headers).filter(|_| remote.source == Source::Printables);
     let now = now_rfc3339();
     if body.keep_in_sync
         && let Some(t) = &token
@@ -239,7 +243,7 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartCollectionI
         created_at: now,
     };
     db::create(pool, &row).await.map_err(|e| db_error(e).into_response())?;
-    let job_id = collection_sync::start(&state, row, Some(selected), token, "import").await;
+    let job_id = collection_sync::start(&state, row, Some(selected), token, printables_token, "import").await;
     Ok(StartCollectionImportResponse { job_id, collection_id: collection.id })
 }
 
@@ -355,6 +359,7 @@ pub async fn sync_collection_now(State(state): State<AppState>, Path(collection_
     } else {
         None
     };
-    let job_id = collection_sync::start(&state, s, None, token, "manual").await;
+    let printables_token = printables_token_from_headers(&headers).filter(|_| s.source == "printables");
+    let job_id = collection_sync::start(&state, s, None, token, printables_token, "manual").await;
     Ok((StatusCode::ACCEPTED, Json(StartSyncResponse { job_id })))
 }

@@ -103,7 +103,7 @@ export function JobView({ base, jobId, pageUrl, onClose, onSettled, onRestart }:
       <Shell host={base}>
         <Banner
           tone="err"
-          title={captcha ? 'MakerWorld wants a captcha' : job.error_code === 'bambu_login_required' ? 'Bambu login needed' : 'The import failed'}
+          title={captcha ? 'MakerWorld wants a captcha' : job.error_code === 'bambu_login_required' ? 'Bambu login needed' : job.error_code === 'printables_login_required' ? 'Printables login needed' : 'The import failed'}
           actions={
             <>
               {captcha && <button className="btn sm" onClick={() => openTab(pageUrl)}>Show the page</button>}

@@ -16,7 +16,7 @@ export type StartedCollection = Schemas['StartCollectionImportResponse'];
 export type CollectionJob = Schemas['CollectionJob'];
 
 /** Features the extension needs from the server (`/health` lists what it has). */
-export const REQUIRED_FEATURES = ['bambu_token_header', 'import_lookup'] as const;
+export const REQUIRED_FEATURES = ['bambu_token_header', 'import_lookup', 'printables_token_header'] as const;
 
 export class LimaError extends Error {
   constructor(
@@ -69,17 +69,27 @@ export function thumbUrl(base: string, projectId: string, assetId: string): stri
   return `${base}/media/thumbs/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}.jpg`;
 }
 
+/** The user's login on a site that only gives files to signed-in users (makerworld.com, printables.com). */
+export interface SiteLogin {
+  source: string;
+  token: string | null;
+}
+
+/** The header Lima reads each site's token from. */
+export function tokenHeader(source: string): string {
+  return source === 'printables' ? 'x-printables-token' : 'x-bambu-token';
+}
+
 interface CallOptions {
   method?: string;
   body?: unknown;
-  /** The user's makerworld.com token, for imports that download from MakerWorld. */
-  bambuToken?: string | null;
+  login?: SiteLogin | null;
 }
 
 async function call<T>(base: string, path: string, opts: CallOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
-  if (opts.bambuToken) headers['x-bambu-token'] = opts.bambuToken;
+  if (opts.login?.token) headers[tokenHeader(opts.login.source)] = opts.login.token;
 
   let res: Response;
   try {
@@ -110,15 +120,15 @@ async function call<T>(base: string, path: string, opts: CallOptions = {}): Prom
 export const lima = {
   health: (base: string) => call<Health>(base, '/health'),
   lookup: (base: string, urls: string[]) => call<{ items: LookupItem[] }>(base, '/imports/lookup', { body: { urls } }),
-  preview: (base: string, url: string, bambuToken?: string | null) =>
-    call<Preview>(base, '/imports/preview', { body: { url }, bambuToken }),
-  startImport: (base: string, body: StartImport, bambuToken?: string | null) =>
-    call<StartedImport>(base, '/imports', { body, bambuToken }),
+  preview: (base: string, url: string, login?: SiteLogin | null) =>
+    call<Preview>(base, '/imports/preview', { body: { url }, login }),
+  startImport: (base: string, body: StartImport, login?: SiteLogin | null) =>
+    call<StartedImport>(base, '/imports', { body, login }),
   job: (base: string, id: string) => call<Job>(base, `/imports/${encodeURIComponent(id)}`),
-  collectionPreview: (base: string, url: string, bambuToken?: string | null) =>
-    call<CollectionPreview>(base, '/imports/collections/preview', { body: { url }, bambuToken }),
-  startCollection: (base: string, body: StartCollection, bambuToken?: string | null) =>
-    call<StartedCollection>(base, '/imports/collections', { body, bambuToken }),
+  collectionPreview: (base: string, url: string, login?: SiteLogin | null) =>
+    call<CollectionPreview>(base, '/imports/collections/preview', { body: { url }, login }),
+  startCollection: (base: string, body: StartCollection, login?: SiteLogin | null) =>
+    call<StartedCollection>(base, '/imports/collections', { body, login }),
   collectionJob: (base: string, id: string) => call<CollectionJob>(base, `/imports/collections/${encodeURIComponent(id)}`),
   discardJob: (base: string, id: string) => call<void>(base, `/imports/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

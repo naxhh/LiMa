@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./browser', () => ({ bambuToken: vi.fn(async () => null) }));
+const tokens = vi.hoisted(() => ({ makerworld: vi.fn(async () => null as string | null), printables: vi.fn(async () => null as string | null) }));
+vi.mock('./browser', () => ({
+  LOGIN_SITES: { makerworld: { name: 'MakerWorld', token: tokens.makerworld }, printables: { name: 'Printables', token: tokens.printables } },
+}));
 vi.mock('./settings', () => ({
   importDefaults: { getValue: vi.fn(async () => ({ models: true, otherFiles: false, images: true, extractZips: false })) },
 }));
@@ -9,13 +12,13 @@ vi.mock('./lima', async (orig) => {
   return { ...real, lima: { lookup: vi.fn(), preview: vi.fn(), startImport: vi.fn() } };
 });
 
-import { bambuToken } from './browser';
 import { LimaError, lima } from './lima';
 import { quickImport } from './quick-import';
 
 const url = 'https://www.printables.com/model/1-x';
 const preview = {
   name: 'Sword',
+  source: 'printables',
   login_required: false,
   files: [
     { id: 'a', name: 'a.stl', kind: 'model', size: 1, group: null },
@@ -27,7 +30,8 @@ beforeEach(() => {
   vi.mocked(lima.lookup).mockReset();
   vi.mocked(lima.preview).mockReset();
   vi.mocked(lima.startImport).mockReset();
-  vi.mocked(bambuToken).mockResolvedValue(null);
+  tokens.makerworld.mockResolvedValue(null);
+  tokens.printables.mockResolvedValue(null);
 });
 
 describe('quickImport', () => {
@@ -39,7 +43,7 @@ describe('quickImport', () => {
     expect(lima.startImport).toHaveBeenCalledWith(
       'http://lima',
       { url, file_ids: ['a'], include_images: true, extract_zips: false },
-      null,
+      { source: 'printables', token: null },
     );
   });
 
@@ -60,19 +64,35 @@ describe('quickImport', () => {
 
   it('asks for a MakerWorld login before downloading', async () => {
     vi.mocked(lima.lookup).mockResolvedValue({ items: [{ url, kind: 'model', source: 'makerworld' }] } as never);
-    vi.mocked(lima.preview).mockResolvedValue({ ...preview, login_required: true } as never);
+    vi.mocked(lima.preview).mockResolvedValue({ ...preview, source: 'makerworld', login_required: true } as never);
     const res = await quickImport('http://lima', url);
     expect(res).toMatchObject({ kind: 'error', code: 'bambu_login_required' });
     expect(lima.startImport).not.toHaveBeenCalled();
   });
 
   it('sends the token for MakerWorld downloads', async () => {
-    vi.mocked(bambuToken).mockResolvedValue('tok');
+    tokens.makerworld.mockResolvedValue('tok');
     vi.mocked(lima.lookup).mockResolvedValue({ items: [{ url, kind: 'model', source: 'makerworld' }] } as never);
-    vi.mocked(lima.preview).mockResolvedValue({ ...preview, login_required: true } as never);
+    vi.mocked(lima.preview).mockResolvedValue({ ...preview, source: 'makerworld', login_required: true } as never);
     vi.mocked(lima.startImport).mockResolvedValue({ job_id: 'j', project_id: 'p' });
     await quickImport('http://lima', url);
-    expect(vi.mocked(lima.startImport).mock.calls[0]?.[2]).toBe('tok');
+    expect(vi.mocked(lima.startImport).mock.calls[0]?.[2]).toEqual({ source: 'makerworld', token: 'tok' });
+  });
+
+  it('asks for a Printables login before downloading', async () => {
+    vi.mocked(lima.lookup).mockResolvedValue({ items: [{ url, kind: 'model', source: 'printables' }] } as never);
+    vi.mocked(lima.preview).mockResolvedValue({ ...preview, source: 'printables', login_required: true } as never);
+    expect(await quickImport('http://lima', url)).toMatchObject({ kind: 'error', code: 'printables_login_required' });
+    expect(lima.startImport).not.toHaveBeenCalled();
+  });
+
+  it('sends the token for Printables downloads', async () => {
+    tokens.printables.mockResolvedValue('ptok');
+    vi.mocked(lima.lookup).mockResolvedValue({ items: [{ url, kind: 'model', source: 'printables' }] } as never);
+    vi.mocked(lima.preview).mockResolvedValue({ ...preview, source: 'printables', login_required: true } as never);
+    vi.mocked(lima.startImport).mockResolvedValue({ job_id: 'j', project_id: 'p' });
+    await quickImport('http://lima', url);
+    expect(vi.mocked(lima.startImport).mock.calls[0]?.[2]).toEqual({ source: 'printables', token: 'ptok' });
   });
 
   it('refuses links that are not models', async () => {

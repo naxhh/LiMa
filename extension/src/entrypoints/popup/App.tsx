@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { storage } from 'wxt/utils/storage';
-import { bambuToken, hasAccess } from '../../lib/browser';
+import { LOGIN_SITES, hasAccess } from '../../lib/browser';
 import { DEFAULT_IMPORT, type ImportDefaults } from '../../lib/files';
 import { type CollectionPreview, LimaError, type LookupItem, type Preview, collectionUrl, lima, missingFeatures } from '../../lib/lima';
 import { importDefaults, limaBase } from '../../lib/settings';
@@ -58,8 +58,9 @@ async function boot(pageUrl?: string): Promise<Boot> {
   }
 
   try {
-    const token = item.source === 'makerworld' ? await bambuToken() : null;
-    const preview = await lima.preview(base, url, token);
+    const site = LOGIN_SITES[item.source ?? ''];
+    const login = site ? { source: item.source ?? '', token: await site.token() } : null;
+    const preview = await lima.preview(base, url, login);
     return { kind: 'model', base, url, preview, existing: item.project, defaults: await importDefaults.getValue() };
   } catch (e) {
     return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
@@ -78,8 +79,8 @@ async function bootCollection(base: string, url: string, item: LookupItem): Prom
   }
   if (item.collection) return { kind: 'collection-imported', base, collectionId: item.collection.id, name: item.collection.name };
   try {
-    const token = item.source === 'makerworld' ? await bambuToken() : null;
-    return { kind: 'collection', base, url, preview: await lima.collectionPreview(base, url, token) };
+    const login = item.source === 'makerworld' ? { source: 'makerworld', token: await LOGIN_SITES.makerworld!.token() } : null;
+    return { kind: 'collection', base, url, preview: await lima.collectionPreview(base, url, login) };
   } catch (e) {
     return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
   }
