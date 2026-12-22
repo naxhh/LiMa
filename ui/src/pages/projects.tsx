@@ -103,6 +103,8 @@ export function ProjectsPage() {
         buildUrl({ limit: PAGE_SIZE, cursor: pageParam, query: debouncedQ, sort: searching ? undefined : sortOption }),
       ),
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    // A refetch loads every page again, so don't do it each time the page or tab is reopened.
+    staleTime: 30_000,
   });
   const items = projectsQ.data?.pages.flatMap((p) => p.items) ?? [];
   const selection = useSelection(items.map((p) => p.id));
