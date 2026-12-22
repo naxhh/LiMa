@@ -188,3 +188,64 @@ async fn remove_from_lima_keeps_files_and_sync_skips_them() {
         "keep"
     );
 }
+
+#[tokio::test]
+async fn names_without_a_folder_name_are_rejected() {
+    let app = TestApp::new().await;
+    app.write("keepme/a.stl", &super::stl());
+    for name in ["..", "...", "-", "--", " . ", "/", "../.."] {
+        let (status, body) = app
+            .request(Method::POST, "/api/projects", Some(json!({ "name": name })))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name:?}: {body}");
+        assert_eq!(body["error"]["code"], "invalid_name", "{name:?}");
+    }
+    let (status, _) = app
+        .request(Method::POST, "/api/projects", Some(json!({ "name": " " })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let listed = app.get("/api/projects").await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 0);
+    assert!(app.library().join("keepme/a.stl").exists());
+}
+
+#[tokio::test]
+async fn deleting_a_project_with_an_empty_folder_never_touches_the_library() {
+    // A row like the ones older versions could create for the name "..".
+    let app = TestApp::with_trash_days(0).await;
+    app.write("keepme/a.stl", &super::stl());
+    sqlx::query("INSERT INTO projects (id, folder_path, name, created_at, updated_at) VALUES ('legacy', '', '..', 't', 't')")
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+
+    let (status, body) = app
+        .request(Method::DELETE, "/api/projects/legacy", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        app.library().join("keepme/a.stl").exists(),
+        "the library must stay"
+    );
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = 'legacy'")
+        .fetch_one(app.state.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "only the row is removed");
+}
+
+#[tokio::test]
+async fn trashing_a_project_with_an_empty_folder_leaves_the_library_alone() {
+    let app = TestApp::new().await;
+    app.write("keepme/a.stl", &super::stl());
+    sqlx::query("INSERT INTO projects (id, folder_path, name, created_at, updated_at) VALUES ('legacy', '', '..', 't', 't')")
+        .execute(app.state.db.pool())
+        .await
+        .unwrap();
+
+    let (status, _) = app
+        .request(Method::DELETE, "/api/projects/legacy", None)
+        .await;
+    assert!(status.is_server_error(), "{status}");
+    assert!(app.library().join("keepme/a.stl").exists());
+}
