@@ -70,8 +70,21 @@ pub struct BambuLoginResponse {
     pub expires_at: Option<i64>,
 }
 
-/// Token from the request cookie, if any.
+/// Header the browser extension sends the user's makerworld.com token in.
+pub const TOKEN_HEADER: &str = "x-bambu-token";
+
+/// The Bambu token of a request: the extension's header, else the login cookie.
 pub fn token_from_headers(headers: &HeaderMap) -> Option<String> {
+    let from_header = headers
+        .get(TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    from_header.or_else(|| token_from_cookie(headers))
+}
+
+fn token_from_cookie(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -312,6 +325,39 @@ pub async fn bambu_logout() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn token_comes_from_the_cookie() {
+        let h = headers(&[("cookie", "a=1; lima_bambu_token=abc; b=2")]);
+        assert_eq!(token_from_headers(&h).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn token_comes_from_the_extension_header() {
+        let h = headers(&[("x-bambu-token", " xyz ")]);
+        assert_eq!(token_from_headers(&h).as_deref(), Some("xyz"));
+    }
+
+    #[test]
+    fn the_header_wins_over_the_cookie() {
+        let h = headers(&[("x-bambu-token", "from-header"), ("cookie", "lima_bambu_token=from-cookie")]);
+        assert_eq!(token_from_headers(&h).as_deref(), Some("from-header"));
+    }
+
+    #[test]
+    fn an_empty_header_falls_back_to_the_cookie() {
+        let h = headers(&[("x-bambu-token", "  "), ("cookie", "lima_bambu_token=from-cookie")]);
+        assert_eq!(token_from_headers(&h).as_deref(), Some("from-cookie"));
+        assert_eq!(token_from_headers(&HeaderMap::new()), None);
+    }
 
     #[test]
     fn reads_token_cookie() {

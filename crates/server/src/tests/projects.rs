@@ -8,7 +8,10 @@ use super::TestApp;
 #[tokio::test]
 async fn create_edit_list_and_get() {
     let app = TestApp::new().await;
-    assert_eq!(app.get("/api/health").await["db"], true);
+    let health = app.get("/api/health").await;
+    assert_eq!(health["db"], true);
+    assert!(health["version"].is_string());
+    assert!(health["features"].as_array().unwrap().iter().any(|f| f == "bambu_token_header"));
 
     let id = app.project("Articulated Dragon").await;
     assert!(app.library().join("articulated-dragon").is_dir(), "the folder is created");
