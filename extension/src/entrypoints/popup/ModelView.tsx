@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { browser } from 'wxt/browser';
 import { MAKERWORLD_ORIGINS, bambuToken, requestAccess } from '../../lib/browser';
 import { type ImportDefaults, defaultSelection, formatBytes, groupFiles, kindLabel, summarize } from '../../lib/files';
 import { LimaError, type LookupItem, type Preview, lima, projectUrl, thumbUrl } from '../../lib/lima';
+import type { Message } from '../../lib/messages';
 import { Banner, Shell, openTab } from '../../ui/components';
 
 type Existing = NonNullable<LookupItem['project']>;
@@ -97,6 +99,8 @@ export function ModelView({ base, url, preview, existing, defaults, onStarted }:
         },
         bambu,
       );
+      // The background follows the job too, so closing the popup still ends in a notification.
+      void browser.runtime.sendMessage({ type: 'track', jobId: started.job_id, name: preview.name } satisfies Message);
       await onStarted(started.job_id);
     } catch (e) {
       const err = e instanceof LimaError ? e : new LimaError('unknown', String(e));

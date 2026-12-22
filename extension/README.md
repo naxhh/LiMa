@@ -12,6 +12,13 @@ It talks to Lima's existing import API (`/api/imports/*`) and needs a Lima that 
   (`POST /imports/preview`), then shows the files and images to pick. Import starts
   `POST /imports` and follows the job (`GET /imports/{id}`). A model the library already has offers
   "Update existing project", "Open in Lima" or "Import anyway".
+- **In-page button.** On model pages a small "Send to Lima" button floats in the corner. One click
+  imports with the defaults from the options page (models and images unless you change it); if the
+  library already has the model it reads "In Lima · Open". The toolbar icon shows a check on such pages.
+- **Right-click menu.** "Send link to Lima" on any link or page does the same, so it works from
+  listings and search results.
+- **Notifications.** The background follows every import it starts and says when it ends (turn
+  off in the options). Imports keep running on your Lima server either way.
 - **MakerWorld.** Downloads need a Bambu login. The extension reads the `token` cookie of
   makerworld.com from the browser and sends it in the `X-Bambu-Token` header with the import.
   It is never stored.

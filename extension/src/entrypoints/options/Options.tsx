@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { MAKERWORLD_ORIGINS, hasAccess, requestAccess } from '../../lib/browser';
 import { DEFAULT_IMPORT, type ImportDefaults } from '../../lib/files';
 import { LimaError, lima, missingFeatures, normalizeBase, originPattern } from '../../lib/lima';
-import { importDefaults, limaBase } from '../../lib/settings';
+import { importDefaults, limaBase, notifyEnabled } from '../../lib/settings';
 
 type Status = { tone: 'ok' | 'bad'; text: string } | null;
 
@@ -11,6 +11,7 @@ export function Options() {
   const [status, setStatus] = useState<Status>(null);
   const [defaults, setDefaults] = useState<ImportDefaults>(DEFAULT_IMPORT);
   const [makerworld, setMakerworld] = useState<boolean | null>(null);
+  const [notify, setNotify] = useState(true);
 
   useEffect(() => {
     void limaBase.getValue().then((base) => {
@@ -20,6 +21,7 @@ export function Options() {
       }
     });
     void importDefaults.getValue().then(setDefaults);
+    void notifyEnabled.getValue().then(setNotify);
   }, []);
 
   async function test(base: string) {
@@ -91,12 +93,13 @@ export function Options() {
         <hr className="sep" />
 
         <div className="field">
-          <label>Preselected in the popup</label>
+          <label>Preselected for imports</label>
           <div className="opts">
             <label className="opt"><input type="checkbox" checked={defaults.models} onChange={(e) => setDefault({ models: e.target.checked })} />Model files (STL, 3MF, STEP…)</label>
             <label className="opt"><input type="checkbox" checked={defaults.otherFiles} onChange={(e) => setDefault({ otherFiles: e.target.checked })} />G-code and other files</label>
             <label className="opt"><input type="checkbox" checked={defaults.images} onChange={(e) => setDefault({ images: e.target.checked })} />Images</label>
             <label className="opt"><input type="checkbox" checked={defaults.extractZips} onChange={(e) => setDefault({ extractZips: e.target.checked })} />Extract zip files</label>
+            <label className="opt"><input type="checkbox" checked={notify} onChange={(e) => { setNotify(e.target.checked); void notifyEnabled.setValue(e.target.checked); }} />Show a notification when an import ends</label>
           </div>
         </div>
 
@@ -109,12 +112,14 @@ export function Options() {
             <span>Send imports to your server</span>
             <span>makerworld.com</span>
             <span>Read your login token to download</span>
+            <span>printables.com, thingiverse.com</span>
+            <span>Show the Send to Lima button</span>
           </div>
           <div className="inline" style={{ alignItems: 'center' }}>
             <button className="btn sm" onClick={() => void allowMakerworld()}>Allow makerworld.com access</button>
             {makerworld !== null && <span className="hint">{makerworld ? 'Allowed.' : 'Not allowed.'}</span>}
           </div>
-          <span className="hint">Chrome grants makerworld.com on install. Firefox asks here or on your first MakerWorld import.</span>
+          <span className="hint">Chrome grants the site access on install. Firefox lists it under the add-on's permissions; if the button doesn't appear, allow it there. The first MakerWorld import also asks.</span>
         </div>
       </div>
     </main>

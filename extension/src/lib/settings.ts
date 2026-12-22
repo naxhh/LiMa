@@ -5,3 +5,6 @@ import { DEFAULT_IMPORT, type ImportDefaults } from './files';
 export const limaBase = storage.defineItem<string | null>('local:limaBase', { fallback: null });
 
 export const importDefaults = storage.defineItem<ImportDefaults>('local:importDefaults', { fallback: DEFAULT_IMPORT });
+
+/** Show a desktop notification when an import started from the page, menu or popup ends. */
+export const notifyEnabled = storage.defineItem<boolean>('local:notify', { fallback: true });

@@ -8,9 +8,15 @@ export default defineConfig({
   manifest: {
     name: 'Lima Importer',
     description: 'Send Printables, MakerWorld and Thingiverse models to your Lima library.',
-    permissions: ['storage', 'cookies', 'activeTab'],
-    // Read the Bambu login token that MakerWorld downloads need.
-    host_permissions: ['*://makerworld.com/*', '*://*.makerworld.com/*'],
+    permissions: ['storage', 'cookies', 'activeTab', 'contextMenus', 'notifications', 'alarms'],
+    // The sites the in-page button runs on. MakerWorld's cookie also carries the Bambu login
+    // token that its downloads need.
+    host_permissions: [
+      '*://makerworld.com/*',
+      '*://*.makerworld.com/*',
+      '*://*.printables.com/*',
+      '*://*.thingiverse.com/*',
+    ],
     optional_host_permissions: ['http://*/*', 'https://*/*'],
     browser_specific_settings: {
       gecko: {
