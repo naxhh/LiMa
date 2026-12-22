@@ -140,21 +140,32 @@ On first install the options page opens: enter your Lima address (for example
 
 **Order: server first, then the extension.** Lima 0.4.0 turned accounts on, which breaks every
 extension older than 0.3.0 (it sends no credentials), and an extension that sends a token to a Lima
-older than 0.4.0 is harmless. So release the server (the `v*` tag and the Docker image) first, so
-people who update the extension find a Lima that has API tokens, and tag `extension-v0.3.0`
-afterwards. Users of the published 0.2.x extension keep working against a Lima older than 0.4.0 and
-need 0.3.0 after they update Lima.
+older than 0.4.0 is harmless. So when a release depends on a server change, release the server (the
+`v*` tags and the Docker image) first, so people who update the extension find a Lima that supports it.
 
-Bump `version` in `package.json`, merge, then push a tag `extension-v<version>`. The
-[release workflow](../.github/workflows/extension-release.yml) builds both zips and attaches them to a
-GitHub release (it fails if the tag and the version differ). Every PR touching `extension/` also
-uploads the zips as a build artifact.
+A release has two tags, both on the same commit. The step-by-step version, with the manual checklist,
+is in [docs/RELEASING.md](../docs/RELEASING.md).
+
+1. Bump `version` in `package.json` in a PR and merge it.
+2. Push `extension-v<version>-rc.1` on the merge commit. The
+   [release workflow](../.github/workflows/extension-release.yml) runs the whole extension suite
+   (typecheck, ESLint, `web-ext lint`, unit tests, the Chromium integration tests and the popup and
+   options screenshots) and publishes a GitHub **pre-release** with the Chrome, Firefox and sources
+   zips. It never sends anything to addons.mozilla.org.
+3. If it fails, fix `main` and push `-rc.2`. If it passes, try the zips by hand (the checklist in
+   RELEASING.md), then push `extension-v<version>` on the **same commit**.
+4. The final tag is refused unless that commit has a green release candidate. It submits the
+   release candidate's zips (the bytes that were tested) to addons.mozilla.org and publishes the
+   GitHub release, which is never the repository's `latest` (that is the server's). The tag must
+   match `version` in `package.json`.
+
+Every PR touching `extension/` also uploads the zips as a build artifact.
 
 - **Chrome:** load the unzipped Chrome build as an unpacked extension (no store needed), or upload
   the zip to the Chrome Web Store.
 - **Firefox:** release builds of Firefox only keep add-ons that Mozilla has signed, so the extension is
   published on addons.mozilla.org. When the repository has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
-  secrets (API keys from <https://addons.mozilla.org/developers/addon/api/key/>), the release workflow
-  submits the build and the `-sources.zip` as a new version of the listed add-on, using
+  secrets (API keys from <https://addons.mozilla.org/developers/addon/api/key/>), the final tag's
+  workflow submits the build and the `-sources.zip` as a new version of the listed add-on, using
   [`store/amo-metadata.json`](./store/amo-metadata.json). Mozilla reviews it; once approved, Firefox
   updates itself. The listing's screenshots and the Chrome listing text live in [`store/`](./store).
