@@ -43,9 +43,13 @@ export function normalizeBase(input: string): string | null {
   }
 }
 
-/** Match pattern for the browser's permission prompt. */
+/**
+ * Match pattern for the browser's permission prompt. Match patterns have no port: Firefox grants
+ * a pattern that has one but it never matches the requests, so they are blocked by CORS.
+ */
 export function originPattern(base: string): string {
-  return `${new URL(base).origin}/*`;
+  const url = new URL(base);
+  return `${url.protocol}//${url.hostname}/*`;
 }
 
 export function missingFeatures(health: Health): string[] {

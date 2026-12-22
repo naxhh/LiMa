@@ -528,3 +528,26 @@ async fn clears_a_cover_that_points_at_a_missing_file() {
         1
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_cover_file_clears_every_project_using_it() {
+    let fx = Fixture::new().await;
+    fx.write_png("benchy/cover.png", 64, [1, 2, 3]);
+    fx.write("dragon/dragon.stl", "solid");
+    let manager = fx.manager().await;
+    run_full(&fx, &manager).await;
+    // The API accepts any asset as a cover, so another project can use this one.
+    sqlx::query("UPDATE projects SET main_image_id = (SELECT id FROM assets WHERE file_path = 'cover.png')")
+        .execute(fx.db.pool())
+        .await
+        .unwrap();
+
+    fs::remove_file(fx.library().join("benchy/cover.png")).unwrap();
+    // Only benchy is scanned, so dragon's cover isn't fixed by its own scan.
+    let run = manager
+        .start_scoped(SyncMode::Incremental, SyncReason::Manual, Some(vec!["benchy".to_string()]))
+        .await
+        .unwrap();
+    assert_eq!(wait_done(fx.db.pool(), &run.id).await.stats.assets_removed, 1);
+    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NOT NULL").await, 0);
+}

@@ -4,15 +4,19 @@ use axum::{
     Router,
     extract::{DefaultBodyLimit, Request},
     http::{
-        HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_TYPE},
+        Extensions, HeaderMap, HeaderValue, StatusCode, Version,
+        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
     },
     middleware::{self, Next},
     response::Response,
     routing::{delete, get, get_service, head, options, patch, post, put},
 };
 use tower::ServiceBuilder;
-use tower_http::{catch_panic::CatchPanicLayer, services::{ServeDir, ServeFile}};
+use tower_http::{
+    catch_panic::CatchPanicLayer,
+    compression::{CompressionLayer, Predicate, predicate::SizeAbove},
+    services::{ServeDir, ServeFile},
+};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -134,24 +138,40 @@ pub fn router(state: AppState) -> Router {
             ServiceBuilder::new()
                 .layer(CatchPanicLayer::new())
         )
+        .fallback_service(get_service(ui_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
+        .layer(CompressionLayer::new().compress_when(SizeAbove::new(1024).and(is_compressible)))
+        // Added after the compression layer, so library files and thumbnails are sent as they are.
         .nest_service("/media/library", get_service(library_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
         .nest_service("/media/thumbs", get_service(thumbs_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
-        .fallback_service(get_service(ui_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))
         .layer(middleware::from_fn_with_state(state_for_auth, auth::middleware::guard))
-        .layer(middleware::from_fn(no_cache_html))
+        .layer(middleware::from_fn(cache_rules))
+}
+
+/// UI files and API JSON. Downloads stay as they are, so they keep their Content-Length.
+fn is_compressible(_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions) -> bool {
+    let text = ["text/html", "text/css", "text/javascript", "application/json"];
+    !headers.contains_key(CONTENT_DISPOSITION) && text.iter().any(|t| has_type(headers, t))
+}
+
+fn has_type(headers: &HeaderMap, mime: &str) -> bool {
+    headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with(mime))
 }
 
 /// The SPA shell must be revalidated: a cached `index.html` keeps pointing at the old
 /// hashed bundle after a rebuild, so a reload appears to do nothing (notably in Firefox).
-async fn no_cache_html(request: Request, next: Next) -> Response {
+///
+/// Vite puts a content hash in the names under `/assets`, so those never change. A missing
+/// one falls back to `index.html`: that is HTML, or a 304 without a type, and never immutable.
+async fn cache_rules(request: Request, next: Next) -> Response {
+    let hashed = request.uri().path().starts_with("/assets/");
     let mut response = next.run(request).await;
-    let html = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/html"));
-    if html {
-        response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    }
+    let rule = if has_type(response.headers(), "text/html") {
+        "no-cache"
+    } else if hashed && response.status() == StatusCode::OK {
+        "public, max-age=31536000, immutable"
+    } else {
+        return response;
+    };
+    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(rule));
     response
 }

@@ -2,9 +2,10 @@
  * Optimistic updates: change the cached data right away, send the request in the
  * background (queued per project), and roll back with an error toast if it fails.
  */
-import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import type { InfiniteData, Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { filtersByMembership } from "@/lib/search-syntax";
 import { apiErrorMessage } from "@/lib/tags";
 
 /** Fields every cached project shape has (list items, detail, collection pages). */
@@ -28,12 +29,35 @@ export type Snapshot = Array<[QueryKey, unknown]>;
 
 /** Stops in-flight refetches (so they can't overwrite the optimistic data) and copies the current data. */
 export async function takeSnapshot(qc: QueryClient, keys: QueryKey[]): Promise<Snapshot> {
+  const reloading = keys.flatMap((queryKey) => qc.getQueryCache().findAll({ queryKey, predicate: isReloading }));
   await Promise.all(keys.map((queryKey) => qc.cancelQueries({ queryKey })));
+  // Remember that they still need the refetch we just stopped.
+  for (const q of reloading) q.invalidate();
   return keys.flatMap((queryKey) => qc.getQueriesData({ queryKey }));
 }
 
 export function restoreSnapshot(qc: QueryClient, snapshot: Snapshot) {
   for (const [key, data] of snapshot) qc.setQueryData(key, data);
+}
+
+/** The query's last fetch was "load the next page", which doesn't read the loaded pages again. */
+const wasNextPage = (q: Query) => !!q.state.fetchMeta?.fetchMore;
+
+const isReloading = (q: Query) => q.state.fetchStatus !== "idle" && !wasNextPage(q);
+
+/**
+ * Whether a library list has to be fetched again after a change to stars or collections.
+ * Usually not: the cards are already patched and the change doesn't reorder them.
+ */
+function listNeedsRefetch(q: Query, startedAt: number): boolean {
+  const { query } = (q.queryKey[1] ?? {}) as { query?: string };
+  return (
+    q.state.isInvalidated || // an earlier change still needs it
+    filtersByMembership(query ?? "") ||
+    // A reload during the request may have read the old value.
+    isReloading(q) ||
+    (q.state.dataUpdatedAt > startedAt && !wasNextPage(q))
+  );
 }
 
 function isInfinitePages(d: unknown): d is InfiniteData<Page> {
@@ -66,9 +90,14 @@ export function patchProjects(
       if (d && typeof d === "object" && "id" in d) qc.setQueryData(key, fn(d) ?? d);
     }
   }
-  qc.setQueriesData<unknown>({ queryKey: ["projects"] }, (d: unknown) =>
-    isInfinitePages(d) ? { ...d, pages: d.pages.map((pg) => ({ ...pg, items: mapList(pg.items) })) } : d,
-  );
+  for (const q of qc.getQueryCache().findAll({ queryKey: ["projects"] })) {
+    const { data: d, dataUpdatedAt, isInvalidated } = q.state;
+    if (!isInfinitePages(d)) continue;
+    const pages = d.pages.map((pg) => ({ ...pg, items: mapList(pg.items) }));
+    // Patching isn't fetching: keep the list's age, and its pending refetch if it has one.
+    qc.setQueryData(q.queryKey, { ...d, pages }, { updatedAt: dataUpdatedAt });
+    if (isInvalidated) q.invalidate();
+  }
   qc.setQueriesData<unknown>({ queryKey: ["collection"] }, (d: unknown) => {
     if (!hasProjects(d)) return d;
     const projects = mapList(d.projects);
@@ -88,6 +117,7 @@ export function notifyFailure(title: string, err: unknown) {
  * snapshot `keys` → `apply(vars)` → request → on error restore + toast → refresh `invalidate`.
  * Refreshing waits until no other queued change for the same `mutationKey` is pending,
  * so a refetch can't briefly undo a later optimistic change.
+ * `membershipOnly` is for stars and collections: library lists are refetched only if they need it.
  */
 export function optimisticHandlers<TVars>(
   qc: QueryClient,
@@ -97,6 +127,7 @@ export function optimisticHandlers<TVars>(
     apply: (vars: TVars) => void;
     errorTitle: string | ((vars: TVars) => string);
     invalidate: QueryKey[];
+    membershipOnly?: boolean;
   },
 ) {
   const keys = opts.keys ?? PROJECT_CACHE_KEYS;
@@ -106,17 +137,28 @@ export function optimisticHandlers<TVars>(
     scope: { id: JSON.stringify(opts.mutationKey) },
     onMutate: async (vars: TVars) => {
       const snapshot = await takeSnapshot(qc, keys);
+      const startedAt = Date.now();
       opts.apply(vars);
-      return { snapshot };
+      return { snapshot, startedAt };
     },
     onError: (err: unknown, vars: TVars, ctx: { snapshot: Snapshot } | undefined) => {
       if (ctx) restoreSnapshot(qc, ctx.snapshot);
       notifyFailure(typeof opts.errorTitle === "function" ? opts.errorTitle(vars) : opts.errorTitle, err);
     },
-    onSettled: async () => {
+    onSettled: async (_data: unknown, err: unknown, _vars: TVars, ctx: { startedAt: number } | undefined) => {
       // This mutation still counts as pending while onSettled runs.
-      if (qc.isMutating({ mutationKey: opts.mutationKey }) > 1) return;
-      await Promise.all(opts.invalidate.map((queryKey) => qc.invalidateQueries({ queryKey })));
+      const moreQueued = qc.isMutating({ mutationKey: opts.mutationKey }) > 1;
+      const keepLists = opts.membershipOnly && !err && ctx;
+      await Promise.all(
+        opts.invalidate.map((queryKey) =>
+          qc.invalidateQueries({
+            queryKey,
+            // With more queued, only mark it: the last change does the refetch.
+            refetchType: moreQueued ? "none" : "active",
+            predicate: (q) => !keepLists || q.queryKey[0] !== "projects" || listNeedsRefetch(q, ctx.startedAt),
+          }),
+        ),
+      );
     },
   };
 }
