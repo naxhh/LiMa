@@ -60,8 +60,8 @@ pnpm zip            # and zip:firefox: store-ready archives in .output
 
 - **Chrome:** `chrome://extensions`, enable developer mode, **Load unpacked**, pick `.output/chrome-mv3`.
 - **Firefox:** `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, pick
-  `.output/firefox-mv3/manifest.json`. A permanent install needs the zip signed by Mozilla
-  (unlisted add-on).
+  `.output/firefox-mv3/manifest.json`. A permanent install needs the build signed by Mozilla: take
+  the `.xpi` from a [release](https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true).
 
 On first install the options page opens: enter your Lima address (for example
 `http://lima.local:6767`) and press **Save**.
@@ -75,7 +75,9 @@ uploads the zips as a build artifact.
 
 - **Chrome:** load the unzipped Chrome build as an unpacked extension (no store needed), or upload
   the zip to the Chrome Web Store.
-- **Firefox:** release builds of Firefox only keep add-ons that Mozilla has signed. For a private
-  install, submit the Firefox zip as an *unlisted* add-on at addons.mozilla.org (or run
-  `web-ext sign --channel=unlisted` with API keys) and install the signed `.xpi`. The
-  `-sources.zip` is what Mozilla's reviewers ask for with a built add-on.
+- **Firefox:** release builds of Firefox only keep add-ons that Mozilla has signed, so the extension is
+  published on addons.mozilla.org. When the repository has the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
+  secrets (API keys from <https://addons.mozilla.org/developers/addon/api/key/>), the release workflow
+  submits the build and the `-sources.zip` as a new version of the listed add-on, using
+  [`store/amo-metadata.json`](./store/amo-metadata.json). Mozilla reviews it; once approved, Firefox
+  updates itself. The listing's screenshots and the Chrome listing text live in [`store/`](./store).

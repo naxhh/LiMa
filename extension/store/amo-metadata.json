@@ -1,0 +1,31 @@
+{
+  "name": {
+    "en-US": "Lima Importer"
+  },
+  "summary": {
+    "en-US": "Send 3D models from Printables, MakerWorld and Thingiverse to your own Lima library in one click."
+  },
+  "description": {
+    "en-US": "Lima Importer sends 3D models from Printables, MakerWorld and Thingiverse to your own Lima server.\n\nLima is a self-hosted library for 3D printing projects (https://github.com/naxhh/LiMa). This extension is the quickest way to fill it: open a model page, click the toolbar icon, pick what you want and import. The download runs on your Lima server, so you can close the tab.\n\n• Import a model with the files and images you choose, and pick the cover image.\n• Import a whole collection, and optionally keep it in sync with the site.\n• Already have the model? The extension tells you and can update that project instead of making a copy.\n• A \"Send to Lima\" button on model pages and a \"Send link to Lima\" right-click item.\n• Optional notification when an import ends.\n\nWorks with your own sign-in. MakerWorld and Printables only give files to signed-in users, so the extension passes your login on those sites to your Lima server for the import. Nothing is sent anywhere else.\n\nRequires a running Lima server (version 0.3.0 or newer). The extension has no server of its own, collects no data and has no analytics."
+  },
+  "categories": {
+    "firefox": [
+      "download-management"
+    ]
+  },
+  "homepage": {
+    "en-US": "https://github.com/naxhh/LiMa"
+  },
+  "support_url": {
+    "en-US": "https://github.com/naxhh/LiMa/issues"
+  },
+  "privacy_policy": {
+    "en-US": "Lima Importer collects no data. It only talks to the Lima server address you enter, and to nothing else. Full policy: https://github.com/naxhh/LiMa/blob/main/extension/PRIVACY.md"
+  },
+  "is_experimental": false,
+  "requires_payment": false,
+  "version": {
+    "license": "all-rights-reserved",
+    "approval_notes": "The code is built with WXT (https://wxt.dev). Build from the attached source: `cd extension && pnpm install --frozen-lockfile && pnpm zip:firefox` (Node 22, pnpm 12). The output is .output/firefox-mv3. The extension needs a Lima server to talk to: `docker run -p 6767:6767 -v lima-library:/library -v lima-state:/state ghcr.io/naxhh/lima:latest`, then enter http://localhost:6767 in the extension's options. Importing files from Printables and MakerWorld needs a signed-in account on those sites; images-only imports do not. The cookies permission is only used to read the user's own login cookie on those two sites and send it to their own Lima server."
+  }
+}
