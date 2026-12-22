@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "body": {
+    "items": [
+      {
+        "url": "https://makerworld.com/en/models/20000",
+        "kind": "model",
+        "source": "makerworld",
+        "source_id": "20000",
+        "project": null,
+        "collection": null
+      }
+    ]
+  }
+}

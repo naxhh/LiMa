@@ -72,10 +72,41 @@ pnpm install
 pnpm dev            # Chrome, with hot reload
 pnpm dev:firefox
 pnpm typecheck
-pnpm test
+pnpm lint           # eslint
+pnpm lint:firefox   # builds the Firefox output and runs web-ext lint on it
+pnpm test           # unit and component tests (vitest, jsdom, Testing Library)
 ```
 
-`pnpm test` runs the unit tests. `./scripts/e2e-real-server.sh` (after `cargo build -p lima-server`) also
+### Tests
+
+- **Unit and component** (`pnpm test`): `src/lib/*.test.ts` test the client and the import logic;
+  `test/*.test.tsx` render the popup and options pages (and the in-page button) against a fake
+  browser and [`test/mock-lima.ts`](./test/mock-lima.ts), a stand-in Lima that answers like the
+  real one (accounts, API tokens, roles). They assert what the extension sends (URLs, bearer
+  token, login headers) and what the user sees.
+- **Fixtures** (`test/fixtures/<site>/`): the extension does not read Printables, MakerWorld or
+  Thingiverse pages. It sends the page address to Lima and Lima reads the site. So the fixtures are
+  Lima's answers for one public model per site (`lookup.json`, `preview.json`, each as
+  `{ "status", "body" }`, a refusal included), plus a stand-in `page.html` that only has to exist at
+  the model's address. They are trimmed (a few files and images, no description, the author
+  replaced) and the recorder refuses to write anything that looks like a credential. CI never
+  calls the sites.
+- **Recorder** (manual): `test/fixtures/models.json` lists the models. With a Lima that can reach
+  the internet and an API token of a member:
+
+  ```bash
+  LIMA_URL=http://localhost:6767 LIMA_TOKEN=lima_… node scripts/record-fixtures.mjs
+  git diff test/fixtures   # read it before committing
+  ```
+
+  The sites sit behind bot protection, so Lima has to be the one that fetches them. Thingiverse
+  needs `LIMA_THINGIVERSE_TOKEN` on that Lima; without it the recorded preview is the refusal, which
+  the popup test accepts as well (re-recording with a token turns it into a normal preview).
+- **Anything that needs a login** on a third-party site (the MakerWorld and Printables download
+  flows) is tried by hand in a real browser, never in CI. A PR that changes `extension/**` ticks
+  that box in its description.
+
+`./scripts/e2e-real-server.sh` (after `cargo build -p lima-server`) also
 runs the extension's own client against a real server it starts on a throwaway library: it creates users and
 API tokens and checks the 401 and 403 states, an extension origin, revoking and the server log, with no mocks.
 

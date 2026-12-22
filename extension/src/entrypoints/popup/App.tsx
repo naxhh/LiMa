@@ -112,13 +112,25 @@ export function App() {
   const [state, setState] = useState<Boot>({ kind: 'loading' });
   const [pasted, setPasted] = useState('');
 
-  const load = useCallback((pageUrl?: string) => {
-    setState({ kind: 'loading' });
-    boot(pageUrl).then(setState, (e) =>
-      setState({ kind: 'failed', base: '', url: pageUrl ?? '', error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) }),
-    );
-  }, []);
-  useEffect(() => load(), [load]);
+  const run = useCallback(
+    (pageUrl?: string) =>
+      boot(pageUrl).then(setState, (e) =>
+        setState({ kind: 'failed', base: '', url: pageUrl ?? '', error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) }),
+      ),
+    [],
+  );
+  /** Shows the spinner again, then boots: used by every "Try again" and "Preview" button. */
+  const load = useCallback(
+    (pageUrl?: string) => {
+      setState({ kind: 'loading' });
+      void run(pageUrl);
+    },
+    [run],
+  );
+  // The state starts as `loading`, so the first boot does not need to set it.
+  useEffect(() => {
+    void run();
+  }, [run]);
 
   const host = 'base' in state ? state.base : null;
   const options = () => void browser.runtime.openOptionsPage();

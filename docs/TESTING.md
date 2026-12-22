@@ -27,13 +27,20 @@ yet is marked **planned, phase Pn**.
 | UI unit and component | yes | yes | yes | exists |
 | UI visual | optional | Chromium 1440 + 390 | Chromium + Firefox at 390, 768, 1024, 1440 | exists |
 | UI flows against the real image | optional | Chromium | + Firefox and multiple widths | planned, phase P4 |
-| Extension static, unit and component | yes | yes | yes | exists (static, unit) |
+| Extension static, unit and component | yes | yes | yes | exists |
 | Extension Chromium integration | optional | yes | yes | planned, phase P5 |
 | Dependency audit | - | PRs that change a lockfile | rc blocks on it | planned, phase P6 |
 | Live canary (real Printables, MakerWorld...) | - | - | rc report-only, manual dispatch | planned, phase P6 |
 
-Firefox has no integration test: Playwright cannot load Firefox WebExtensions. The extension is
-built for Firefox in CI, and a manual Firefox check is part of the release checklist.
+Firefox has no integration test: Playwright cannot load Firefox WebExtensions (it has no supported
+way to install one into Firefox). Firefox is covered by `web-ext lint` on the Firefox build in CI,
+and a manual Firefox check of the extension is part of the [release checklist](#release-checklist).
+
+Anything that depends on user state (a login or a session on Printables, MakerWorld or Thingiverse)
+is **dev-only, never CI**: the extension reads the user's login cookies, and a CI run has none.
+Those flows are tried by hand in a real browser, and a PR that changes `extension/**` has to say so
+(its description has a checkbox for it). PR CI makes **no network calls to the third-party sites**:
+it uses the saved fixtures in `extension/test/fixtures/`.
 
 ## Backend tiers
 
@@ -81,7 +88,9 @@ pnpm test:visual          # optional, runs the visual suite in the CI Playwright
 cd extension
 pnpm install
 pnpm typecheck
-pnpm test
+pnpm lint                 # eslint
+pnpm lint:firefox         # builds the Firefox output and runs web-ext lint on it
+pnpm test                 # unit and component tests
 ```
 
 ## UI unit and component tests
@@ -115,6 +124,27 @@ and are covered somewhere else:
 The rule: a pull request that adds a component with something jsdom cannot test adds a row to this
 table and a flow that covers it. Mark a flow that does not exist yet "planned" with its phase.
 
+## Extension tests
+
+| Layer | What it covers | Where |
+|-------|----------------|-------|
+| static | `tsc`, eslint (typescript-eslint, react-hooks), `web-ext lint` on the Firefox build (a small allow-list of known harmless warnings, each with its reason, in `scripts/lint-firefox.mjs`) | `pnpm typecheck`, `pnpm lint`, `pnpm lint:firefox` |
+| unit | The Lima client, the import logic, per-address API tokens (`src/lib/*.test.ts`, `test/settings.test.ts`) | `pnpm test` |
+| component | The popup, the options page and the in-page button in jsdom with Testing Library, against a fake browser and `test/mock-lima.ts`, a stand-in Lima with accounts, API tokens and roles | `pnpm test` (`test/*.test.tsx`) |
+
+The extension does not read the third-party sites: it sends the page address to Lima and Lima reads
+the site. So the fixtures (`extension/test/fixtures/<site>/`) are Lima's answers (`lookup.json`,
+`preview.json`) for one public model per site, plus a stand-in `page.html`. They are small and
+anonymous, and the recorder (manual, never run by CI) rewrites them from a Lima that can reach the
+internet:
+
+```bash
+cd extension
+LIMA_URL=http://localhost:6767 LIMA_TOKEN=lima_… node scripts/record-fixtures.mjs
+```
+
+See [extension/README.md](../extension/README.md#tests) for what it records and scrubs.
+
 ## CI jobs
 
 CI is a handful of workflows. Each row is a job and, once the PR is open, a status check.
@@ -127,7 +157,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `ui-static` | `ci.yml` | `pnpm install --frozen-lockfile`, `pnpm exec tsc -b`, `pnpm lint` in `ui/` |
 | `ui-unit` | `ci.yml` | `pnpm test` in `ui/`: unit and component tests |
 | `docker-build` | `ci.yml` | Builds the image without pushing |
-| `build` | `extension.yml` | Extension typecheck, tests and both zips (the job is named `build`, so that is its check name) |
+| `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
 
 `publish-nightly` (in `ci.yml`) is not a check: on a push to `main` it waits for every job above,
@@ -173,3 +203,11 @@ the branch to be up to date, and forbids force pushes and deletions. The require
 `build` (the extension) and `visual`.
 
 `publish-nightly` is deliberately not required: it only runs on `main`.
+
+## Release checklist
+
+Phase P6 owns this list. The extension items so far:
+
+<!-- P6: merge the full release checklist here. P5 added only the line below. -->
+- [ ] Manual Firefox check of the extension (load the Firefox build, open a model page on each
+  site, import once): Playwright cannot automate Firefox WebExtensions.

@@ -15,6 +15,8 @@ const adminPassword = process.env.LIMA_E2E_ADMIN_PASSWORD ?? 'e2e-admin-password
 const EXTENSION_ORIGIN = 'chrome-extension://lima-e2e-extension-id';
 const realFetch = globalThis.fetch;
 
+// The body is whatever the server sent: the tests read the fields they care about.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = { status: number; json: any };
 
 /** A call the way the Lima web UI makes it: a session cookie, from Lima's own origin. */

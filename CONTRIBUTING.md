@@ -77,6 +77,12 @@ pnpm exec tsc -b
 pnpm lint
 pnpm test                              # unit and component tests (vitest); pnpm test:watch while you work
 pnpm build
+
+cd ../extension
+pnpm typecheck
+pnpm lint
+pnpm lint:firefox
+pnpm test
 ```
 
 CI runs all of this on every pull request, plus the extension, the visual tests and a Docker build.

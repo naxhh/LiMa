@@ -1,0 +1,43 @@
+{
+  "status": 200,
+  "body": {
+    "source": "makerworld",
+    "source_id": "20000",
+    "url": "https://makerworld.com/en/models/20000-ender-3-ender-5-cr10-bmg-v6-direct-extruder",
+    "name": "Ender 3 - Ender 5 - CR10 - BMG + V6 - Direct extruder",
+    "description": "",
+    "author": "maker",
+    "license": "BY-NC-SA",
+    "tags": [
+      "extruder",
+      "bmg",
+      "cr10",
+      "v6"
+    ],
+    "images": [
+      {
+        "url": "https://makerworld.bblmw.com/makerworld/model/DSM00000000020000/design/2023-09-22_887xfrc7nt2n.jpg",
+        "name": "2023-09-22_887xfrc7nt2n.jpg"
+      },
+      {
+        "url": "https://makerworld.bblmw.com/makerworld/model/DSM00000000020000/design/2023-09-22_kjmfeun6bce2.jpg",
+        "name": "2023-09-22_kjmfeun6bce2.jpg"
+      },
+      {
+        "url": "https://makerworld.bblmw.com/makerworld/model/DSM00000000020000/design/2023-09-22_1uxa7bl0gi4v.jpg",
+        "name": "2023-09-22_1uxa7bl0gi4v.jpg"
+      }
+    ],
+    "files": [
+      {
+        "id": "992180",
+        "name": "0.2mm layer, 3 walls, 20% infill.3mf",
+        "size": 4542335,
+        "kind": "model",
+        "group": "Print profiles"
+      }
+    ],
+    "login_required": true,
+    "logged_in": false
+  }
+}

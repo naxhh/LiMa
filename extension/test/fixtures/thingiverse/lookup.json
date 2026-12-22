@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "body": {
+    "items": [
+      {
+        "url": "https://www.thingiverse.com/thing:763622",
+        "kind": "model",
+        "source": "thingiverse",
+        "source_id": "763622",
+        "project": null,
+        "collection": null
+      }
+    ]
+  }
+}

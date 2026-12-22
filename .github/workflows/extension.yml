@@ -32,6 +32,9 @@ jobs:
           cache-dependency-path: extension/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm lint
+      # Builds the Firefox output and runs `web-ext lint` on it.
+      - run: pnpm lint:firefox
       - run: pnpm test
       - run: pnpm zip
       - run: pnpm zip:firefox
