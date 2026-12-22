@@ -57,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           files=$(ls .output/*.zip .output/*.xpi 2>/dev/null)
-          gh release create "${GITHUB_REF_NAME}" $files --title "Lima extension ${GITHUB_REF_NAME#extension-v}" --generate-notes
+          gh release create "${GITHUB_REF_NAME}" $files --title "Lima extension ${GITHUB_REF_NAME#extension-v}" --generate-notes --latest=false
       - name: Point Firefox's update check at this release
         if: hashFiles('extension/.output/updates.json') != ''
         env:
