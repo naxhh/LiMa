@@ -1,13 +1,16 @@
-use axum::{ Json, http::StatusCode, extract::{Path, Query, State} };
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+};
+use lima_db::queries::projects_delete::DeleteProjectError;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
-use lima_db::queries::projects_delete::DeleteProjectError;
 
 use crate::auth::{CurrentUser, Role};
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
-use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 use crate::trash::TrashError;
-
 
 #[derive(Deserialize, IntoParams)]
 pub struct DeleteProjectParams {
@@ -49,7 +52,13 @@ pub async fn project_delete(
     if !(state.trash_days > 0 && matches!(params.files.as_deref(), None | Some("delete"))) {
         user.require(Role::Admin)?;
     }
-    let not_found = || ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project not found");
+    let not_found = || {
+        ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "Project not found",
+        )
+    };
     let result = match params.files.as_deref() {
         None | Some("delete") if state.trash_days > 0 => {
             return match crate::trash::trash_project(&state, &project_id, Some(&user.id)).await {
@@ -65,16 +74,25 @@ pub async fn project_delete(
             };
         }
         None | Some("delete") => delete_project(state.db.pool(), &state.paths, &project_id).await,
-        Some("keep") => remove_project_keep_files(state.db.pool(), &project_id, &crate::backups::now()).await,
+        Some("keep") => {
+            remove_project_keep_files(state.db.pool(), &project_id, &crate::backups::now()).await
+        }
         Some(_) => {
-            return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_files_mode", "files must be delete or keep"));
+            return Err(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_files_mode",
+                "files must be delete or keep",
+            ));
         }
     };
     match result {
         Ok(_) => {
             let thumbs = state.paths.thumbnails();
             let project = project_id.clone();
-            let removed = tokio::task::spawn_blocking(move || lima_indexer::thumbnails::remove_project(&thumbs, &project)).await;
+            let removed = tokio::task::spawn_blocking(move || {
+                lima_indexer::thumbnails::remove_project(&thumbs, &project)
+            })
+            .await;
             if let Ok(Err(e)) = removed {
                 tracing::warn!("Failed to remove thumbnails of project {project_id}: {e}");
             }
@@ -92,5 +110,10 @@ pub async fn project_delete(
 }
 
 fn db_error(e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Database error occurred").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "database_error",
+        "Database error occurred",
+    )
+    .with_cause(&e.to_string())
 }

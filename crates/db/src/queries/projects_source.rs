@@ -20,7 +20,10 @@ pub async fn set_project_source(
 
 /// A project whose `source_url` matches one of the `LIKE` patterns (see
 /// `ModelRef::url_like_patterns`), if the library has one.
-pub async fn project_for_url_patterns(pool: &Pool<Sqlite>, patterns: &[String]) -> Result<Option<String>, sqlx::Error> {
+pub async fn project_for_url_patterns(
+    pool: &Pool<Sqlite>,
+    patterns: &[String],
+) -> Result<Option<String>, sqlx::Error> {
     let patterns = serde_json::to_string(patterns).unwrap_or_else(|_| "[]".into());
     sqlx::query_scalar(
         "SELECT id FROM projects WHERE source_url IS NOT NULL

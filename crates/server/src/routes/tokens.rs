@@ -38,8 +38,19 @@ pub struct TokenResponse {
 
 impl From<api_tokens::TokenRow> for TokenResponse {
     fn from(t: api_tokens::TokenRow) -> Self {
-        let expired = t.expires_at.as_deref().is_some_and(|at| at <= session::format(OffsetDateTime::now_utc()).as_str());
-        Self { id: t.id, name: t.name, hint: t.hint, created_at: t.created_at, last_used_at: t.last_used_at, expires_at: t.expires_at, expired }
+        let expired = t
+            .expires_at
+            .as_deref()
+            .is_some_and(|at| at <= session::format(OffsetDateTime::now_utc()).as_str());
+        Self {
+            id: t.id,
+            name: t.name,
+            hint: t.hint,
+            created_at: t.created_at,
+            last_used_at: t.last_used_at,
+            expires_at: t.expires_at,
+            expired,
+        }
     }
 }
 
@@ -76,10 +87,17 @@ fn not_found() -> ApiErrorResponse {
         (status = 403, description = "Made with an API token: tokens are managed from a browser session (code session_required)", body = ApiErrorBody),
     )
 )]
-pub async fn list_tokens(State(state): State<AppState>, user: CurrentUser) -> Result<Json<ListTokensResponse>, ApiErrorResponse> {
+pub async fn list_tokens(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> Result<Json<ListTokensResponse>, ApiErrorResponse> {
     user.require_session()?;
-    let rows = api_tokens::list_for_user(state.db.pool(), &user.id).await.map_err(db_error)?;
-    Ok(Json(ListTokensResponse { items: rows.into_iter().map(Into::into).collect() }))
+    let rows = api_tokens::list_for_user(state.db.pool(), &user.id)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(ListTokensResponse {
+        items: rows.into_iter().map(Into::into).collect(),
+    }))
 }
 
 #[utoipa::path(
@@ -102,24 +120,60 @@ pub async fn create_token(
     user.require_session()?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_token_name", "Give the token a name of 1 to 64 characters"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_token_name",
+            "Give the token a name of 1 to 64 characters",
+        ));
     }
     let expires_at = match body.expires_in_days {
         None => None,
-        Some(days) if (1..=EXPIRY_MAX_DAYS).contains(&days) => Some(session::format(OffsetDateTime::now_utc() + Duration::days(days))),
-        Some(_) => return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_expiry", "The expiry is 1 to 3650 days")),
+        Some(days) if (1..=EXPIRY_MAX_DAYS).contains(&days) => Some(session::format(
+            OffsetDateTime::now_utc() + Duration::days(days),
+        )),
+        Some(_) => {
+            return Err(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_expiry",
+                "The expiry is 1 to 3650 days",
+            ));
+        }
     };
 
     let plain = token::generate();
     let id = uuid::Uuid::new_v4().to_string();
     let now = now();
     let hint = token::hint(&plain);
-    let new = api_tokens::NewToken { id: &id, user_id: &user.id, name, token_hash: &token::hash(&plain), hint: &hint, now: &now, expires_at: expires_at.as_deref() };
-    if !api_tokens::create(state.db.pool(), new, token::MAX_PER_USER).await.map_err(db_error)? {
-        return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "too_many_tokens", "You have too many API tokens: revoke one first"));
+    let new = api_tokens::NewToken {
+        id: &id,
+        user_id: &user.id,
+        name,
+        token_hash: &token::hash(&plain),
+        hint: &hint,
+        now: &now,
+        expires_at: expires_at.as_deref(),
+    };
+    if !api_tokens::create(state.db.pool(), new, token::MAX_PER_USER)
+        .await
+        .map_err(db_error)?
+    {
+        return Err(ApiErrorResponse::new(
+            StatusCode::CONFLICT,
+            "too_many_tokens",
+            "You have too many API tokens: revoke one first",
+        ));
     }
-    let item = api_tokens::find(state.db.pool(), &id).await.map_err(db_error)?.ok_or_else(not_found)?;
-    Ok((StatusCode::CREATED, Json(CreateTokenResponse { token: plain, item: item.into() })))
+    let item = api_tokens::find(state.db.pool(), &id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(not_found)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateTokenResponse {
+            token: plain,
+            item: item.into(),
+        }),
+    ))
 }
 
 #[utoipa::path(
@@ -133,14 +187,23 @@ pub async fn create_token(
         (status = 404, description = "No such token, or it is someone else's and you are not an admin", body = ApiErrorBody),
     )
 )]
-pub async fn revoke_token(State(state): State<AppState>, user: CurrentUser, Path(token_id): Path<String>) -> Result<StatusCode, ApiErrorResponse> {
+pub async fn revoke_token(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(token_id): Path<String>,
+) -> Result<StatusCode, ApiErrorResponse> {
     user.require_session()?;
     let pool = state.db.pool();
-    let row = api_tokens::find(pool, &token_id).await.map_err(db_error)?.ok_or_else(not_found)?;
+    let row = api_tokens::find(pool, &token_id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(not_found)?;
     if row.user_id != user.id && user.role != Role::Admin {
         return Err(not_found());
     }
-    api_tokens::delete(pool, &token_id).await.map_err(db_error)?;
+    api_tokens::delete(pool, &token_id)
+        .await
+        .map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -155,10 +218,23 @@ pub async fn revoke_token(State(state): State<AppState>, user: CurrentUser, Path
         (status = 404, description = "No such user", body = ApiErrorBody),
     )
 )]
-pub async fn list_user_tokens(State(state): State<AppState>, admin: CurrentUser, Path(user_id): Path<String>) -> Result<Json<ListTokensResponse>, ApiErrorResponse> {
+pub async fn list_user_tokens(
+    State(state): State<AppState>,
+    admin: CurrentUser,
+    Path(user_id): Path<String>,
+) -> Result<Json<ListTokensResponse>, ApiErrorResponse> {
     admin.require_session()?;
     let pool = state.db.pool();
-    users::find_by_id(pool, &user_id).await.map_err(db_error)?.ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "user_not_found", "User not found"))?;
-    let rows = api_tokens::list_for_user(pool, &user_id).await.map_err(db_error)?;
-    Ok(Json(ListTokensResponse { items: rows.into_iter().map(Into::into).collect() }))
+    users::find_by_id(pool, &user_id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| {
+            ApiErrorResponse::new(StatusCode::NOT_FOUND, "user_not_found", "User not found")
+        })?;
+    let rows = api_tokens::list_for_user(pool, &user_id)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(ListTokensResponse {
+        items: rows.into_iter().map(Into::into).collect(),
+    }))
 }

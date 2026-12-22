@@ -1,10 +1,6 @@
-use axum::{
-    extract::State,
-    http::StatusCode,
-    Json,
-};
-use utoipa::ToSchema;
+use axum::{Json, extract::State, http::StatusCode};
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::state::AppState;
 
@@ -23,7 +19,13 @@ pub struct HealthResponse {
 /// `auth_required`: every call but `/api/health` and `/api/auth/*` needs a sign-in, so a client
 /// without a session sends an API token (`api_tokens`) as `Authorization: Bearer`. A server
 /// that lacks `auth_required` has no accounts and needs no credentials.
-const FEATURES: &[&str] = &["api_tokens", "auth_required", "bambu_token_header", "import_lookup", "printables_token_header"];
+const FEATURES: &[&str] = &[
+    "api_tokens",
+    "auth_required",
+    "bambu_token_header",
+    "import_lookup",
+    "printables_token_header",
+];
 
 #[utoipa::path(
     get,
@@ -34,10 +36,14 @@ const FEATURES: &[&str] = &["api_tokens", "auth_required", "bambu_token_header",
     )
 )]
 pub async fn health_check(
-    State(state): State<AppState>
+    State(state): State<AppState>,
 ) -> Result<Json<HealthResponse>, StatusCode> {
     match lima_db::queries::ping(state.db.pool()).await {
-        Ok(_) => Ok(Json(HealthResponse { db: true, version: env!("CARGO_PKG_VERSION"), features: FEATURES })),
+        Ok(_) => Ok(Json(HealthResponse {
+            db: true,
+            version: env!("CARGO_PKG_VERSION"),
+            features: FEATURES,
+        })),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

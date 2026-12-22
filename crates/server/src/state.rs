@@ -54,10 +54,21 @@ impl Settings {
         Self {
             trash_days: crate::trash::days_from_env(),
             collection_sync_hours: crate::collection_sync::hours_from_env(),
-            backup_keep: auto_backup.map(|a| a.keep).unwrap_or(crate::backups::DEFAULT_KEEP),
+            backup_keep: auto_backup
+                .map(|a| a.keep)
+                .unwrap_or(crate::backups::DEFAULT_KEEP),
             auto_backup,
-            thingiverse_token: std::env::var("LIMA_THINGIVERSE_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
-            watcher: !matches!(std::env::var("LIMA_WATCHER").unwrap_or_default().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"),
+            thingiverse_token: std::env::var("LIMA_THINGIVERSE_TOKEN")
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
+            watcher: !matches!(
+                std::env::var("LIMA_WATCHER")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "0" | "false" | "off" | "no"
+            ),
             upload_max_bytes: crate::uploads::max_bytes_from_env(),
         }
     }
@@ -65,7 +76,11 @@ impl Settings {
 
 impl AppState {
     /// The state for a migrated database. Starts nothing in the background.
-    pub async fn new(db: Db, paths: Paths, settings: &Settings) -> Result<Self, Box<dyn std::error::Error>> {
+    pub async fn new(
+        db: Db,
+        paths: Paths,
+        settings: &Settings,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let sync = SyncManager::new(db.pool().clone(), &paths.library, paths.thumbnails()).await?;
         Ok(Self {
             db: Arc::new(db),

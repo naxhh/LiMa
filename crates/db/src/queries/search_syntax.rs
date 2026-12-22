@@ -59,7 +59,9 @@ pub fn parse_into(input: &str, filter: &mut ProjectFilter) -> ParsedSearch {
     let mut words = Vec::new();
     for token in tokens(input) {
         let (negated, body) = match token.strip_prefix('-') {
-            Some(rest) if rest.len() > 1 && (rest.starts_with('#') || rest.contains(':')) => (true, rest),
+            Some(rest) if rest.len() > 1 && (rest.starts_with('#') || rest.contains(':')) => {
+                (true, rest)
+            }
             _ => (false, token.as_str()),
         };
         let (key, value) = if let Some(tag) = body.strip_prefix('#') {
@@ -80,21 +82,50 @@ pub fn parse_into(input: &str, filter: &mut ProjectFilter) -> ParsedSearch {
             ("tag" | "tags", true) => filter.not_tag_names.push(value),
             ("in" | "collection" | "col", false) => filter.collections.push(value),
             ("in" | "collection" | "col", true) => filter.not_collections.push(value),
-            ("is", n) if matches!(value.as_str(), "fav" | "favs" | "favourite" | "favorite" | "favourites" | "favorites" | "starred") => {
+            ("is", n)
+                if matches!(
+                    value.as_str(),
+                    "fav"
+                        | "favs"
+                        | "favourite"
+                        | "favorite"
+                        | "favourites"
+                        | "favorites"
+                        | "starred"
+                ) =>
+            {
                 filter.favourite = Some(!n)
             }
             ("format" | "ext", false) => {
                 let f = value.trim_start_matches('.').to_ascii_uppercase();
-                if !f.is_empty() && f.len() <= 10 && f.chars().all(|c| c.is_ascii_alphanumeric()) && !filter.formats.contains(&f) {
+                if !f.is_empty()
+                    && f.len() <= 10
+                    && f.chars().all(|c| c.is_ascii_alphanumeric())
+                    && !filter.formats.contains(&f)
+                {
                     filter.formats.push(f);
                 }
             }
             // `type:` picks what the palette searches; the project search returns projects regardless.
-            ("type", _) if matches!(value.as_str(), "project" | "projects" | "tag" | "tags" | "collection" | "collections") => {}
-            ("has", n) if matches!(value.as_str(), "image" | "images" | "picture" | "pictures" | "photo" | "photos" | "cover") => {
+            ("type", _)
+                if matches!(
+                    value.as_str(),
+                    "project" | "projects" | "tag" | "tags" | "collection" | "collections"
+                ) => {}
+            ("has", n)
+                if matches!(
+                    value.as_str(),
+                    "image" | "images" | "picture" | "pictures" | "photo" | "photos" | "cover"
+                ) =>
+            {
                 filter.has_image = Some(!n)
             }
-            ("no", false) if matches!(value.as_str(), "image" | "images" | "picture" | "pictures" | "photo" | "photos" | "cover") => {
+            ("no", false)
+                if matches!(
+                    value.as_str(),
+                    "image" | "images" | "picture" | "pictures" | "photo" | "photos" | "cover"
+                ) =>
+            {
                 filter.has_image = Some(false)
             }
             ("from" | "source", false) => filter.sources.push(source_host(&value)),
@@ -104,7 +135,9 @@ pub fn parse_into(input: &str, filter: &mut ProjectFilter) -> ParsedSearch {
             _ => words.push(token.clone()),
         }
     }
-    ParsedSearch { text: words.join(" ") }
+    ParsedSearch {
+        text: words.join(" "),
+    }
 }
 
 #[cfg(test)]
@@ -119,7 +152,9 @@ mod tests {
 
     #[test]
     fn reads_filters_and_leaves_words() {
-        let (text, f) = parse(r##"dragon #PLA -#gift in:"Living Room" -in:garage is:fav format:.stl file:Benchy from:printables by:Prusa has:image"##);
+        let (text, f) = parse(
+            r##"dragon #PLA -#gift in:"Living Room" -in:garage is:fav format:.stl file:Benchy from:printables by:Prusa has:image"##,
+        );
         assert_eq!(text, "dragon");
         assert_eq!(f.tag_names, vec!["pla"]);
         assert_eq!(f.not_tag_names, vec!["gift"]);
@@ -135,11 +170,16 @@ mod tests {
 
     #[test]
     fn negations_and_plain_words() {
-        let (text, f) = parse(r##"-is:fav no:image #"silk pla" print-in-place -dash https://x.y/z wat:ever #"##);
+        let (text, f) = parse(
+            r##"-is:fav no:image #"silk pla" print-in-place -dash https://x.y/z wat:ever #"##,
+        );
         assert_eq!(f.favourite, Some(false));
         assert_eq!(f.has_image, Some(false));
         assert_eq!(f.tag_names, vec!["silk pla"]);
-        assert_eq!(text, "print-in-place -dash https://x.y/z wat:ever #", "unknown keys and dashes stay words");
+        assert_eq!(
+            text, "print-in-place -dash https://x.y/z wat:ever #",
+            "unknown keys and dashes stay words"
+        );
     }
 
     #[test]

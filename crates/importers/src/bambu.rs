@@ -50,25 +50,42 @@ struct LoginResponse {
 }
 
 fn upstream(message: impl Into<String>) -> AuthError {
-    AuthError::Other(ImportError::Upstream { site: "bambu", message: message.into() })
+    AuthError::Other(ImportError::Upstream {
+        site: "bambu",
+        message: message.into(),
+    })
 }
 
 fn http(e: reqwest::Error) -> AuthError {
     AuthError::Other(ImportError::Http(e))
 }
 
-async fn post_login(client: &reqwest::Client, body: serde_json::Value) -> std::result::Result<(reqwest::StatusCode, LoginResponse), AuthError> {
+async fn post_login(
+    client: &reqwest::Client,
+    body: serde_json::Value,
+) -> std::result::Result<(reqwest::StatusCode, LoginResponse), AuthError> {
     let res = client.post(LOGIN).json(&body).send().await.map_err(http)?;
     let status = res.status();
     let text = res.text().await.map_err(http)?;
     let parsed: LoginResponse = serde_json::from_str(&text).unwrap_or_default();
-    tracing::debug!("Bambu login answered {status} (loginType={:?})", parsed.login_type);
+    tracing::debug!(
+        "Bambu login answered {status} (loginType={:?})",
+        parsed.login_type
+    );
     Ok((status, parsed))
 }
 
 /// Starts a password login.
-pub async fn login(client: &reqwest::Client, account: &str, password: &str) -> std::result::Result<LoginOutcome, AuthError> {
-    let (status, res) = post_login(client, json!({ "account": account, "password": password, "apiError": "" })).await?;
+pub async fn login(
+    client: &reqwest::Client,
+    account: &str,
+    password: &str,
+) -> std::result::Result<LoginOutcome, AuthError> {
+    let (status, res) = post_login(
+        client,
+        json!({ "account": account, "password": password, "apiError": "" }),
+    )
+    .await?;
     if !res.access_token.is_empty() {
         return Ok(LoginOutcome::Token(res.access_token));
     }
@@ -77,14 +94,23 @@ pub async fn login(client: &reqwest::Client, account: &str, password: &str) -> s
             send_email_code(client, account).await?;
             Ok(LoginOutcome::CodeSent)
         }
-        "tfa" if !res.tfa_key.is_empty() => Ok(LoginOutcome::TfaRequired { tfa_key: res.tfa_key }),
+        "tfa" if !res.tfa_key.is_empty() => Ok(LoginOutcome::TfaRequired {
+            tfa_key: res.tfa_key,
+        }),
         _ if status.is_client_error() => Err(AuthError::BadCredentials),
-        _ => Err(upstream(format!("{status}: {}", res.error.unwrap_or_else(|| "unexpected login answer".into())))),
+        _ => Err(upstream(format!(
+            "{status}: {}",
+            res.error
+                .unwrap_or_else(|| "unexpected login answer".into())
+        ))),
     }
 }
 
 /// Asks Bambu to email a login code.
-pub async fn send_email_code(client: &reqwest::Client, email: &str) -> std::result::Result<(), AuthError> {
+pub async fn send_email_code(
+    client: &reqwest::Client,
+    email: &str,
+) -> std::result::Result<(), AuthError> {
     let res = client
         .post(EMAIL_CODE)
         .json(&json!({ "email": email, "type": "codeLogin" }))
@@ -93,14 +119,22 @@ pub async fn send_email_code(client: &reqwest::Client, email: &str) -> std::resu
         .map_err(http)?;
     if !res.status().is_success() {
         let status = res.status();
-        return Err(upstream(format!("could not send the login code ({status}): {}", res.text().await.unwrap_or_default())));
+        return Err(upstream(format!(
+            "could not send the login code ({status}): {}",
+            res.text().await.unwrap_or_default()
+        )));
     }
     Ok(())
 }
 
 /// Finishes a login with the emailed code.
-pub async fn login_with_code(client: &reqwest::Client, account: &str, code: &str) -> std::result::Result<String, AuthError> {
-    let (status, res) = post_login(client, json!({ "account": account, "code": code.trim() })).await?;
+pub async fn login_with_code(
+    client: &reqwest::Client,
+    account: &str,
+    code: &str,
+) -> std::result::Result<String, AuthError> {
+    let (status, res) =
+        post_login(client, json!({ "account": account, "code": code.trim() })).await?;
     if !res.access_token.is_empty() {
         return Ok(res.access_token);
     }
@@ -110,15 +144,23 @@ pub async fn login_with_code(client: &reqwest::Client, account: &str, code: &str
             Err(AuthError::CodeExpired)
         }
         (400, Some(2)) => Err(AuthError::CodeIncorrect),
-        _ => Err(upstream(format!("{status}: {}", res.error.unwrap_or_else(|| "login failed".into())))),
+        _ => Err(upstream(format!(
+            "{status}: {}",
+            res.error.unwrap_or_else(|| "login failed".into())
+        ))),
     }
 }
 
 /// Finishes a login with an authenticator-app code. This goes through the
 /// bambulab.com website, which wants a CSRF cookie and returns the token as a cookie.
-pub async fn login_with_tfa(client: &reqwest::Client, tfa_key: &str, code: &str) -> std::result::Result<String, AuthError> {
+pub async fn login_with_tfa(
+    client: &reqwest::Client,
+    tfa_key: &str,
+    code: &str,
+) -> std::result::Result<String, AuthError> {
     let csrf_res = client.get(CSRF).send().await.map_err(http)?;
-    let csrf = cookie_value(csrf_res.headers(), "bbl_csrf_token").ok_or_else(|| upstream("could not get a CSRF token from bambulab.com"))?;
+    let csrf = cookie_value(csrf_res.headers(), "bbl_csrf_token")
+        .ok_or_else(|| upstream("could not get a CSRF token from bambulab.com"))?;
 
     let res = client
         .post(TFA_LOGIN)
@@ -154,11 +196,19 @@ fn cookie_value(headers: &reqwest::header::HeaderMap, name: &str) -> Option<Stri
 /// Checks the token against an endpoint that needs a login.
 /// `Ok(false)` when Bambu rejects it.
 pub async fn verify_token(client: &reqwest::Client, token: &str) -> Result<bool> {
-    let res = client.get(MY_PROFILE).bearer_auth(token).header("accept", "application/json").send().await?;
+    let res = client
+        .get(MY_PROFILE)
+        .bearer_auth(token)
+        .header("accept", "application/json")
+        .send()
+        .await?;
     match res.status().as_u16() {
         200..=299 => Ok(true),
         401 | 403 => Ok(false),
-        s => Err(ImportError::Upstream { site: "bambu", message: format!("token check answered {s}") }),
+        s => Err(ImportError::Upstream {
+            site: "bambu",
+            message: format!("token check answered {s}"),
+        }),
     }
 }
 
@@ -178,8 +228,12 @@ mod tests {
 
     #[test]
     fn reads_jwt_expiry() {
-        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"username":"u_1","exp":1795000000}"#);
-        assert_eq!(token_expiry(&format!("eyJhbGciOiJIUzI1NiJ9.{payload}.sig")), Some(1795000000));
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(br#"{"username":"u_1","exp":1795000000}"#);
+        assert_eq!(
+            token_expiry(&format!("eyJhbGciOiJIUzI1NiJ9.{payload}.sig")),
+            Some(1795000000)
+        );
         assert_eq!(token_expiry("opaque-token"), None);
         assert_eq!(token_expiry("a.!!!.c"), None);
     }
@@ -187,8 +241,14 @@ mod tests {
     #[test]
     fn reads_set_cookie() {
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.append(reqwest::header::SET_COOKIE, "other=1; Path=/".parse().unwrap());
-        headers.append(reqwest::header::SET_COOKIE, "token=abc.def; Path=/; HttpOnly".parse().unwrap());
+        headers.append(
+            reqwest::header::SET_COOKIE,
+            "other=1; Path=/".parse().unwrap(),
+        );
+        headers.append(
+            reqwest::header::SET_COOKIE,
+            "token=abc.def; Path=/; HttpOnly".parse().unwrap(),
+        );
         assert_eq!(cookie_value(&headers, "token").as_deref(), Some("abc.def"));
         assert_eq!(cookie_value(&headers, "missing"), None);
     }

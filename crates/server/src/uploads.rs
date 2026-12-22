@@ -61,12 +61,17 @@ impl UploadFiles {
             return None;
         }
         let dir = paths.uploads();
-        Some(Self { info: dir.join(format!("{id}.json")), part: dir.join(format!("{id}.part")) })
+        Some(Self {
+            info: dir.join(format!("{id}.json")),
+            part: dir.join(format!("{id}.part")),
+        })
     }
 
     pub async fn read(&self) -> std::io::Result<Option<UploadInfo>> {
         match fs::read(&self.info).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| Error::other(e.to_string())),
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| Error::other(e.to_string())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
@@ -109,7 +114,9 @@ pub async fn create(
         bundle_id,
         filename,
         mtime,
-        created_at: OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default(),
+        created_at: OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default(),
     };
     files.save(&info).await?;
     Ok((id, files, info))

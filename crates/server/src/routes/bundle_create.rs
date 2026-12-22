@@ -1,9 +1,13 @@
-use axum::{Json, extract::{Multipart, State}, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Multipart, State},
+    http::StatusCode,
+};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
-use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 
 #[derive(Serialize, ToSchema)]
 pub struct CreateBundleResponse {
@@ -25,10 +29,19 @@ pub struct NewBundleResponse {
         (status = 500, description = "Failed creating the bundle folder", body = ApiErrorBody),
     )
 )]
-pub async fn create_empty_bundle(State(state): State<AppState>) -> Result<(StatusCode, Json<NewBundleResponse>), ApiErrorResponse> {
-    let id = crate::bundles::NewBundle::create_empty(&state.paths).await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "dir_creation_failed", "Failed to create bundle directory").with_cause(&e.to_string())
-    })?;
+pub async fn create_empty_bundle(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<NewBundleResponse>), ApiErrorResponse> {
+    let id = crate::bundles::NewBundle::create_empty(&state.paths)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "dir_creation_failed",
+                "Failed to create bundle directory",
+            )
+            .with_cause(&e.to_string())
+        })?;
     Ok((StatusCode::CREATED, Json(NewBundleResponse { id })))
 }
 
@@ -49,18 +62,34 @@ pub async fn create_bundle(
     State(state): State<AppState>,
     mut multipart: Multipart,
 ) -> Result<(StatusCode, Json<CreateBundleResponse>), ApiErrorResponse> {
-    let mut bundle = crate::bundles::NewBundle::create(&state.paths).await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "dir_creation_failed", "Failed to create bundle directory").with_cause(&e.to_string())
-    })?;
+    let mut bundle = crate::bundles::NewBundle::create(&state.paths)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "dir_creation_failed",
+                "Failed to create bundle directory",
+            )
+            .with_cause(&e.to_string())
+        })?;
     // Optional `mtime` field (ms since the epoch) right before a file: its original date.
     let mut next_mtime: Option<u64> = None;
 
     while let Some(mut field) = multipart.next_field().await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_multipart", "Invalid multipart data").with_cause(&e.to_string())
+        ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_multipart",
+            "Invalid multipart data",
+        )
+        .with_cause(&e.to_string())
     })? {
         let field_name = field.name().unwrap_or("").to_string();
         if field_name == "mtime" {
-            next_mtime = field.text().await.ok().and_then(|t| t.trim().parse::<u64>().ok());
+            next_mtime = field
+                .text()
+                .await
+                .ok()
+                .and_then(|t| t.trim().parse::<u64>().ok());
             continue;
         }
         let mtime = next_mtime.take();
@@ -68,7 +97,9 @@ pub async fn create_bundle(
             continue;
         }
         let raw_name = field.file_name().unwrap_or("").to_string();
-        let Some(mut writer) = bundle.start_file(&raw_name).await else { continue };
+        let Some(mut writer) = bundle.start_file(&raw_name).await else {
+            continue;
+        };
         let result = loop {
             match field.chunk().await {
                 Ok(Some(chunk)) => {
@@ -84,8 +115,24 @@ pub async fn create_bundle(
     }
 
     match bundle.finish().await {
-        Ok(Some((id, files, failed_files))) => Ok((StatusCode::CREATED, Json(CreateBundleResponse { id, files, failed_files }))),
-        Ok(None) => Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "no_valid_files", "No valid files were uploaded in the bundle")),
-        Err(e) => Err(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "meta_creation_failed", "Failed creating the bundle meta file").with_cause(&e.to_string())),
+        Ok(Some((id, files, failed_files))) => Ok((
+            StatusCode::CREATED,
+            Json(CreateBundleResponse {
+                id,
+                files,
+                failed_files,
+            }),
+        )),
+        Ok(None) => Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "no_valid_files",
+            "No valid files were uploaded in the bundle",
+        )),
+        Err(e) => Err(ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "meta_creation_failed",
+            "Failed creating the bundle meta file",
+        )
+        .with_cause(&e.to_string())),
     }
 }

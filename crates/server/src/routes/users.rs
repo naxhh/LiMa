@@ -87,7 +87,9 @@ pub struct RevokeSessionsResponse {
 /// The username as stored (trimmed, lowercase), or why it isn't allowed.
 fn valid_username(raw: &str) -> Result<String, ApiErrorResponse> {
     let name = raw.trim().to_lowercase();
-    let ok_chars = name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    let ok_chars = name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
     if !(USERNAME_MIN..=USERNAME_MAX).contains(&name.chars().count()) || !ok_chars {
         return Err(ApiErrorResponse::new(
             StatusCode::BAD_REQUEST,
@@ -111,9 +113,15 @@ fn not_found() -> ApiErrorResponse {
         (status = 403, description = "Admins only", body = ApiErrorBody),
     )
 )]
-pub async fn list_users(State(state): State<AppState>) -> Result<Json<ListUsersResponse>, ApiErrorResponse> {
-    let rows = users::list(state.db.pool(), &now()).await.map_err(db_error)?;
-    Ok(Json(ListUsersResponse { items: rows.into_iter().map(Into::into).collect() }))
+pub async fn list_users(
+    State(state): State<AppState>,
+) -> Result<Json<ListUsersResponse>, ApiErrorResponse> {
+    let rows = users::list(state.db.pool(), &now())
+        .await
+        .map_err(db_error)?;
+    Ok(Json(ListUsersResponse {
+        items: rows.into_iter().map(Into::into).collect(),
+    }))
 }
 
 #[utoipa::path(
@@ -128,18 +136,39 @@ pub async fn list_users(State(state): State<AppState>) -> Result<Json<ListUsersR
         (status = 409, description = "The username is taken (code username_taken)", body = ApiErrorBody),
     )
 )]
-pub async fn create_user(State(state): State<AppState>, Json(body): Json<CreateUserRequest>) -> Result<(StatusCode, Json<CreateUserResponse>), ApiErrorResponse> {
+pub async fn create_user(
+    State(state): State<AppState>,
+    Json(body): Json<CreateUserRequest>,
+) -> Result<(StatusCode, Json<CreateUserResponse>), ApiErrorResponse> {
     let pool = state.db.pool();
     let username = valid_username(&body.username)?;
     let temporary_password = password::generate();
-    let hash = password::hash_async(temporary_password.clone()).await.map_err(db_error)?;
+    let hash = password::hash_async(temporary_password.clone())
+        .await
+        .map_err(db_error)?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = now();
-    if !users::create(pool, &id, &username, body.role.as_str(), &hash, &now).await.map_err(db_error)? {
-        return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "username_taken", "That username is already taken"));
+    if !users::create(pool, &id, &username, body.role.as_str(), &hash, &now)
+        .await
+        .map_err(db_error)?
+    {
+        return Err(ApiErrorResponse::new(
+            StatusCode::CONFLICT,
+            "username_taken",
+            "That username is already taken",
+        ));
     }
-    let user = users::summary(pool, &id, &now).await.map_err(db_error)?.ok_or_else(not_found)?;
-    Ok((StatusCode::CREATED, Json(CreateUserResponse { user: user.into(), temporary_password })))
+    let user = users::summary(pool, &id, &now)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(not_found)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateUserResponse {
+            user: user.into(),
+            temporary_password,
+        }),
+    ))
 }
 
 #[utoipa::path(
@@ -162,7 +191,10 @@ pub async fn update_user(
     Json(body): Json<UpdateUserRequest>,
 ) -> Result<Json<UserSummaryResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
-    let row = users::find_by_id(pool, &user_id).await.map_err(db_error)?.ok_or_else(not_found)?;
+    let row = users::find_by_id(pool, &user_id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(not_found)?;
     let role = body.role.unwrap_or_else(|| Role::from_db(&row.role));
     let disabled = body.disabled.unwrap_or(row.disabled);
     if user_id == admin.id && (disabled || role != Role::Admin) {
@@ -172,14 +204,24 @@ pub async fn update_user(
             "You can't disable or demote yourself; ask another admin",
         ));
     }
-    match users::set_role_and_disabled(pool, &user_id, role.as_str(), disabled, &now()).await.map_err(db_error)? {
+    match users::set_role_and_disabled(pool, &user_id, role.as_str(), disabled, &now())
+        .await
+        .map_err(db_error)?
+    {
         users::Updated::Done => {}
         users::Updated::LastAdmin => {
-            return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "last_admin", "There must be at least one active admin"));
+            return Err(ApiErrorResponse::new(
+                StatusCode::CONFLICT,
+                "last_admin",
+                "There must be at least one active admin",
+            ));
         }
         users::Updated::NotFound => return Err(not_found()),
     }
-    let user = users::summary(pool, &user_id, &now()).await.map_err(db_error)?.ok_or_else(not_found)?;
+    let user = users::summary(pool, &user_id, &now())
+        .await
+        .map_err(db_error)?
+        .ok_or_else(not_found)?;
     Ok(Json(user.into()))
 }
 
@@ -194,11 +236,20 @@ pub async fn update_user(
         (status = 404, description = "No such user", body = ApiErrorBody),
     )
 )]
-pub async fn revoke_sessions(State(state): State<AppState>, admin: CurrentUser, Path(user_id): Path<String>) -> Result<Json<RevokeSessionsResponse>, ApiErrorResponse> {
+pub async fn revoke_sessions(
+    State(state): State<AppState>,
+    admin: CurrentUser,
+    Path(user_id): Path<String>,
+) -> Result<Json<RevokeSessionsResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
-    users::find_by_id(pool, &user_id).await.map_err(db_error)?.ok_or_else(not_found)?;
+    users::find_by_id(pool, &user_id)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(not_found)?;
     let keep = (user_id == admin.id).then_some(admin.session_id.as_str());
-    let revoked = sessions::delete_for_user(pool, &user_id, keep).await.map_err(db_error)?;
+    let revoked = sessions::delete_for_user(pool, &user_id, keep)
+        .await
+        .map_err(db_error)?;
     Ok(Json(RevokeSessionsResponse { revoked }))
 }
 
@@ -211,7 +262,16 @@ mod tests {
         assert_eq!(valid_username("  Ana.Lopez_1 ").unwrap(), "ana.lopez_1");
         assert!(valid_username("abc").is_ok());
         assert!(valid_username(&"a".repeat(32)).is_ok());
-        for bad in ["ab", "", &"a".repeat(33), "has space", "ñandú", "a/b", "a@b", "ab\n"] {
+        for bad in [
+            "ab",
+            "",
+            &"a".repeat(33),
+            "has space",
+            "ñandú",
+            "a/b",
+            "a@b",
+            "ab\n",
+        ] {
             assert!(valid_username(bad).is_err(), "{bad:?}");
         }
     }

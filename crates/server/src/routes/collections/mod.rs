@@ -64,17 +64,25 @@ impl Collection {
     pub(crate) fn from_row(row: CollectionRow, covers: Vec<CoverImage>, viewer: &Viewer) -> Self {
         Self {
             can_edit: row.editable_by(viewer),
-            visibility: if row.visibility == lima_db::queries::collections::PRIVATE { Visibility::Private } else { Visibility::Shared },
+            visibility: if row.visibility == lima_db::queries::collections::PRIVATE {
+                Visibility::Private
+            } else {
+                Visibility::Shared
+            },
             id: row.id,
             name: row.name,
             description: row.description,
-            is_favourites: row.system_key.as_deref() == Some(lima_db::queries::collections::FAVOURITES_KEY),
+            is_favourites: row.system_key.as_deref()
+                == Some(lima_db::queries::collections::FAVOURITES_KEY),
             owner_id: row.owner_id,
             owner: row.owner,
             project_count: row.project_count,
             covers: covers
                 .into_iter()
-                .map(|c| CollectionCover { project_id: c.project_id, asset_id: c.asset_id })
+                .map(|c| CollectionCover {
+                    project_id: c.project_id,
+                    asset_id: c.asset_id,
+                })
                 .collect(),
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -89,15 +97,28 @@ pub(crate) fn now() -> String {
 }
 
 pub(crate) fn db_error(e: impl ToString) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 pub(crate) fn not_found() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::NOT_FOUND, "collection_not_found", "Collection not found")
+    ApiErrorResponse::new(
+        StatusCode::NOT_FOUND,
+        "collection_not_found",
+        "Collection not found",
+    )
 }
 
 pub(crate) fn invalid_name() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_collection_name", "Collection name must be 1 to 100 characters")
+    ApiErrorResponse::new(
+        StatusCode::BAD_REQUEST,
+        "invalid_collection_name",
+        "Collection name must be 1 to 100 characters",
+    )
 }
 
 pub(crate) fn invalid_description() -> ApiErrorResponse {
@@ -117,16 +138,28 @@ pub(crate) fn protected() -> ApiErrorResponse {
 }
 
 pub(crate) fn name_taken(existing_id: &str) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::CONFLICT, "collection_name_taken", "A collection with that name already exists")
-        .with_details(serde_json::json!({ "collection_id": existing_id }))
+    ApiErrorResponse::new(
+        StatusCode::CONFLICT,
+        "collection_name_taken",
+        "A collection with that name already exists",
+    )
+    .with_details(serde_json::json!({ "collection_id": existing_id }))
 }
 
 pub(crate) fn forbidden() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::FORBIDDEN, "collection_forbidden", "Only the owner or an admin can change this collection")
+    ApiErrorResponse::new(
+        StatusCode::FORBIDDEN,
+        "collection_forbidden",
+        "Only the owner or an admin can change this collection",
+    )
 }
 
 /// A collection the viewer can see, or 404: one they can't see doesn't exist for them.
-pub(crate) async fn visible(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id: &str) -> Result<CollectionRow, ApiErrorResponse> {
+pub(crate) async fn visible(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    viewer: &Viewer,
+    id: &str,
+) -> Result<CollectionRow, ApiErrorResponse> {
     lima_db::queries::collections::get_collection(pool, id)
         .await
         .map_err(db_error)?
@@ -135,17 +168,33 @@ pub(crate) async fn visible(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id
 }
 
 /// A collection the viewer can change: 404 when they can't see it, 403 when they can only look.
-pub(crate) async fn editable(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id: &str) -> Result<CollectionRow, ApiErrorResponse> {
+pub(crate) async fn editable(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    viewer: &Viewer,
+    id: &str,
+) -> Result<CollectionRow, ApiErrorResponse> {
     let row = visible(pool, viewer, id).await?;
-    if row.editable_by(viewer) { Ok(row) } else { Err(forbidden()) }
+    if row.editable_by(viewer) {
+        Ok(row)
+    } else {
+        Err(forbidden())
+    }
 }
 
 /// Loads one collection with its covers, or 404.
-pub(crate) async fn load(pool: &sqlx::Pool<sqlx::Sqlite>, viewer: &Viewer, id: &str) -> Result<Collection, ApiErrorResponse> {
+pub(crate) async fn load(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    viewer: &Viewer,
+    id: &str,
+) -> Result<Collection, ApiErrorResponse> {
     let row = visible(pool, viewer, id).await?;
-    let mut covers = lima_db::queries::collections::cover_images(pool, std::slice::from_ref(&row.id), COVERS_PER_COLLECTION)
-        .await
-        .map_err(db_error)?;
+    let mut covers = lima_db::queries::collections::cover_images(
+        pool,
+        std::slice::from_ref(&row.id),
+        COVERS_PER_COLLECTION,
+    )
+    .await
+    .map_err(db_error)?;
     let c = covers.remove(&row.id).unwrap_or_default();
     Ok(Collection::from_row(row, c, viewer))
 }

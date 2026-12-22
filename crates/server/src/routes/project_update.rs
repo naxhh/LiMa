@@ -1,8 +1,12 @@
-use axum::{extract::{Path, State}, http::StatusCode, Json};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
-use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
 pub struct PatchProjectRequest {
@@ -37,7 +41,11 @@ pub async fn project_update(
         && payload.main_image_id.is_none()
         && payload.tags.is_none()
     {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "missing_fields", "At least one field must be provided for update."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "missing_fields",
+            "At least one field must be provided for update.",
+        ));
     }
 
     let mut tx = app_state.db.pool().begin().await.map_err(|e| {
@@ -45,7 +53,8 @@ pub async fn project_update(
             StatusCode::SERVICE_UNAVAILABLE,
             "database_error",
             "Failed to start database transaction",
-        ).with_cause(&e.to_string())
+        )
+        .with_cause(&e.to_string())
     })?;
 
     let now = OffsetDateTime::now_utc().format(&Rfc3339).map_err(|e| {
@@ -53,7 +62,8 @@ pub async fn project_update(
             StatusCode::INTERNAL_SERVER_ERROR,
             "time_format_error",
             "Failed to format current time: {}",
-        ).with_cause(&e.to_string())
+        )
+        .with_cause(&e.to_string())
     })?;
 
     // Checked up front: an update that changes nothing still succeeds, a missing project doesn't.
@@ -61,9 +71,20 @@ pub async fn project_update(
         .bind(&project_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Failed to load project").with_cause(&e.to_string()))?;
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "database_error",
+                "Failed to load project",
+            )
+            .with_cause(&e.to_string())
+        })?;
     if exists.is_none() {
-        return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project not found"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "Project not found",
+        ));
     }
 
     if payload.name.is_some() || payload.description.is_some() || payload.main_image_id.is_some() {
@@ -81,7 +102,8 @@ pub async fn project_update(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "database_error",
                 "Failed to update project",
-            ).with_cause(&e.to_string())
+            )
+            .with_cause(&e.to_string())
         })?;
     }
 
@@ -91,29 +113,43 @@ pub async fn project_update(
             .map(|t| lima_domain::models::tag::normalize_tag_name(t))
             .collect::<Option<Vec<String>>>()
             .ok_or_else(|| {
-                ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_tag_name", "Tag names must be 1 to 64 characters")
+                ApiErrorResponse::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_tag_name",
+                    "Tag names must be 1 to 64 characters",
+                )
             })?;
 
-        let tag_ids = lima_db::queries::tags::ensure_tags(&mut tx, &tags, &now).await.map_err(|e| {
-            ApiErrorResponse::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "database_error",
-                "Failed to ensure tags exist",
-            ).with_cause(&e.to_string())
-        })?;
-        
-        lima_db::queries::tags::set_project_tags(&mut tx, &project_id, &tag_ids).await.map_err(|e| {
-            ApiErrorResponse::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "database_error",
-                "Failed to set project tags",
-            ).with_cause(&e.to_string())
-        })?;
+        let tag_ids = lima_db::queries::tags::ensure_tags(&mut tx, &tags, &now)
+            .await
+            .map_err(|e| {
+                ApiErrorResponse::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "database_error",
+                    "Failed to ensure tags exist",
+                )
+                .with_cause(&e.to_string())
+            })?;
+
+        lima_db::queries::tags::set_project_tags(&mut tx, &project_id, &tag_ids)
+            .await
+            .map_err(|e| {
+                ApiErrorResponse::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "database_error",
+                    "Failed to set project tags",
+                )
+                .with_cause(&e.to_string())
+            })?;
     }
 
     tx.commit().await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Failed to save project")
-            .with_cause(&e.to_string())
+        ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "Failed to save project",
+        )
+        .with_cause(&e.to_string())
     })?;
 
     Ok(StatusCode::OK)

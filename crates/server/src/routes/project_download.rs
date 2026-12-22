@@ -23,8 +23,8 @@ const PIPE_BUFFER: usize = 256 * 1024;
 
 /// Extensions that are already compressed; storing them avoids wasting CPU.
 const STORED_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "zip", "7z", "rar", "gz", "xz", "zst", "3mf", "mp4", "mov",
-    "webm", "pdf",
+    "jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "zip", "7z", "rar", "gz", "xz", "zst",
+    "3mf", "mp4", "mov", "webm", "pdf",
 ];
 
 #[utoipa::path(
@@ -43,28 +43,50 @@ pub async fn project_download(
     Path(project_id): Path<String>,
 ) -> Result<Response, ApiErrorResponse> {
     let pool = state.db.pool();
-    let project = lima_db::queries::projects_detail::get_project(pool, &project_id).await.map_err(|e| match e {
-        GetProjectError::NotFound => {
-            ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project not found")
-        }
-        GetProjectError::Db(e) => {
-            ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
-        }
-    })?;
-    let assets = lima_db::queries::projects_detail::get_project_assets(pool, &project_id).await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
-    })?;
+    let project = lima_db::queries::projects_detail::get_project(pool, &project_id)
+        .await
+        .map_err(|e| match e {
+            GetProjectError::NotFound => ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "project_not_found",
+                "Project not found",
+            ),
+            GetProjectError::Db(e) => ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "Database failure",
+            )
+            .with_cause(&e.to_string()),
+        })?;
+    let assets = lima_db::queries::projects_detail::get_project_assets(pool, &project_id)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "Database failure",
+            )
+            .with_cause(&e.to_string())
+        })?;
 
     let root = state.paths.project_dir(&project.folder_path);
     let entries: Vec<(String, PathBuf, u64)> = assets
         .into_iter()
         .filter_map(|a| {
             let rel = safe_relative(&a.file_path)?;
-            Some((rel.to_string_lossy().replace('\\', "/"), root.join(&rel), a.size_bytes.max(0) as u64))
+            Some((
+                rel.to_string_lossy().replace('\\', "/"),
+                root.join(&rel),
+                a.size_bytes.max(0) as u64,
+            ))
         })
         .collect();
 
-    Ok(stream_zip(entries, archive_name(&project.folder_path), project.folder_path.clone()))
+    Ok(stream_zip(
+        entries,
+        archive_name(&project.folder_path),
+        project.folder_path.clone(),
+    ))
 }
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
@@ -87,13 +109,32 @@ const MAX_ZIP_PROJECTS: usize = 500;
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn download_many(State(state): State<AppState>, Form(form): Form<DownloadManyForm>) -> Result<Response, ApiErrorResponse> {
-    let ids: Vec<&str> = form.ids.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+pub async fn download_many(
+    State(state): State<AppState>,
+    Form(form): Form<DownloadManyForm>,
+) -> Result<Response, ApiErrorResponse> {
+    let ids: Vec<&str> = form
+        .ids
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     if ids.is_empty() || ids.len() > MAX_ZIP_PROJECTS {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_ids", "Send between 1 and 500 project ids"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_ids",
+            "Send between 1 and 500 project ids",
+        ));
     }
     let pool = state.db.pool();
-    let db_error = |e: sqlx::Error| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string());
+    let db_error = |e: sqlx::Error| {
+        ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "Database failure",
+        )
+        .with_cause(&e.to_string())
+    };
     let mut entries = Vec::new();
     for id in &ids {
         // Missing projects are skipped.
@@ -102,9 +143,14 @@ pub async fn download_many(State(state): State<AppState>, Form(form): Form<Downl
             Err(GetProjectError::NotFound) => continue,
             Err(GetProjectError::Db(e)) => return Err(db_error(e)),
         };
-        let Some(folder) = safe_relative(&project.folder_path) else { continue };
+        let Some(folder) = safe_relative(&project.folder_path) else {
+            continue;
+        };
         let root = state.paths.project_dir(&project.folder_path);
-        for a in lima_db::queries::projects_detail::get_project_assets(pool, id).await.map_err(db_error)? {
+        for a in lima_db::queries::projects_detail::get_project_assets(pool, id)
+            .await
+            .map_err(db_error)?
+        {
             if let Some(rel) = safe_relative(&a.file_path) {
                 let name = folder.join(&rel).to_string_lossy().replace('\\', "/");
                 entries.push((name, root.join(&rel), a.size_bytes.max(0) as u64));
@@ -128,7 +174,10 @@ fn stream_zip(entries: Vec<(String, PathBuf, u64)>, name: String, what: String) 
 
     let mut res = Response::new(Body::from_stream(ReaderStream::new(reader)));
     let headers = res.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/zip"),
+    );
     headers.insert(header::CONTENT_DISPOSITION, content_disposition(&name));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
@@ -143,9 +192,20 @@ fn write_zip<W: Write>(sink: W, entries: &[(String, PathBuf, u64)]) -> io::Resul
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        let method = if is_stored(name) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
-        let mut options = SimpleFileOptions::default().compression_method(method).large_file(*size >= u32::MAX as u64);
-        if let Some(t) = file.metadata().ok().and_then(|m| m.modified().ok()).and_then(zip_time) {
+        let method = if is_stored(name) {
+            CompressionMethod::Stored
+        } else {
+            CompressionMethod::Deflated
+        };
+        let mut options = SimpleFileOptions::default()
+            .compression_method(method)
+            .large_file(*size >= u32::MAX as u64);
+        if let Some(t) = file
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(zip_time)
+        {
             options = options.last_modified_time(t);
         }
         zip.start_file(name, options).map_err(io::Error::other)?;
@@ -179,31 +239,53 @@ fn is_stored(name: &str) -> bool {
 /// `file_path` from the database as a plain relative path, or `None` if it tries to escape.
 fn safe_relative(file_path: &str) -> Option<PathBuf> {
     let p = FsPath::new(file_path);
-    let clean: PathBuf = p.components().filter(|c| !matches!(c, Component::CurDir)).collect();
-    let ok = !clean.as_os_str().is_empty() && clean.components().all(|c| matches!(c, Component::Normal(_)));
+    let clean: PathBuf = p
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect();
+    let ok = !clean.as_os_str().is_empty()
+        && clean
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)));
     ok.then_some(clean)
 }
 
 /// Last path segment of the project folder, used as the zip name.
 fn archive_name(folder_path: &str) -> String {
-    let base = folder_path.trim_end_matches('/').rsplit('/').next().unwrap_or("project");
+    let base = folder_path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("project");
     let base = if base.is_empty() { "project" } else { base };
     format!("{base}.zip")
 }
 
 /// `attachment` with an ASCII fallback plus the exact UTF-8 name (RFC 6266 / 5987).
 pub(crate) fn content_disposition(name: &str) -> HeaderValue {
-    let ascii: String =
-        name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let encoded: String = name
         .bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect();
-    HeaderValue::from_str(&format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"))
-        .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"project.zip\""))
+    HeaderValue::from_str(&format!(
+        "attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"project.zip\""))
 }
 
 #[cfg(test)]
@@ -225,7 +307,10 @@ mod tests {
         assert_eq!(archive_name("desk-dragon"), "desk-dragon.zip");
         assert_eq!(archive_name("a/b/"), "b.zip");
         let h = content_disposition("Sin título.zip");
-        assert_eq!(h.to_str().unwrap(), "attachment; filename=\"Sin t_tulo.zip\"; filename*=UTF-8''Sin%20t%C3%ADtulo.zip");
+        assert_eq!(
+            h.to_str().unwrap(),
+            "attachment; filename=\"Sin t_tulo.zip\"; filename*=UTF-8''Sin%20t%C3%ADtulo.zip"
+        );
         assert!(is_stored("x/photo.JPG"));
         assert!(!is_stored("model.stl"));
     }

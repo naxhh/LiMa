@@ -1,8 +1,6 @@
-use axum::{Json, response::IntoResponse, http::StatusCode, response::Response};
+use axum::{Json, http::StatusCode, response::IntoResponse, response::Response};
 use serde::Serialize;
 use utoipa::ToSchema;
-
-
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ApiErrorBody {

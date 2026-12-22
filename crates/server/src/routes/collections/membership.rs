@@ -1,4 +1,8 @@
-use axum::{Json, extract::{Path, State}, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use lima_db::queries::collections::MembershipError;
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -16,9 +20,11 @@ pub struct AddCollectionProjectRequest {
 fn map_err(e: MembershipError) -> ApiErrorResponse {
     match e {
         MembershipError::CollectionNotFound => not_found(),
-        MembershipError::ProjectNotFound => {
-            ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project not found")
-        }
+        MembershipError::ProjectNotFound => ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "Project not found",
+        ),
         MembershipError::Db(e) => db_error(e),
     }
 }
@@ -43,9 +49,14 @@ pub async fn add_project(
     Json(payload): Json<AddCollectionProjectRequest>,
 ) -> Result<StatusCode, ApiErrorResponse> {
     editable(state.db.pool(), &user.viewer(), &collection_id).await?;
-    lima_db::queries::collections::add_project(state.db.pool(), &collection_id, &payload.project_id, &now())
-        .await
-        .map_err(map_err)?;
+    lima_db::queries::collections::add_project(
+        state.db.pool(),
+        &collection_id,
+        &payload.project_id,
+        &now(),
+    )
+    .await
+    .map_err(map_err)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -70,8 +81,13 @@ pub async fn remove_project(
     Path((collection_id, project_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiErrorResponse> {
     editable(state.db.pool(), &user.viewer(), &collection_id).await?;
-    lima_db::queries::collections::remove_project(state.db.pool(), &collection_id, &project_id, &now())
-        .await
-        .map_err(map_err)?;
+    lima_db::queries::collections::remove_project(
+        state.db.pool(),
+        &collection_id,
+        &project_id,
+        &now(),
+    )
+    .await
+    .map_err(map_err)?;
     Ok(StatusCode::NO_CONTENT)
 }

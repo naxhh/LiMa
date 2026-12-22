@@ -18,22 +18,38 @@ use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
 fn db_error(e: impl ToString) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 fn backup_error(e: impl ToString) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "backup_failed", "Could not read or write backups")
-        .with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "backup_failed",
+        "Could not read or write backups",
+    )
+    .with_cause(&e.to_string())
 }
 
 fn not_found() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::NOT_FOUND, "backup_not_found", "Backup not found")
+    ApiErrorResponse::new(
+        StatusCode::NOT_FOUND,
+        "backup_not_found",
+        "Backup not found",
+    )
 }
 
 fn json_download(name: &str, bytes: Vec<u8>) -> Response {
     let mut res = Response::new(Body::from(bytes));
     let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
@@ -51,7 +67,9 @@ fn json_download(name: &str, bytes: Vec<u8>) -> Response {
     )
 )]
 pub async fn export_metadata(State(state): State<AppState>) -> Result<Response, ApiErrorResponse> {
-    let backup = lima_db::queries::metadata::export_metadata(state.db.pool(), &backups::now()).await.map_err(db_error)?;
+    let backup = lima_db::queries::metadata::export_metadata(state.db.pool(), &backups::now())
+        .await
+        .map_err(db_error)?;
     let bytes = serde_json::to_vec_pretty(&backup).map_err(backup_error)?;
     let day = backup.exported_at.get(..10).unwrap_or("export");
     Ok(json_download(&format!("lima-metadata-{day}.json"), bytes))
@@ -64,16 +82,29 @@ pub struct RestoreParams {
     pub dry_run: bool,
 }
 
-async fn restore(state: &AppState, admin: &CurrentUser, backup: &MetadataBackup, dry_run: bool) -> Result<Json<RestoreReport>, ApiErrorResponse> {
-    let report = lima_db::queries::metadata::restore_metadata(state.db.pool(), backup, dry_run, &backups::now(), &admin.id)
-        .await
-        .map_err(|e| match e {
-            RestoreError::UnsupportedFormat(msg) => {
-                ApiErrorResponse::new(StatusCode::BAD_REQUEST, "unsupported_backup", "Not a supported LiMa metadata backup")
-                    .with_cause(&msg)
-            }
-            RestoreError::Db(e) => db_error(e),
-        })?;
+async fn restore(
+    state: &AppState,
+    admin: &CurrentUser,
+    backup: &MetadataBackup,
+    dry_run: bool,
+) -> Result<Json<RestoreReport>, ApiErrorResponse> {
+    let report = lima_db::queries::metadata::restore_metadata(
+        state.db.pool(),
+        backup,
+        dry_run,
+        &backups::now(),
+        &admin.id,
+    )
+    .await
+    .map_err(|e| match e {
+        RestoreError::UnsupportedFormat(msg) => ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_backup",
+            "Not a supported LiMa metadata backup",
+        )
+        .with_cause(&msg),
+        RestoreError::Db(e) => db_error(e),
+    })?;
     if !dry_run {
         tracing::info!(
             "Metadata restored: {} by folder, {} renamed, {} unmatched",
@@ -126,9 +157,14 @@ pub struct ListBackupsResponse {
         (status = 500, description = "Backup folder unreadable", body = ApiErrorBody),
     )
 )]
-pub async fn list_backups(State(state): State<AppState>) -> Result<Json<ListBackupsResponse>, ApiErrorResponse> {
+pub async fn list_backups(
+    State(state): State<AppState>,
+) -> Result<Json<ListBackupsResponse>, ApiErrorResponse> {
     let dir = state.paths.backups.clone();
-    let items = tokio::task::spawn_blocking(move || backups::list(&dir)).await.map_err(backup_error)?.map_err(backup_error)?;
+    let items = tokio::task::spawn_blocking(move || backups::list(&dir))
+        .await
+        .map_err(backup_error)?
+        .map_err(backup_error)?;
     Ok(Json(ListBackupsResponse {
         items,
         directory: state.paths.backups.display().to_string(),
@@ -146,11 +182,18 @@ pub async fn list_backups(State(state): State<AppState>) -> Result<Json<ListBack
         (status = 500, description = "Could not write the backup", body = ApiErrorBody),
     )
 )]
-pub async fn create_backup(State(state): State<AppState>) -> Result<Json<BackupFile>, ApiErrorResponse> {
-    let file = backups::write_backup(state.db.pool(), &state.paths.backups, state.backup_keep, false)
-        .await
-        .map_err(backup_error)?
-        .ok_or_else(|| backup_error("backup was not written"))?;
+pub async fn create_backup(
+    State(state): State<AppState>,
+) -> Result<Json<BackupFile>, ApiErrorResponse> {
+    let file = backups::write_backup(
+        state.db.pool(),
+        &state.paths.backups,
+        state.backup_keep,
+        false,
+    )
+    .await
+    .map_err(backup_error)?
+    .ok_or_else(|| backup_error("backup was not written"))?;
     Ok(Json(file))
 }
 
@@ -164,7 +207,10 @@ pub async fn create_backup(State(state): State<AppState>) -> Result<Json<BackupF
         (status = 404, description = "Backup not found", body = ApiErrorBody),
     )
 )]
-pub async fn download_backup(State(state): State<AppState>, Path(name): Path<String>) -> Result<Response, ApiErrorResponse> {
+pub async fn download_backup(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Response, ApiErrorResponse> {
     let path = state.paths.backup_file(&name).ok_or_else(not_found)?;
     let bytes = tokio::fs::read(&path).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => not_found(),
@@ -197,8 +243,12 @@ pub async fn restore_backup(
         _ => backup_error(e),
     })?;
     let backup: MetadataBackup = serde_json::from_slice(&bytes).map_err(|e| {
-        ApiErrorResponse::new(StatusCode::BAD_REQUEST, "unsupported_backup", "Not a supported LiMa metadata backup")
-            .with_cause(&e.to_string())
+        ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_backup",
+            "Not a supported LiMa metadata backup",
+        )
+        .with_cause(&e.to_string())
     })?;
     restore(&state, &admin, &backup, params.dry_run).await
 }

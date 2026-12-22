@@ -1,16 +1,18 @@
 use axum::{
-    Json, extract::{Query, State}, http::StatusCode
+    Json,
+    extract::{Query, State},
+    http::StatusCode,
 };
-use utoipa::ToSchema;
-use serde::{Serialize, Deserialize};
+use lima_db::queries::projects::ProjectSort;
 use lima_domain::models::project::ProjectRow;
 use lima_domain::pagination::{Cursor, decode_cursor, encode_cursor};
-use lima_db::queries::projects::ProjectSort;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
-use crate::{auth::CurrentUser, models::http_error::ApiErrorBody, state::AppState};
-use lima_db::queries::collections::Viewer;
 use crate::models::http_error::ApiErrorResponse;
 use crate::routes::project_detail::{ProjectCollectionResponse, ProjectTagResponse};
+use crate::{auth::CurrentUser, models::http_error::ApiErrorBody, state::AppState};
+use lima_db::queries::collections::Viewer;
 
 #[derive(Deserialize, ToSchema)]
 pub struct ListProjectsParams {
@@ -45,16 +47,28 @@ impl ListProjectsParams {
         let mut formats: Vec<String> = split(&self.formats)
             .into_iter()
             .map(|f| f.trim_start_matches('.').to_ascii_uppercase())
-            .filter(|f| !f.is_empty() && f.len() <= 10 && f.chars().all(|c| c.is_ascii_alphanumeric()))
+            .filter(|f| {
+                !f.is_empty() && f.len() <= 10 && f.chars().all(|c| c.is_ascii_alphanumeric())
+            })
             .collect();
         formats.dedup();
         let mut tag_ids = split(&self.tags);
         tag_ids.truncate(20);
-        let mut filter = lima_db::queries::projects::ProjectFilter { tag_ids, formats, no_image: self.no_image.unwrap_or(false), viewer, ..Default::default() };
-        let text = lima_db::queries::search_syntax::parse_into(self.query.as_deref().unwrap_or(""), &mut filter).text;
+        let mut filter = lima_db::queries::projects::ProjectFilter {
+            tag_ids,
+            formats,
+            no_image: self.no_image.unwrap_or(false),
+            viewer,
+            ..Default::default()
+        };
+        let text = lima_db::queries::search_syntax::parse_into(
+            self.query.as_deref().unwrap_or(""),
+            &mut filter,
+        )
+        .text;
         (filter, text)
     }
-    
+
     fn sort(&self) -> Result<(ProjectSort, bool), ApiErrorResponse> {
         parse_sort(self.sort.as_deref(), self.order.as_deref())
     }
@@ -66,7 +80,10 @@ fn invalid_sort(msg: &'static str) -> ApiErrorResponse {
 
 /// Parses `order` for a sort key: asc/desc, or the key's default when missing
 /// (A–Z for name, newest/largest first otherwise). Returns true for descending.
-pub(crate) fn parse_order(order: Option<&str>, ascending_by_default: bool) -> Result<bool, ApiErrorResponse> {
+pub(crate) fn parse_order(
+    order: Option<&str>,
+    ascending_by_default: bool,
+) -> Result<bool, ApiErrorResponse> {
     match order {
         None => Ok(!ascending_by_default),
         Some("asc") => Ok(false),
@@ -76,10 +93,15 @@ pub(crate) fn parse_order(order: Option<&str>, ascending_by_default: bool) -> Re
 }
 
 /// Sort key and direction (true = descending) for project lists.
-pub(crate) fn parse_sort(sort: Option<&str>, order: Option<&str>) -> Result<(ProjectSort, bool), ApiErrorResponse> {
+pub(crate) fn parse_sort(
+    sort: Option<&str>,
+    order: Option<&str>,
+) -> Result<(ProjectSort, bool), ApiErrorResponse> {
     let sort = match sort {
         None => ProjectSort::default(),
-        Some(s) => ProjectSort::parse(s).ok_or_else(|| invalid_sort("sort must be one of: updated, created, modified, name, size, files"))?,
+        Some(s) => ProjectSort::parse(s).ok_or_else(|| {
+            invalid_sort("sort must be one of: updated, created, modified, name, size, files")
+        })?,
     };
     Ok((sort, parse_order(order, sort == ProjectSort::Name)?))
 }
@@ -111,11 +133,23 @@ pub struct ProjectListItem {
     pub created_by: Option<String>,
 }
 
-pub(crate) async fn with_summaries(state: &AppState, viewer: &Viewer, projects: Vec<ProjectRow>) -> Result<Vec<ProjectListItem>, ApiErrorResponse> {
+pub(crate) async fn with_summaries(
+    state: &AppState,
+    viewer: &Viewer,
+    projects: Vec<ProjectRow>,
+) -> Result<Vec<ProjectListItem>, ApiErrorResponse> {
     let ids: Vec<String> = projects.iter().map(|p| p.id.clone()).collect();
-    let mut summaries = lima_db::queries::projects_summary::project_summaries(state.db.pool(), &ids, viewer)
-        .await
-        .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed loading project summaries").with_cause(&e.to_string()))?;
+    let mut summaries =
+        lima_db::queries::projects_summary::project_summaries(state.db.pool(), &ids, viewer)
+            .await
+            .map_err(|e| {
+                ApiErrorResponse::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "db_failure",
+                    "DB failed loading project summaries",
+                )
+                .with_cause(&e.to_string())
+            })?;
     Ok(projects
         .into_iter()
         .map(|project| {
@@ -127,8 +161,23 @@ pub(crate) async fn with_summaries(state: &AppState, viewer: &Viewer, projects: 
                 model_count: s.model_count,
                 total_bytes: s.total_bytes,
                 model_formats: s.model_formats,
-                tags: s.tags.into_iter().map(|t| ProjectTagResponse { id: t.id, name: t.name, color: t.color }).collect(),
-                collections: s.collections.into_iter().map(|c| ProjectCollectionResponse { id: c.id, name: c.name }).collect(),
+                tags: s
+                    .tags
+                    .into_iter()
+                    .map(|t| ProjectTagResponse {
+                        id: t.id,
+                        name: t.name,
+                        color: t.color,
+                    })
+                    .collect(),
+                collections: s
+                    .collections
+                    .into_iter()
+                    .map(|c| ProjectCollectionResponse {
+                        id: c.id,
+                        name: c.name,
+                    })
+                    .collect(),
                 is_favourite: s.is_favourite,
                 preview_id: s.preview_model_id,
                 created_by: s.created_by,
@@ -136,7 +185,6 @@ pub(crate) async fn with_summaries(state: &AppState, viewer: &Viewer, projects: 
         })
         .collect())
 }
-
 
 /// Most ids returned by `/projects/ids` (the bulk action limit).
 const MAX_IDS: i64 = 2000;
@@ -160,22 +208,46 @@ pub struct ProjectIdsResponse {
     ),
     responses((status = 200, description = "Ids of every project matching the search and filters (up to 2,000), for \"select all\"", body = ProjectIdsResponse))
 )]
-pub async fn list_project_ids(State(state): State<AppState>, user: CurrentUser, Query(params): Query<ListProjectsParams>) -> Result<Json<ProjectIdsResponse>, ApiErrorResponse> {
+pub async fn list_project_ids(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(params): Query<ListProjectsParams>,
+) -> Result<Json<ProjectIdsResponse>, ApiErrorResponse> {
     let (filter, text) = params.filter(user.viewer());
-    let db = |e: sqlx::Error| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed listing projects").with_cause(&e.to_string());
+    let db = |e: sqlx::Error| {
+        ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "DB failed listing projects",
+        )
+        .with_cause(&e.to_string())
+    };
     let mut ids: Vec<String> = match Some(text.as_str()).filter(|q| !q.trim().is_empty()) {
-        Some(query) => lima_db::queries::projects_search::search_projects(state.db.pool(), query, MAX_IDS + 1, None, &filter)
-            .await
-            .map_err(db)?
-            .into_iter()
-            .map(|r| r.project.id)
-            .collect(),
-        None => lima_db::queries::projects::list_projects(state.db.pool(), MAX_IDS + 1, None, lima_db::queries::projects::ProjectSort::Updated, true, &filter)
-            .await
-            .map_err(db)?
-            .into_iter()
-            .map(|(p, _)| p.id)
-            .collect(),
+        Some(query) => lima_db::queries::projects_search::search_projects(
+            state.db.pool(),
+            query,
+            MAX_IDS + 1,
+            None,
+            &filter,
+        )
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(|r| r.project.id)
+        .collect(),
+        None => lima_db::queries::projects::list_projects(
+            state.db.pool(),
+            MAX_IDS + 1,
+            None,
+            lima_db::queries::projects::ProjectSort::Updated,
+            true,
+            &filter,
+        )
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(|(p, _)| p.id)
+        .collect(),
     };
     let truncated = ids.len() as i64 > MAX_IDS;
     ids.truncate(MAX_IDS as usize);
@@ -221,7 +293,12 @@ pub async fn list_projects(
 }
 
 fn bad_cursor(cause: &str) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_cursor", "Invalid cursor parameter").with_cause(cause)
+    ApiErrorResponse::new(
+        StatusCode::BAD_REQUEST,
+        "invalid_cursor",
+        "Invalid cursor parameter",
+    )
+    .with_cause(cause)
 }
 
 /// Full-text results by relevance; the cursor carries the rank.
@@ -235,13 +312,37 @@ async fn search_page(
     if cursor.as_ref().is_some_and(|c| c.rank.is_none()) {
         return Err(bad_cursor("Cursor is missing rank"));
     }
-    let rows = lima_db::queries::projects_search::search_projects(state.db.pool(), text, limit, cursor, filter)
-        .await
-        .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed searching projects").with_cause(&e.to_string()))?;
+    let rows = lima_db::queries::projects_search::search_projects(
+        state.db.pool(),
+        text,
+        limit,
+        cursor,
+        filter,
+    )
+    .await
+    .map_err(|e| {
+        ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "DB failed searching projects",
+        )
+        .with_cause(&e.to_string())
+    })?;
     let next_cursor = rows.last().map(|row| {
-        encode_cursor(&Cursor { updated_at: row.project.updated_at.clone(), id: row.project.id.clone(), rank: Some(row.rank), sort: None, sort_value: None })
+        encode_cursor(&Cursor {
+            updated_at: row.project.updated_at.clone(),
+            id: row.project.id.clone(),
+            rank: Some(row.rank),
+            sort: None,
+            sort_value: None,
+        })
     });
-    let items = with_summaries(state, &filter.viewer, rows.into_iter().map(|row| row.project).collect()).await?;
+    let items = with_summaries(
+        state,
+        &filter.viewer,
+        rows.into_iter().map(|row| row.project).collect(),
+    )
+    .await?;
     Ok(Json(ListProjectsResponse { items, next_cursor }))
 }
 
@@ -262,12 +363,26 @@ async fn list_page(
             _ => return Err(bad_cursor("Cursor was made for a different sort")),
         },
     };
-    let rows = lima_db::queries::projects::list_projects(state.db.pool(), limit, after, sort, descending, filter)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::Protocol(ref m) if m == lima_db::queries::projects::INVALID_CURSOR => bad_cursor(m),
-            e => ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed listing projects").with_cause(&e.to_string()),
-        })?;
+    let rows = lima_db::queries::projects::list_projects(
+        state.db.pool(),
+        limit,
+        after,
+        sort,
+        descending,
+        filter,
+    )
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Protocol(ref m) if m == lima_db::queries::projects::INVALID_CURSOR => {
+            bad_cursor(m)
+        }
+        e => ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "DB failed listing projects",
+        )
+        .with_cause(&e.to_string()),
+    })?;
     let next_cursor = rows.last().map(|(project, sort_value)| {
         encode_cursor(&Cursor {
             updated_at: project.updated_at.clone(),
@@ -277,6 +392,11 @@ async fn list_page(
             sort_value: Some(sort_value.clone()),
         })
     });
-    let items = with_summaries(state, &filter.viewer, rows.into_iter().map(|(project, _)| project).collect()).await?;
+    let items = with_summaries(
+        state,
+        &filter.viewer,
+        rows.into_iter().map(|(project, _)| project).collect(),
+    )
+    .await?;
     Ok(Json(ListProjectsResponse { items, next_cursor }))
 }

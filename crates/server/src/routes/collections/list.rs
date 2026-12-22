@@ -21,10 +21,15 @@ pub struct ListCollectionsResponse {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn list_collections(State(state): State<AppState>, user: CurrentUser) -> Result<Json<ListCollectionsResponse>, ApiErrorResponse> {
+pub async fn list_collections(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> Result<Json<ListCollectionsResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
     let viewer = user.viewer();
-    let rows = lima_db::queries::collections::list_collections(pool, &viewer).await.map_err(db_error)?;
+    let rows = lima_db::queries::collections::list_collections(pool, &viewer)
+        .await
+        .map_err(db_error)?;
     let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
     let mut covers = lima_db::queries::collections::cover_images(pool, &ids, COVERS_PER_COLLECTION)
         .await

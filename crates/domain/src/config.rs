@@ -33,18 +33,36 @@ impl Paths {
 
     /// Builds the configuration from any key lookup (testable without touching the env).
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Self {
-        let var = |key: &str| get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let var = |key: &str| {
+            get(key)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
 
         let data = PathBuf::from(var("LIMA_DATA_DIR").unwrap_or_else(|| "data".into()));
-        let library = var("LIMA_LIBRARY_DIR").map(PathBuf::from).unwrap_or_else(|| data.join("library"));
-        let state = var("LIMA_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| data.join("state"));
-        let ui = var("LIMA_UI_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("ui/dist"));
+        let library = var("LIMA_LIBRARY_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data.join("library"));
+        let state = var("LIMA_STATE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data.join("state"));
+        let ui = var("LIMA_UI_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("ui/dist"));
         let database_url = var("LIMA_DATABASE_URL")
             .unwrap_or_else(|| format!("sqlite:{}?mode=rwc", state.join("lima.db").display()));
 
-        let backups = var("LIMA_BACKUP_DIR").map(PathBuf::from).unwrap_or_else(|| state.join("backups"));
+        let backups = var("LIMA_BACKUP_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state.join("backups"));
 
-        Self { library, state, ui, database_url, backups }
+        Self {
+            library,
+            state,
+            ui,
+            database_url,
+            backups,
+        }
     }
 
     /// A stored backup file. `None` unless `name` is a plain `metadata-*.json` file name.
@@ -52,7 +70,9 @@ impl Paths {
         let valid = name.starts_with("metadata-")
             && name.ends_with(".json")
             && name.len() <= 100
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
             && !name.contains("..");
         valid.then(|| self.backups.join(name))
     }
@@ -69,7 +89,8 @@ impl Paths {
     /// Folder of a staged bundle. `None` unless `bundle_id` looks like a UUID,
     /// so ids coming from URLs can never escape the bundles folder (`..`, `/`).
     pub fn bundle(&self, bundle_id: &str) -> Option<PathBuf> {
-        let valid = bundle_id.len() == 36 && bundle_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        let valid =
+            bundle_id.len() == 36 && bundle_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
         valid.then(|| self.bundles().join(bundle_id))
     }
 
@@ -98,7 +119,10 @@ mod tests {
     use std::collections::HashMap;
 
     fn paths(vars: &[(&str, &str)]) -> Paths {
-        let map: HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let map: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         Paths::from_lookup(|k| map.get(k).cloned())
     }
 
@@ -110,7 +134,10 @@ mod tests {
         assert_eq!(p.ui, PathBuf::from("ui/dist"));
         assert_eq!(p.database_url, "sqlite:data/state/lima.db?mode=rwc");
         let id = "0b5e6a3c-1f2d-4c3b-9a8e-7d6c5b4a3f21";
-        assert_eq!(p.bundle(id), Some(PathBuf::from(format!("data/state/bundles/{id}"))));
+        assert_eq!(
+            p.bundle(id),
+            Some(PathBuf::from(format!("data/state/bundles/{id}")))
+        );
         assert_eq!(p.thumbnails(), PathBuf::from("data/state/thumbnails"));
         assert_eq!(p.preview_meshes(), PathBuf::from("data/state/previews"));
         assert_eq!(p.uploads(), PathBuf::from("data/state/uploads"));
@@ -120,8 +147,18 @@ mod tests {
     #[test]
     fn backup_file_names_are_validated() {
         let p = paths(&[("LIMA_BACKUP_DIR", "/backups")]);
-        assert_eq!(p.backup_file("metadata-2026-11-22T10-00-00Z.json"), Some(PathBuf::from("/backups/metadata-2026-11-22T10-00-00Z.json")));
-        for bad in ["../metadata-x.json", "metadata-x.json/..", "metadata-..json", "other.json", "metadata-x.txt", "metadata-a/b.json"] {
+        assert_eq!(
+            p.backup_file("metadata-2026-11-22T10-00-00Z.json"),
+            Some(PathBuf::from("/backups/metadata-2026-11-22T10-00-00Z.json"))
+        );
+        for bad in [
+            "../metadata-x.json",
+            "metadata-x.json/..",
+            "metadata-..json",
+            "other.json",
+            "metadata-x.txt",
+            "metadata-a/b.json",
+        ] {
             assert_eq!(p.backup_file(bad), None, "{bad}");
         }
     }
@@ -129,7 +166,14 @@ mod tests {
     #[test]
     fn rejects_bundle_ids_that_escape() {
         let p = paths(&[]);
-        for bad in ["..", "../state", "a/b", "", "0b5e6a3c-1f2d-4c3b-9a8e-7d6c5b4a3f2/", "..................................../"] {
+        for bad in [
+            "..",
+            "../state",
+            "a/b",
+            "",
+            "0b5e6a3c-1f2d-4c3b-9a8e-7d6c5b4a3f2/",
+            "..................................../",
+        ] {
             assert_eq!(p.bundle(bad), None, "{bad}");
         }
     }

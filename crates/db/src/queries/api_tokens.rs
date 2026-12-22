@@ -49,19 +49,32 @@ pub async fn create(pool: &Pool<Sqlite>, t: NewToken<'_>, max: i64) -> Result<bo
 }
 
 /// The user's tokens, newest first.
-pub async fn list_for_user(pool: &Pool<Sqlite>, user_id: &str) -> Result<Vec<TokenRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC, id"))
-        .bind(user_id)
-        .fetch_all(pool)
-        .await
+pub async fn list_for_user(
+    pool: &Pool<Sqlite>,
+    user_id: &str,
+) -> Result<Vec<TokenRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE user_id = ?1 ORDER BY created_at DESC, id"
+    ))
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn find(pool: &Pool<Sqlite>, id: &str) -> Result<Option<TokenRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE id = ?1")).bind(id).fetch_optional(pool).await
+    sqlx::query_as(&format!(
+        "SELECT {TOKEN_COLUMNS} FROM api_tokens WHERE id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn delete(pool: &Pool<Sqlite>, id: &str) -> Result<bool, sqlx::Error> {
-    let res = sqlx::query("DELETE FROM api_tokens WHERE id = ?1").bind(id).execute(pool).await?;
+    let res = sqlx::query("DELETE FROM api_tokens WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(res.rows_affected() > 0)
 }
 
@@ -73,7 +86,11 @@ pub struct TokenUser {
 }
 
 /// The user of a live token: not expired, and not disabled.
-pub async fn find_user(pool: &Pool<Sqlite>, token_hash: &str, now: &str) -> Result<Option<TokenUser>, sqlx::Error> {
+pub async fn find_user(
+    pool: &Pool<Sqlite>,
+    token_hash: &str,
+    now: &str,
+) -> Result<Option<TokenUser>, sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT {COLUMNS}, t.id AS token_id FROM api_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.token_hash = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2) AND u.disabled = 0"
@@ -86,7 +103,12 @@ pub async fn find_user(pool: &Pool<Sqlite>, token_hash: &str, now: &str) -> Resu
 
 /// Records a use, but only when the token wasn't used since `used_before`, so a busy
 /// client doesn't write on every request.
-pub async fn touch(pool: &Pool<Sqlite>, id: &str, now: &str, used_before: &str) -> Result<(), sqlx::Error> {
+pub async fn touch(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    now: &str,
+    used_before: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at < ?3)")
         .bind(now)
         .bind(id)

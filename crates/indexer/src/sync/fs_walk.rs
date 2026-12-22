@@ -39,7 +39,10 @@ pub fn list_project_dirs(root: &Path) -> io::Result<(Vec<String>, Vec<(String, S
         let name = match entry.file_name().into_string() {
             Ok(name) => name,
             Err(raw) => {
-                skipped.push((raw.to_string_lossy().into_owned(), "Folder name is not valid UTF-8".into()));
+                skipped.push((
+                    raw.to_string_lossy().into_owned(),
+                    "Folder name is not valid UTF-8".into(),
+                ));
                 continue;
             }
         };
@@ -74,7 +77,8 @@ fn walk_dir(dir: &Path, rel: &Path, out: &mut WalkResult) -> io::Result<()> {
         let display = rel_path.to_string_lossy().replace('\\', "/");
 
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            out.skipped.push((display, "File name is not valid UTF-8".into()));
+            out.skipped
+                .push((display, "File name is not valid UTF-8".into()));
             continue;
         };
         if is_hidden(&name) {

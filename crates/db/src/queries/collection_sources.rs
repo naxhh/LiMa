@@ -45,31 +45,67 @@ pub async fn create(pool: &Pool<Sqlite>, row: &SourceRow) -> Result<(), sqlx::Er
 }
 
 pub async fn get(pool: &Pool<Sqlite>, id: &str) -> Result<Option<SourceRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM collection_sources WHERE id = ?1")).bind(id).fetch_optional(pool).await
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM collection_sources WHERE id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
-pub async fn by_collection(pool: &Pool<Sqlite>, collection_id: &str) -> Result<Option<SourceRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM collection_sources WHERE collection_id = ?1")).bind(collection_id).fetch_optional(pool).await
+pub async fn by_collection(
+    pool: &Pool<Sqlite>,
+    collection_id: &str,
+) -> Result<Option<SourceRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM collection_sources WHERE collection_id = ?1"
+    ))
+    .bind(collection_id)
+    .fetch_optional(pool)
+    .await
 }
 
-pub async fn by_source(pool: &Pool<Sqlite>, source: &str, source_id: &str) -> Result<Option<SourceRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM collection_sources WHERE source = ?1 AND source_id = ?2"))
-        .bind(source)
-        .bind(source_id)
-        .fetch_optional(pool)
-        .await
+pub async fn by_source(
+    pool: &Pool<Sqlite>,
+    source: &str,
+    source_id: &str,
+) -> Result<Option<SourceRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM collection_sources WHERE source = ?1 AND source_id = ?2"
+    ))
+    .bind(source)
+    .bind(source_id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn synced(pool: &Pool<Sqlite>) -> Result<Vec<SourceRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM collection_sources WHERE keep_in_sync = 1 ORDER BY created_at")).fetch_all(pool).await
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM collection_sources WHERE keep_in_sync = 1 ORDER BY created_at"
+    ))
+    .fetch_all(pool)
+    .await
 }
 
-pub async fn set_keep_in_sync(pool: &Pool<Sqlite>, id: &str, keep: bool) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE collection_sources SET keep_in_sync = ?2 WHERE id = ?1").bind(id).bind(keep).execute(pool).await?;
+pub async fn set_keep_in_sync(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    keep: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE collection_sources SET keep_in_sync = ?2 WHERE id = ?1")
+        .bind(id)
+        .bind(keep)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
-pub async fn set_result(pool: &Pool<Sqlite>, id: &str, synced_at: &str, error: Option<&str>) -> Result<(), sqlx::Error> {
+pub async fn set_result(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    synced_at: &str,
+    error: Option<&str>,
+) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE collection_sources SET last_synced_at = ?2, last_error = ?3 WHERE id = ?1")
         .bind(id)
         .bind(synced_at)
@@ -88,7 +124,11 @@ pub async fn items(pool: &Pool<Sqlite>, source_ref: &str) -> Result<Vec<ItemRow>
     .await
 }
 
-pub async fn upsert_item(pool: &Pool<Sqlite>, source_ref: &str, item: &ItemRow) -> Result<(), sqlx::Error> {
+pub async fn upsert_item(
+    pool: &Pool<Sqlite>,
+    source_ref: &str,
+    item: &ItemRow,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
         INSERT INTO collection_source_items (source_ref, model_id, model_url, name, project_id, imported, excluded, last_error)
@@ -111,21 +151,37 @@ pub async fn upsert_item(pool: &Pool<Sqlite>, source_ref: &str, item: &ItemRow) 
     Ok(())
 }
 
-pub async fn remove_item(pool: &Pool<Sqlite>, source_ref: &str, model_id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM collection_source_items WHERE source_ref = ?1 AND model_id = ?2").bind(source_ref).bind(model_id).execute(pool).await?;
+pub async fn remove_item(
+    pool: &Pool<Sqlite>,
+    source_ref: &str,
+    model_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM collection_source_items WHERE source_ref = ?1 AND model_id = ?2")
+        .bind(source_ref)
+        .bind(model_id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
 /// The project imported from this model page, if any. URLs are compared without a trailing
 /// slash or query, and model pages are matched by their id-bearing prefix (slugs change).
-pub async fn project_for_url(pool: &Pool<Sqlite>, url: &str) -> Result<Option<String>, sqlx::Error> {
+pub async fn project_for_url(
+    pool: &Pool<Sqlite>,
+    url: &str,
+) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT id FROM projects WHERE source_url = ?1 OR rtrim(source_url, '/') = rtrim(?1, '/') LIMIT 1")
         .bind(url)
         .fetch_optional(pool)
         .await
 }
 
-pub async fn set_token(pool: &Pool<Sqlite>, name: &str, token: &str, now: &str) -> Result<(), sqlx::Error> {
+pub async fn set_token(
+    pool: &Pool<Sqlite>,
+    name: &str,
+    token: &str,
+    now: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO integration_tokens (name, token, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(name) DO UPDATE SET token = excluded.token, updated_at = excluded.updated_at")
         .bind(name)
         .bind(token)
@@ -136,7 +192,10 @@ pub async fn set_token(pool: &Pool<Sqlite>, name: &str, token: &str, now: &str) 
 }
 
 pub async fn token(pool: &Pool<Sqlite>, name: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT token FROM integration_tokens WHERE name = ?1").bind(name).fetch_optional(pool).await
+    sqlx::query_scalar("SELECT token FROM integration_tokens WHERE name = ?1")
+        .bind(name)
+        .fetch_optional(pool)
+        .await
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -177,10 +236,17 @@ pub struct RunRow {
     pub error: Option<String>,
 }
 
-const RUN_COLUMNS: &str =
-    "id, collection_id, collection_name, source, reason, status, started_at, finished_at, imported, linked, removed, failures_json, error";
+const RUN_COLUMNS: &str = "id, collection_id, collection_name, source, reason, status, started_at, finished_at, imported, linked, removed, failures_json, error";
 
-pub async fn create_run(pool: &Pool<Sqlite>, id: &str, collection_id: &str, collection_name: &str, source: &str, reason: &str, now: &str) -> Result<(), sqlx::Error> {
+pub async fn create_run(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    collection_id: &str,
+    collection_name: &str,
+    source: &str,
+    reason: &str,
+    now: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO collection_sync_runs (id, collection_id, collection_name, source, reason, status, started_at) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6)",
     )
@@ -233,11 +299,20 @@ pub async fn fail_interrupted_runs(pool: &Pool<Sqlite>, now: &str) -> Result<u64
 }
 
 pub async fn get_run(pool: &Pool<Sqlite>, id: &str) -> Result<Option<RunRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {RUN_COLUMNS} FROM collection_sync_runs WHERE id = ?1")).bind(id).fetch_optional(pool).await
+    sqlx::query_as(&format!(
+        "SELECT {RUN_COLUMNS} FROM collection_sync_runs WHERE id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Newest first, before `(started_at, id)` when given.
-pub async fn list_runs(pool: &Pool<Sqlite>, limit: i64, before: Option<(&str, &str)>) -> Result<Vec<RunRow>, sqlx::Error> {
+pub async fn list_runs(
+    pool: &Pool<Sqlite>,
+    limit: i64,
+    before: Option<(&str, &str)>,
+) -> Result<Vec<RunRow>, sqlx::Error> {
     match before {
         None => {
             sqlx::query_as(&format!("SELECT {RUN_COLUMNS} FROM collection_sync_runs ORDER BY started_at DESC, id DESC LIMIT ?1"))

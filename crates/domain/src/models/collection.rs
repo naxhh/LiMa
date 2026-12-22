@@ -21,10 +21,16 @@ mod tests {
 
     #[test]
     fn names_and_descriptions() {
-        assert_eq!(normalize_collection_name("  Desk   toys "), Some("Desk toys".into()));
+        assert_eq!(
+            normalize_collection_name("  Desk   toys "),
+            Some("Desk toys".into())
+        );
         assert_eq!(normalize_collection_name(" "), None);
         assert_eq!(normalize_collection_name(&"x".repeat(101)), None);
-        assert_eq!(normalize_collection_description("  line 1\nline 2 \n"), Some("line 1\nline 2".into()));
+        assert_eq!(
+            normalize_collection_description("  line 1\nline 2 \n"),
+            Some("line 1\nline 2".into())
+        );
         assert_eq!(normalize_collection_description(&"x".repeat(2001)), None);
     }
 }

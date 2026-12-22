@@ -22,7 +22,11 @@ async fn preview_mesh_is_binary_and_cached() {
     let asset = detail["assets"][0]["id"].as_str().unwrap().to_string();
 
     let (status, bytes) = app
-        .send_raw(Request::get(format!("/api/projects/{project}/assets/{asset}/preview")).body(Body::empty()).unwrap())
+        .send_raw(
+            Request::get(format!("/api/projects/{project}/assets/{asset}/preview"))
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
     let (vertices, indices) = header(&bytes);
@@ -32,11 +36,20 @@ async fn preview_mesh_is_binary_and_cached() {
 
     // A second request reads the cached bytes.
     let (status, again) = app
-        .send_raw(Request::get(format!("/api/projects/{project}/assets/{asset}/preview")).body(Body::empty()).unwrap())
+        .send_raw(
+            Request::get(format!("/api/projects/{project}/assets/{asset}/preview"))
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, again);
-    assert_eq!(std::fs::read_dir(app.state.paths.preview_meshes()).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read_dir(app.state.paths.preview_meshes())
+            .unwrap()
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -58,7 +71,11 @@ async fn preview_rejects_assets_that_are_not_models() {
         .to_string();
 
     let (status, body) = app
-        .request(axum::http::Method::GET, &format!("/api/projects/{project}/assets/{image}/preview"), None)
+        .request(
+            axum::http::Method::GET,
+            &format!("/api/projects/{project}/assets/{image}/preview"),
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

@@ -31,7 +31,10 @@ pub const BAMBU_TOKEN: &str = "bambu";
 const KEEP_FINISHED_SECS: i64 = 3600;
 
 pub fn hours_from_env() -> u64 {
-    std::env::var("LIMA_COLLECTION_SYNC_HOURS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_HOURS)
+    std::env::var("LIMA_COLLECTION_SYNC_HOURS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_HOURS)
 }
 
 pub type CollectionJobs = Arc<Mutex<HashMap<String, CollectionJob>>>;
@@ -90,7 +93,13 @@ fn parse_source(name: &str) -> Option<Source> {
 
 /// The running job for a collection, if any.
 pub fn running_job(state: &AppState, collection_id: &str) -> Option<String> {
-    state.collection_jobs.lock().unwrap().values().find(|j| j.collection_id == collection_id && j.status == "running").map(|j| j.id.clone())
+    state
+        .collection_jobs
+        .lock()
+        .unwrap()
+        .values()
+        .find(|j| j.collection_id == collection_id && j.status == "running")
+        .map(|j| j.id.clone())
 }
 
 pub fn job(state: &AppState, id: &str) -> Option<CollectionJob> {
@@ -126,20 +135,34 @@ pub async fn start(
         return id;
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let (name, collection_owner): (String, Option<String>) = sqlx::query_as("SELECT name, owner_id FROM collections WHERE id = ?1")
-        .bind(&source.collection_id)
-        .fetch_optional(state.db.pool())
-        .await
-        .ok()
-        .flatten()
-        .map(|(name, owner)| (name, Some(owner)))
-        .unwrap_or_default();
+    let (name, collection_owner): (String, Option<String>) =
+        sqlx::query_as("SELECT name, owner_id FROM collections WHERE id = ?1")
+            .bind(&source.collection_id)
+            .fetch_optional(state.db.pool())
+            .await
+            .ok()
+            .flatten()
+            .map(|(name, owner)| (name, Some(owner)))
+            .unwrap_or_default();
     let owner_id = owner.map(str::to_string).or(collection_owner);
-    if let Err(e) = db::create_run(state.db.pool(), &id, &source.collection_id, &name, &source.source, reason, &now_rfc3339()).await {
+    if let Err(e) = db::create_run(
+        state.db.pool(),
+        &id,
+        &source.collection_id,
+        &name,
+        &source.source,
+        reason,
+        &now_rfc3339(),
+    )
+    .await
+    {
         tracing::warn!("Could not record the collection sync run: {e}");
     }
     let mut jobs = state.collection_jobs.lock().unwrap();
-    if let Some(j) = jobs.values().find(|j| j.collection_id == source.collection_id && j.status == "running") {
+    if let Some(j) = jobs
+        .values()
+        .find(|j| j.collection_id == source.collection_id && j.status == "running")
+    {
         return j.id.clone();
     }
     let cutoff = OffsetDateTime::now_utc().unix_timestamp() - KEEP_FINISHED_SECS;
@@ -167,11 +190,23 @@ pub async fn start(
     drop(jobs);
     let (state, job_id, reason) = (state.clone(), id.clone(), reason.to_string());
     tokio::spawn(async move {
-        let result = run(&state, &source, &job_id, selected, bambu_token, printables_token, owner_id.as_deref()).await;
+        let result = run(
+            &state,
+            &source,
+            &job_id,
+            selected,
+            bambu_token,
+            printables_token,
+            owner_id.as_deref(),
+        )
+        .await;
         let now = now_rfc3339();
         let error = result.as_ref().err().map(|e| e.message.clone());
         if let Err(e) = db::set_result(state.db.pool(), &source.id, &now, error.as_deref()).await {
-            tracing::warn!("Could not record the sync result of collection {}: {e}", source.collection_id);
+            tracing::warn!(
+                "Could not record the sync result of collection {}: {e}",
+                source.collection_id
+            );
         }
         // A new collection whose import left it empty is not worth keeping.
         let removed = reason == "import" && delete_if_empty(&state, &source.collection_id).await;
@@ -213,7 +248,11 @@ pub async fn start(
 /// Deletes the collection (and its site link) when it holds no projects. Returns whether it did.
 pub(crate) async fn delete_if_empty(state: &AppState, collection_id: &str) -> bool {
     let pool = state.db.pool();
-    let count: Result<i64, _> = sqlx::query_scalar("SELECT COUNT(*) FROM collection_projects WHERE collection_id = ?1").bind(collection_id).fetch_one(pool).await;
+    let count: Result<i64, _> =
+        sqlx::query_scalar("SELECT COUNT(*) FROM collection_projects WHERE collection_id = ?1")
+            .bind(collection_id)
+            .fetch_one(pool)
+            .await;
     if !matches!(count, Ok(0)) {
         return false;
     }
@@ -234,23 +273,48 @@ pub struct RunError {
 
 impl RunError {
     fn new(code: &'static str, message: impl Into<String>) -> Self {
-        RunError { code, message: message.into() }
+        RunError {
+            code,
+            message: message.into(),
+        }
     }
 }
 
 async fn fetch(state: &AppState, source: Source, id: &str) -> Result<RemoteCollection, RunError> {
-    let tokens = Tokens { thingiverse: state.thingiverse_token.as_deref(), ..Default::default() };
-    lima_importers::collections::fetch_collection(&state.http, &CollectionRef { source, id: id.to_string() }, tokens)
-        .await
-        .map_err(|e| RunError::new("fetch_failed", format!("Couldn't read the collection: {e}")))
+    let tokens = Tokens {
+        thingiverse: state.thingiverse_token.as_deref(),
+        ..Default::default()
+    };
+    lima_importers::collections::fetch_collection(
+        &state.http,
+        &CollectionRef {
+            source,
+            id: id.to_string(),
+        },
+        tokens,
+    )
+    .await
+    .map_err(|e| RunError::new("fetch_failed", format!("Couldn't read the collection: {e}")))
 }
 
 async fn project_exists(state: &AppState, id: &str) -> bool {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM projects WHERE id = ?1").bind(id).fetch_one(state.db.pool()).await.unwrap_or(0) > 0
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM projects WHERE id = ?1")
+        .bind(id)
+        .fetch_one(state.db.pool())
+        .await
+        .unwrap_or(0)
+        > 0
 }
 
 async fn add_to_collection(state: &AppState, collection_id: &str, project_id: &str) {
-    if let Err(e) = lima_db::queries::collections::add_project(state.db.pool(), collection_id, project_id, &now_rfc3339()).await {
+    if let Err(e) = lima_db::queries::collections::add_project(
+        state.db.pool(),
+        collection_id,
+        project_id,
+        &now_rfc3339(),
+    )
+    .await
+    {
         tracing::warn!("Could not add project {project_id} to collection {collection_id}: {e:?}");
     }
 }
@@ -266,10 +330,16 @@ async fn run(
     user_id: Option<&str>,
 ) -> Result<(), RunError> {
     let pool = state.db.pool();
-    let source = parse_source(&s.source).ok_or_else(|| RunError::new("unsupported", format!("Unknown source {}", s.source)))?;
+    let source = parse_source(&s.source)
+        .ok_or_else(|| RunError::new("unsupported", format!("Unknown source {}", s.source)))?;
     let remote = fetch(state, source, &s.source_id).await?;
     let db_err = |e: sqlx::Error| RunError::new("db_failure", e.to_string());
-    let known: HashMap<String, ItemRow> = db::items(pool, &s.id).await.map_err(db_err)?.into_iter().map(|i| (i.model_id.clone(), i)).collect();
+    let known: HashMap<String, ItemRow> = db::items(pool, &s.id)
+        .await
+        .map_err(db_err)?
+        .into_iter()
+        .map(|i| (i.model_id.clone(), i))
+        .collect();
 
     // What to do with each model in the source.
     let mut todo = Vec::new();
@@ -277,17 +347,33 @@ async fn run(
         match known.get(&m.id) {
             Some(item) if item.excluded => {}
             Some(item) => match &item.project_id {
-                Some(pid) if project_exists(state, pid).await => add_to_collection(state, &s.collection_id, pid).await,
+                Some(pid) if project_exists(state, pid).await => {
+                    add_to_collection(state, &s.collection_id, pid).await
+                }
                 // The user deleted the project this collection imported: don't bring it back.
                 _ if item.imported => {
-                    let excluded = ItemRow { project_id: None, excluded: true, ..item.clone() };
-                    db::upsert_item(pool, &s.id, &excluded).await.map_err(db_err)?;
+                    let excluded = ItemRow {
+                        project_id: None,
+                        excluded: true,
+                        ..item.clone()
+                    };
+                    db::upsert_item(pool, &s.id, &excluded)
+                        .await
+                        .map_err(db_err)?;
                 }
                 // Failed last time: try again.
                 _ => todo.push(m.clone()),
             },
             None if selected.as_ref().is_some_and(|sel| !sel.contains(&m.id)) => {
-                let item = ItemRow { model_id: m.id.clone(), model_url: m.url.clone(), name: m.name.clone(), project_id: None, imported: false, excluded: true, last_error: None };
+                let item = ItemRow {
+                    model_id: m.id.clone(),
+                    model_url: m.url.clone(),
+                    name: m.name.clone(),
+                    project_id: None,
+                    imported: false,
+                    excluded: true,
+                    last_error: None,
+                };
                 db::upsert_item(pool, &s.id, &item).await.map_err(db_err)?;
             }
             None => todo.push(m.clone()),
@@ -297,7 +383,15 @@ async fn run(
 
     for m in todo {
         update(state, job_id, |j| j.current = Some(m.name.clone()));
-        let mut item = ItemRow { model_id: m.id.clone(), model_url: m.url.clone(), name: m.name.clone(), project_id: None, imported: false, excluded: false, last_error: None };
+        let mut item = ItemRow {
+            model_id: m.id.clone(),
+            model_url: m.url.clone(),
+            name: m.name.clone(),
+            project_id: None,
+            imported: false,
+            excluded: false,
+            last_error: None,
+        };
 
         if let Some(pid) = db::project_for_url(pool, &m.url).await.map_err(db_err)? {
             add_to_collection(state, &s.collection_id, &pid).await;
@@ -311,16 +405,34 @@ async fn run(
         }
 
         let result = async {
-            let model = lima_importers::fetch_model(&state.http, &ModelRef { source, id: m.id.clone() }, Tokens { thingiverse: state.thingiverse_token.as_deref(), ..Default::default() })
-                .await
-                .map_err(|e| ModelImportError::Other(e.to_string()))?;
+            let model = lima_importers::fetch_model(
+                &state.http,
+                &ModelRef {
+                    source,
+                    id: m.id.clone(),
+                },
+                Tokens {
+                    thingiverse: state.thingiverse_token.as_deref(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| ModelImportError::Other(e.to_string()))?;
             let files = lima_importers::collections::default_files(&model);
             let token = if source.downloads_need_login() && !files.is_empty() {
                 Some(bambu_token.clone().ok_or(ModelImportError::LoginRequired)?)
             } else {
                 None
             };
-            import_model_now(state, model, files, token, printables_token.clone(), user_id).await
+            import_model_now(
+                state,
+                model,
+                files,
+                token,
+                printables_token.clone(),
+                user_id,
+            )
+            .await
         }
         .await;
 
@@ -336,7 +448,10 @@ async fn run(
                 });
             }
             Err(ModelImportError::LoginRequired) => {
-                return Err(RunError::new("bambu_login_required", "MakerWorld needs a Bambu login to download files. Log in and sync again."));
+                return Err(RunError::new(
+                    "bambu_login_required",
+                    "MakerWorld needs a Bambu login to download files. Log in and sync again.",
+                ));
             }
             Err(ModelImportError::CaptchaRequired) => {
                 return Err(RunError::new(
@@ -345,11 +460,18 @@ async fn run(
                 ));
             }
             Err(ModelImportError::Other(e)) => {
-                tracing::warn!("Collection {}: importing {} failed: {e}", s.collection_id, m.url);
+                tracing::warn!(
+                    "Collection {}: importing {} failed: {e}",
+                    s.collection_id,
+                    m.url
+                );
                 item.last_error = Some(e.clone());
                 db::upsert_item(pool, &s.id, &item).await.map_err(db_err)?;
                 update(state, job_id, |j| {
-                    j.failed.push(FailedModel { name: m.name.clone(), error: e });
+                    j.failed.push(FailedModel {
+                        name: m.name.clone(),
+                        error: e,
+                    });
                     j.done += 1;
                 });
             }
@@ -359,22 +481,40 @@ async fn run(
     // Models that left the source. An empty answer is more likely a glitch than an emptied
     // collection, so it never removes anything.
     if remote.models.is_empty() && !known.is_empty() {
-        return Err(RunError::new("empty_source", "The site returned no models; nothing was removed."));
+        return Err(RunError::new(
+            "empty_source",
+            "The site returned no models; nothing was removed.",
+        ));
     }
     if remote.truncated {
         return Ok(());
     }
     let present: HashSet<&str> = remote.models.iter().map(|m| m.id.as_str()).collect();
-    for item in known.values().filter(|i| !present.contains(i.model_id.as_str())) {
+    for item in known
+        .values()
+        .filter(|i| !present.contains(i.model_id.as_str()))
+    {
         if let Some(pid) = &item.project_id {
             if item.imported {
                 remove_project(state, pid, user_id).await;
-            } else if let Err(e) = lima_db::queries::collections::remove_project(pool, &s.collection_id, pid, &now_rfc3339()).await {
-                tracing::warn!("Could not take {pid} out of collection {}: {e:?}", s.collection_id);
+            } else if let Err(e) = lima_db::queries::collections::remove_project(
+                pool,
+                &s.collection_id,
+                pid,
+                &now_rfc3339(),
+            )
+            .await
+            {
+                tracing::warn!(
+                    "Could not take {pid} out of collection {}: {e:?}",
+                    s.collection_id
+                );
             }
             update(state, job_id, |j| j.removed += 1);
         }
-        db::remove_item(pool, &s.id, &item.model_id).await.map_err(db_err)?;
+        db::remove_item(pool, &s.id, &item.model_id)
+            .await
+            .map_err(db_err)?;
     }
     Ok(())
 }
@@ -382,12 +522,19 @@ async fn run(
 /// Deletes a project this collection imported: to the trash when it's on.
 async fn remove_project(state: &AppState, project_id: &str, user_id: Option<&str>) {
     let result = if state.trash_days > 0 {
-        crate::trash::trash_project(state, project_id, user_id).await.map(|_| ()).map_err(|e| format!("{e:?}"))
+        crate::trash::trash_project(state, project_id, user_id)
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("{e:?}"))
     } else {
-        lima_db::queries::projects_delete::delete_project(state.db.pool(), &state.paths, project_id).await.map_err(|e| format!("{e:?}"))
+        lima_db::queries::projects_delete::delete_project(state.db.pool(), &state.paths, project_id)
+            .await
+            .map_err(|e| format!("{e:?}"))
     };
     if let Err(e) = result {
-        tracing::warn!("Could not remove project {project_id} after it left its source collection: {e}");
+        tracing::warn!(
+            "Could not remove project {project_id} after it left its source collection: {e}"
+        );
     }
 }
 
@@ -415,10 +562,17 @@ pub fn spawn_scheduler(state: AppState, hours: u64) {
                 }
             };
             let now = OffsetDateTime::now_utc();
-            let mut due: Vec<SourceRow> = sources.into_iter().filter(|s| next_sync_at(s.last_synced_at.as_deref(), hours) <= now).collect();
+            let mut due: Vec<SourceRow> = sources
+                .into_iter()
+                .filter(|s| next_sync_at(s.last_synced_at.as_deref(), hours) <= now)
+                .collect();
             due.sort_by_key(|s| next_sync_at(s.last_synced_at.as_deref(), hours));
             for s in due {
-                let token = if s.source == "makerworld" { db::token(state.db.pool(), BAMBU_TOKEN).await.ok().flatten() } else { None };
+                let token = if s.source == "makerworld" {
+                    db::token(state.db.pool(), BAMBU_TOKEN).await.ok().flatten()
+                } else {
+                    None
+                };
                 let collection = s.collection_id.clone();
                 let job_id = start(&state, s, None, token, None, "scheduled", None).await;
                 // One at a time, so the sites aren't hammered.

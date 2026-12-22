@@ -28,7 +28,9 @@ pub fn is_model(path: &Path) -> bool {
 }
 
 fn extension(path: &Path) -> Option<String> {
-    path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
 }
 
 /// One triangle, as three Z-up points.
@@ -43,7 +45,9 @@ pub fn mesh(source: &Path) -> Result<Vec<Tri>, String> {
     }
     match ext.as_str() {
         "stl" => parse_stl(&fs::read(source).map_err(|e| e.to_string())?),
-        "obj" => Ok(parse_obj(&fs::read_to_string(source).map_err(|e| e.to_string())?)),
+        "obj" => Ok(parse_obj(
+            &fs::read_to_string(source).map_err(|e| e.to_string())?,
+        )),
         "3mf" => mesh_3mf(source),
         other => Err(format!("unsupported model format {other:?}")),
     }
@@ -58,7 +62,9 @@ pub fn preview(source: &Path) -> Result<DynamicImage, String> {
         return Ok(img);
     }
     let tris = mesh(source)?;
-    render(&tris).map(DynamicImage::ImageRgb8).ok_or_else(|| "no triangles to render".to_string())
+    render(&tris)
+        .map(DynamicImage::ImageRgb8)
+        .ok_or_else(|| "no triangles to render".to_string())
 }
 
 // ---------- 3MF ----------
@@ -73,11 +79,15 @@ const THUMBNAIL_NAMES: &[&str] = &[
 ];
 
 fn open_zip(source: &Path) -> Result<zip::ZipArchive<fs::File>, String> {
-    zip::ZipArchive::new(fs::File::open(source).map_err(|e| e.to_string())?).map_err(|e| format!("not a valid 3MF: {e}"))
+    zip::ZipArchive::new(fs::File::open(source).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("not a valid 3MF: {e}"))
 }
 
 fn entry_names(zip: &zip::ZipArchive<fs::File>) -> Vec<String> {
-    zip.file_names().filter_map(|n| n.ok()).map(|n| n.to_string()).collect()
+    zip.file_names()
+        .filter_map(|n| n.ok())
+        .map(|n| n.to_string())
+        .collect()
 }
 
 fn embedded_3mf_thumbnail(source: &Path) -> Result<Option<DynamicImage>, String> {
@@ -90,24 +100,38 @@ fn embedded_3mf_thumbnail(source: &Path) -> Result<Option<DynamicImage>, String>
         .or_else(|| {
             names.iter().find(|n| {
                 let l = n.to_ascii_lowercase();
-                l.ends_with(".png") && (l.starts_with("metadata/") || l.contains(".thumbnails/")) && !l.contains("pick_") && !l.contains("_small")
+                l.ends_with(".png")
+                    && (l.starts_with("metadata/") || l.contains(".thumbnails/"))
+                    && !l.contains("pick_")
+                    && !l.contains("_small")
             })
         })
         .cloned();
     let Some(name) = pick else { return Ok(None) };
     let mut bytes = Vec::new();
-    zip.by_name(&name).map_err(|e| e.to_string())?.take(64 * 1024 * 1024).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    zip.by_name(&name)
+        .map_err(|e| e.to_string())?
+        .take(64 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
     Ok(image::load_from_memory(&bytes).ok())
 }
 
 /// Every mesh in the 3MF's `.model` parts. Build transforms are ignored: good enough for a preview.
 fn mesh_3mf(source: &Path) -> Result<Vec<Tri>, String> {
     let mut zip = open_zip(source)?;
-    let parts: Vec<String> = entry_names(&zip).into_iter().filter(|n| n.to_ascii_lowercase().ends_with(".model")).collect();
+    let parts: Vec<String> = entry_names(&zip)
+        .into_iter()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".model"))
+        .collect();
     let mut tris = Vec::new();
     for part in parts {
-        let xml = zip.by_name(&part).map_err(|e| e.to_string())?.take(MAX_RENDER_BYTES * 4);
-        parse_3mf_model(BufReader::with_capacity(64 * 1024, xml), &mut tris).map_err(|e| e.to_string())?;
+        let xml = zip
+            .by_name(&part)
+            .map_err(|e| e.to_string())?
+            .take(MAX_RENDER_BYTES * 4);
+        parse_3mf_model(BufReader::with_capacity(64 * 1024, xml), &mut tris)
+            .map_err(|e| e.to_string())?;
     }
     Ok(tris)
 }
@@ -122,10 +146,17 @@ fn parse_3mf_model(mut xml: impl BufRead, tris: &mut Vec<Tri>) -> std::io::Resul
         chunk.clear();
         xml.read_until(b'>', &mut chunk)?;
         // Without a closing '>' this is the end of the file.
-        let Some(text) = chunk.strip_suffix(b">") else { return Ok(()) };
+        let Some(text) = chunk.strip_suffix(b">") else {
+            return Ok(());
+        };
         let text = str::from_utf8(text).map_err(std::io::Error::other)?;
-        let Some((_, tag)) = text.split_once('<') else { continue };
-        let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        let Some((_, tag)) = text.split_once('<') else {
+            continue;
+        };
+        let name = tag
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
         let local = name.rsplit(':').next().unwrap_or(name);
         match local {
             "mesh" => base = vertices.len(),
@@ -153,8 +184,12 @@ fn attrs_f32(tag: &str, keys: [&str; 3]) -> [Option<f32>; 3] {
     let mut rest = tag;
     while let Some((before, after)) = rest.split_once('=') {
         rest = after.trim_start();
-        let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
-        let Some((value, tail)) = rest[1..].split_once(quote) else { break };
+        let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+            continue;
+        };
+        let Some((value, tail)) = rest[1..].split_once(quote) else {
+            break;
+        };
         rest = tail;
         let name = before.split_whitespace().next_back();
         if let Some(i) = keys.iter().position(|key| Some(*key) == name) {
@@ -171,11 +206,16 @@ fn parse_stl(bytes: &[u8]) -> Result<Vec<Tri>, String> {
         let n = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         // Binary when the size matches exactly (some binary files start with "solid" too).
         if 84 + n * 50 == bytes.len() {
-            let f = |o: usize| f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+            let f =
+                |o: usize| f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
             return Ok((0..n)
                 .map(|i| {
                     let o = 84 + i * 50 + 12;
-                    [[f(o), f(o + 4), f(o + 8)], [f(o + 12), f(o + 16), f(o + 20)], [f(o + 24), f(o + 28), f(o + 32)]]
+                    [
+                        [f(o), f(o + 4), f(o + 8)],
+                        [f(o + 12), f(o + 16), f(o + 20)],
+                        [f(o + 24), f(o + 28), f(o + 32)],
+                    ]
                 })
                 .collect());
         }
@@ -210,11 +250,19 @@ fn parse_obj(text: &str) -> Vec<Tri> {
             Some("f") => {
                 let idx: Vec<usize> = it
                     .filter_map(|s| s.split('/').next()?.parse::<i64>().ok())
-                    .filter_map(|i| if i < 0 { verts.len().checked_sub(i.unsigned_abs() as usize) } else { (i as usize).checked_sub(1) })
+                    .filter_map(|i| {
+                        if i < 0 {
+                            verts.len().checked_sub(i.unsigned_abs() as usize)
+                        } else {
+                            (i as usize).checked_sub(1)
+                        }
+                    })
                     .collect();
                 // Polygons are fanned into triangles.
                 for k in 1..idx.len().saturating_sub(1) {
-                    if let (Some(a), Some(b), Some(c)) = (verts.get(idx[0]), verts.get(idx[k]), verts.get(idx[k + 1])) {
+                    if let (Some(a), Some(b), Some(c)) =
+                        (verts.get(idx[0]), verts.get(idx[k]), verts.get(idx[k + 1]))
+                    {
                         tris.push([*a, *b, *c]);
                     }
                 }
@@ -260,7 +308,13 @@ fn render(tris: &[Tri]) -> Option<RgbImage> {
     let span = [(max[0] - min[0]).max(1e-6), (max[1] - min[1]).max(1e-6)];
     let scale = (w * 0.84 / span[0]).min(h * 0.84 / span[1]);
     let (cx, cyy) = ((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
-    let to_px = |p: [f32; 3]| [w / 2.0 + (p[0] - cx) * scale, h / 2.0 - (p[1] - cyy) * scale, p[2]];
+    let to_px = |p: [f32; 3]| {
+        [
+            w / 2.0 + (p[0] - cx) * scale,
+            h / 2.0 - (p[1] - cyy) * scale,
+            p[2],
+        ]
+    };
 
     let (wi, hi) = (w as usize, h as usize);
     let mut depth = vec![f32::INFINITY; wi * hi];
@@ -288,7 +342,11 @@ fn render(tris: &[Tri]) -> Option<RgbImage> {
         for y in y0..=y1 {
             for x in covered([a, b, c], area, y, x0..x1 + 1) {
                 let p = center(x, y);
-                let (w0, w1, w2) = (edge(b, c, p) / area, edge(c, a, p) / area, edge(a, b, p) / area);
+                let (w0, w1, w2) = (
+                    edge(b, c, p) / area,
+                    edge(c, a, p) / area,
+                    edge(a, b, p) / area,
+                );
                 let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
                 let i = y * wi + x;
                 if z < depth[i] {
@@ -325,7 +383,11 @@ fn first(xs: Range<usize>, reached: impl Fn(usize) -> bool) -> usize {
     let Range { mut start, mut end } = xs;
     while start < end {
         let mid = (start + end) / 2;
-        if reached(mid) { end = mid } else { start = mid + 1 }
+        if reached(mid) {
+            end = mid
+        } else {
+            start = mid + 1
+        }
     }
     start
 }
@@ -341,7 +403,11 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -397,7 +463,10 @@ mod tests {
     /// Fraction of pixels that aren't background.
     fn coverage(img: &DynamicImage) -> f32 {
         let rgb = img.to_rgb8();
-        let drawn = rgb.pixels().filter(|p| p.0.iter().zip(BACKGROUND).any(|(a, b)| a.abs_diff(b) > 8)).count();
+        let drawn = rgb
+            .pixels()
+            .filter(|p| p.0.iter().zip(BACKGROUND).any(|(a, b)| a.abs_diff(b) > 8))
+            .count();
         drawn as f32 / (rgb.width() * rgb.height()) as f32
     }
 
@@ -409,7 +478,10 @@ mod tests {
         let img = preview(&bin).unwrap();
         assert_eq!((img.width(), img.height()), (WIDTH, HEIGHT));
         let c = coverage(&img);
-        assert!(c > 0.15 && c < 0.9, "cube should fill a good part of the frame, got {c}");
+        assert!(
+            c > 0.15 && c < 0.9,
+            "cube should fill a good part of the frame, got {c}"
+        );
 
         let mut ascii = String::from("solid cube\n");
         for t in cube() {
@@ -425,7 +497,11 @@ mod tests {
 
         let obj = dir.join("quad.obj");
         fs::write(&obj, "v 0 0 0\nv 10 0 0\nv 10 10 0\nv 0 10 0\nv 0 0 10\nf 1/1/1 2/2/2 3/3/3 4/4/4\nf -5 -4 -1\n").unwrap();
-        assert_eq!(parse_obj(&fs::read_to_string(&obj).unwrap()).len(), 3, "quad fanned into 2 + one negative-index triangle");
+        assert_eq!(
+            parse_obj(&fs::read_to_string(&obj).unwrap()).len(),
+            3,
+            "quad fanned into 2 + one negative-index triangle"
+        );
         assert!(coverage(&preview(&obj).unwrap()) > 0.05);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -439,7 +515,14 @@ mod tests {
         };
         let mut found = 0;
         // Width and height of the triangles: tiny, slivers in both directions, large.
-        for (w, h) in [(1.5, 1.5), (300.0, 0.01), (300.0, 2.0), (0.01, 60.0), (2.0, 60.0), (300.0, 60.0)] {
+        for (w, h) in [
+            (1.5, 1.5),
+            (300.0, 0.01),
+            (300.0, 2.0),
+            (0.01, 60.0),
+            (2.0, 60.0),
+            (300.0, 60.0),
+        ] {
             for _ in 0..500 {
                 let (x, y) = (random(1700.0), random(1400.0));
                 let [a, b, c] = std::array::from_fn(|_| [x + random(w), y + random(h), 0.0]);
@@ -453,11 +536,17 @@ mod tests {
                         let expected: Vec<usize> = (x0..x1)
                             .filter(|x| {
                                 let p = center(*x, row);
-                                [(t[1], t[2]), (t[2], t[0]), (t[0], t[1])].iter().all(|(s, e)| edge(*s, *e, p) / area >= 0.0)
+                                [(t[1], t[2]), (t[2], t[0]), (t[0], t[1])]
+                                    .iter()
+                                    .all(|(s, e)| edge(*s, *e, p) / area >= 0.0)
                             })
                             .collect();
                         found += expected.len();
-                        assert_eq!(covered(t, area, row, x0..x1).collect::<Vec<_>>(), expected, "row {row} of {t:?}");
+                        assert_eq!(
+                            covered(t, area, row, x0..x1).collect::<Vec<_>>(),
+                            expected,
+                            "row {row} of {t:?}"
+                        );
                     }
                 }
             }
@@ -468,7 +557,8 @@ mod tests {
     fn write_3mf(path: &Path, files: &[(&str, &[u8])]) {
         let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
         for (name, data) in files {
-            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
             zip.write_all(data).unwrap();
         }
         zip.finish().unwrap();
@@ -485,7 +575,10 @@ mod tests {
             <mesh><vertex x="5" y="5" z="5"/><triangle v1="0" v2="0" v3="0"/></mesh><triangle v1="0" v2="0" v3="0""#;
         let mut tris = Vec::new();
         parse_3mf_model(&model[..], &mut tris).unwrap();
-        assert_eq!(tris, vec![[[0., 0., 0.], [10., 0., 0.], [0., 10., 0.]], [[5.; 3]; 3]]);
+        assert_eq!(
+            tris,
+            vec![[[0., 0., 0.], [10., 0., 0.], [0., 10., 0.]], [[5.; 3]; 3]]
+        );
     }
 
     #[test]
@@ -501,9 +594,16 @@ mod tests {
             </resources></model>"#;
 
         let with_thumb = dir.join("plate.3mf");
-        write_3mf(&with_thumb, &[("3D/3dmodel.model", model), ("Metadata/plate_1.png", &png)]);
+        write_3mf(
+            &with_thumb,
+            &[("3D/3dmodel.model", model), ("Metadata/plate_1.png", &png)],
+        );
         let img = preview(&with_thumb).unwrap().to_rgb8();
-        assert_eq!(img.get_pixel(150, 150).0, [250, 0, 0], "embedded thumbnail is used as is");
+        assert_eq!(
+            img.get_pixel(150, 150).0,
+            [250, 0, 0],
+            "embedded thumbnail is used as is"
+        );
 
         let mesh_only = dir.join("cad.3mf");
         write_3mf(&mesh_only, &[("3D/3dmodel.model", model)]);

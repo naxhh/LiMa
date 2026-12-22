@@ -1,6 +1,10 @@
 //! The trash: deleted projects that can still be restored.
 
-use axum::{Json, extract::{Path, State}, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -41,16 +45,34 @@ pub struct RestoreTrashResponse {
 
 fn error(e: TrashError) -> ApiErrorResponse {
     match e {
-        TrashError::NotFound => ApiErrorResponse::new(StatusCode::NOT_FOUND, "trash_item_not_found", "Not in the trash"),
-        TrashError::Io(msg) => ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "trash_failed", "Trash operation failed").with_cause(&msg),
-        TrashError::Db(e) => ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string()),
+        TrashError::NotFound => ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "trash_item_not_found",
+            "Not in the trash",
+        ),
+        TrashError::Io(msg) => ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "trash_failed",
+            "Trash operation failed",
+        )
+        .with_cause(&msg),
+        TrashError::Db(e) => ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "Database failure",
+        )
+        .with_cause(&e.to_string()),
     }
 }
 
 fn expires(trashed_at: &str, days: u64) -> String {
     use time::format_description::well_known::Rfc3339;
     time::OffsetDateTime::parse(trashed_at, &Rfc3339)
-        .map(|t| (t + time::Duration::days(days as i64)).format(&Rfc3339).unwrap_or_default())
+        .map(|t| {
+            (t + time::Duration::days(days as i64))
+                .format(&Rfc3339)
+                .unwrap_or_default()
+        })
         .unwrap_or_default()
 }
 
@@ -63,8 +85,12 @@ fn expires(trashed_at: &str, days: u64) -> String {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn list_trash(State(state): State<AppState>) -> Result<Json<ListTrashResponse>, ApiErrorResponse> {
-    let rows = lima_db::queries::trash::list(state.db.pool()).await.map_err(|e| error(e.into()))?;
+pub async fn list_trash(
+    State(state): State<AppState>,
+) -> Result<Json<ListTrashResponse>, ApiErrorResponse> {
+    let rows = lima_db::queries::trash::list(state.db.pool())
+        .await
+        .map_err(|e| error(e.into()))?;
     Ok(Json(ListTrashResponse {
         retention_days: state.trash_days,
         items: rows
@@ -95,8 +121,14 @@ pub async fn list_trash(State(state): State<AppState>) -> Result<Json<ListTrashR
         (status = 500, description = "Moving the folder back failed", body = ApiErrorBody),
     )
 )]
-pub async fn restore_trash(State(state): State<AppState>, user: CurrentUser, Path(id): Path<String>) -> Result<Json<RestoreTrashResponse>, ApiErrorResponse> {
-    let project_id = crate::trash::restore(&state, &id, &user.id).await.map_err(error)?;
+pub async fn restore_trash(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Json<RestoreTrashResponse>, ApiErrorResponse> {
+    let project_id = crate::trash::restore(&state, &id, &user.id)
+        .await
+        .map_err(error)?;
     Ok(Json(RestoreTrashResponse { project_id }))
 }
 
@@ -110,8 +142,14 @@ pub async fn restore_trash(State(state): State<AppState>, user: CurrentUser, Pat
         (status = 404, description = "Not in the trash", body = ApiErrorBody),
     )
 )]
-pub async fn delete_trash_item(State(state): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiErrorResponse> {
-    let row = lima_db::queries::trash::get(state.db.pool(), &id).await.map_err(|e| error(e.into()))?.ok_or_else(|| error(TrashError::NotFound))?;
+pub async fn delete_trash_item(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiErrorResponse> {
+    let row = lima_db::queries::trash::get(state.db.pool(), &id)
+        .await
+        .map_err(|e| error(e.into()))?
+        .ok_or_else(|| error(TrashError::NotFound))?;
     crate::trash::purge(&state, &row).await.map_err(error)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -123,7 +161,10 @@ pub async fn delete_trash_item(State(state): State<AppState>, Path(id): Path<Str
     responses((status = 204, description = "Trash emptied"))
 )]
 pub async fn empty_trash(State(state): State<AppState>) -> Result<StatusCode, ApiErrorResponse> {
-    for row in lima_db::queries::trash::list(state.db.pool()).await.map_err(|e| error(e.into()))? {
+    for row in lima_db::queries::trash::list(state.db.pool())
+        .await
+        .map_err(|e| error(e.into()))?
+    {
         crate::trash::purge(&state, &row).await.map_err(error)?;
     }
     Ok(StatusCode::NO_CONTENT)

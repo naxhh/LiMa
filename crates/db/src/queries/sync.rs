@@ -77,10 +77,12 @@ pub async fn fail_interrupted_runs(pool: &Pool<Sqlite>, now: &str) -> Result<u64
 }
 
 pub async fn get_run(pool: &Pool<Sqlite>, id: &str) -> Result<Option<SyncRunRow>, sqlx::Error> {
-    sqlx::query_as::<_, SyncRunRow>(&format!("SELECT {RUN_COLUMNS} FROM sync_runs WHERE id = ?1"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as::<_, SyncRunRow>(&format!(
+        "SELECT {RUN_COLUMNS} FROM sync_runs WHERE id = ?1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn latest_run(pool: &Pool<Sqlite>) -> Result<Option<SyncRunRow>, sqlx::Error> {

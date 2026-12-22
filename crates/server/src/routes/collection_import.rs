@@ -106,21 +106,42 @@ pub struct StartSyncResponse {
 }
 
 fn db_error(e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 fn parse(url: &str) -> Result<CollectionRef, ApiErrorResponse> {
     parse_collection_url(url).ok_or_else(|| {
-        ApiErrorResponse::new(StatusCode::BAD_REQUEST, "unsupported_url", "Only Printables, MakerWorld and Thingiverse collection links can be imported.")
+        ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "unsupported_url",
+            "Only Printables, MakerWorld and Thingiverse collection links can be imported.",
+        )
     })
 }
 
-async fn fetch(state: &AppState, c: &CollectionRef) -> Result<lima_importers::collections::RemoteCollection, ApiErrorResponse> {
-    let tokens = Tokens { thingiverse: state.thingiverse_token.as_deref(), ..Default::default() };
-    lima_importers::collections::fetch_collection(&state.http, c, tokens).await.map_err(|e| match e {
-        ImportError::NotFound => ApiErrorResponse::new(StatusCode::NOT_FOUND, "collection_not_found", "No collection found at that link."),
-        e => fetch_error(e),
-    })
+async fn fetch(
+    state: &AppState,
+    c: &CollectionRef,
+) -> Result<lima_importers::collections::RemoteCollection, ApiErrorResponse> {
+    let tokens = Tokens {
+        thingiverse: state.thingiverse_token.as_deref(),
+        ..Default::default()
+    };
+    lima_importers::collections::fetch_collection(&state.http, c, tokens)
+        .await
+        .map_err(|e| match e {
+            ImportError::NotFound => ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "collection_not_found",
+                "No collection found at that link.",
+            ),
+            e => fetch_error(e),
+        })
 }
 
 /// The Bambu token from this browser, checked with Bambu. `Err` asks the UI for a login.
@@ -150,16 +171,30 @@ async fn bambu_token(state: &AppState, headers: &HeaderMap) -> Result<String, Re
         (status = 412, description = "Thingiverse token missing or rejected", body = ApiErrorBody),
     )
 )]
-pub async fn collection_preview(State(state): State<AppState>, user: CurrentUser, headers: HeaderMap, Json(body): Json<CollectionPreviewRequest>) -> Result<Json<CollectionPreviewResponse>, ApiErrorResponse> {
+pub async fn collection_preview(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    headers: HeaderMap,
+    Json(body): Json<CollectionPreviewRequest>,
+) -> Result<Json<CollectionPreviewResponse>, ApiErrorResponse> {
     let c = parse(&body.url)?;
     let remote = fetch(&state, &c).await?;
     let pool = state.db.pool();
     let mut models = Vec::with_capacity(remote.models.len());
     for m in remote.models {
         let project_id = db::project_for_url(pool, &m.url).await.map_err(db_error)?;
-        models.push(CollectionPreviewModel { id: m.id, name: m.name, url: m.url, cover: m.cover, author: m.author, project_id });
+        models.push(CollectionPreviewModel {
+            id: m.id,
+            name: m.name,
+            url: m.url,
+            cover: m.cover,
+            author: m.author,
+            project_id,
+        });
     }
-    let linked = db::by_source(pool, source_name(remote.source), &remote.source_id).await.map_err(db_error)?;
+    let linked = db::by_source(pool, source_name(remote.source), &remote.source_id)
+        .await
+        .map_err(db_error)?;
     let linked = visible_collection(pool, &user, linked).await?;
     Ok(Json(CollectionPreviewResponse {
         source: source_name(remote.source).into(),
@@ -179,16 +214,36 @@ pub async fn collection_preview(State(state): State<AppState>, user: CurrentUser
 }
 
 /// Creates the imported collection for `owner_id`, shared, under the first free name: "Toys", "Toys (2)", ...
-pub(crate) async fn free_collection(pool: &sqlx::Pool<sqlx::Sqlite>, owner_id: &str, base: &str, description: &str, now: &str) -> Result<lima_db::queries::collections::CollectionRow, ApiErrorResponse> {
+pub(crate) async fn free_collection(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    owner_id: &str,
+    base: &str,
+    description: &str,
+    now: &str,
+) -> Result<lima_db::queries::collections::CollectionRow, ApiErrorResponse> {
     use lima_db::queries::collections::{SHARED, create_collection, find_collection_id_by_name};
     for n in 1..=50 {
-        let name = if n == 1 { base.to_string() } else { format!("{base} ({n})") };
-        if find_collection_id_by_name(pool, owner_id, &name).await.map_err(db_error)?.is_some() {
+        let name = if n == 1 {
+            base.to_string()
+        } else {
+            format!("{base} ({n})")
+        };
+        if find_collection_id_by_name(pool, owner_id, &name)
+            .await
+            .map_err(db_error)?
+            .is_some()
+        {
             continue;
         }
-        return create_collection(pool, owner_id, &name, description, SHARED, now).await.map_err(db_error);
+        return create_collection(pool, owner_id, &name, description, SHARED, now)
+            .await
+            .map_err(db_error);
     }
-    Err(ApiErrorResponse::new(StatusCode::CONFLICT, "collection_name_taken", "No free collection name"))
+    Err(ApiErrorResponse::new(
+        StatusCode::CONFLICT,
+        "collection_name_taken",
+        "No free collection name",
+    ))
 }
 
 #[utoipa::path(
@@ -202,7 +257,12 @@ pub(crate) async fn free_collection(pool: &sqlx::Pool<sqlx::Sqlite>, owner_id: &
         (status = 409, description = "Already imported (code collection_already_imported)", body = ApiErrorBody),
     )
 )]
-pub async fn start_collection_import(State(state): State<AppState>, user: CurrentUser, headers: HeaderMap, Json(body): Json<StartCollectionImportRequest>) -> Response {
+pub async fn start_collection_import(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    headers: HeaderMap,
+    Json(body): Json<StartCollectionImportRequest>,
+) -> Response {
     match start_inner(state, user, headers, body).await {
         Ok(r) => (StatusCode::ACCEPTED, Json(r)).into_response(),
         Err(r) => r,
@@ -211,32 +271,70 @@ pub async fn start_collection_import(State(state): State<AppState>, user: Curren
 
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, body: StartCollectionImportRequest) -> Result<StartCollectionImportResponse, Response> {
+async fn start_inner(
+    state: AppState,
+    user: CurrentUser,
+    headers: HeaderMap,
+    body: StartCollectionImportRequest,
+) -> Result<StartCollectionImportResponse, Response> {
     let c = parse(&body.url).map_err(IntoResponse::into_response)?;
-    let remote = fetch(&state, &c).await.map_err(IntoResponse::into_response)?;
+    let remote = fetch(&state, &c)
+        .await
+        .map_err(IntoResponse::into_response)?;
     let pool = state.db.pool();
     let source = source_name(remote.source);
-    if let Some(existing) = db::by_source(pool, source, &remote.source_id).await.map_err(|e| db_error(e).into_response())? {
-        let error = ApiErrorResponse::new(StatusCode::CONFLICT, "collection_already_imported", "That collection was already imported.");
-        return Err(match visible_collection(pool, &user, Some(existing)).await.map_err(IntoResponse::into_response)? {
-            Some(visible) => error.with_cause(&visible.collection_id).into_response(),
-            None => error.into_response(),
-        });
+    if let Some(existing) = db::by_source(pool, source, &remote.source_id)
+        .await
+        .map_err(|e| db_error(e).into_response())?
+    {
+        let error = ApiErrorResponse::new(
+            StatusCode::CONFLICT,
+            "collection_already_imported",
+            "That collection was already imported.",
+        );
+        return Err(
+            match visible_collection(pool, &user, Some(existing))
+                .await
+                .map_err(IntoResponse::into_response)?
+            {
+                Some(visible) => error.with_cause(&visible.collection_id).into_response(),
+                None => error.into_response(),
+            },
+        );
     }
 
     let selected: HashSet<String> = body.model_ids.into_iter().collect();
-    let token = if remote.source == Source::Makerworld && !selected.is_empty() { Some(bambu_token(&state, &headers).await?) } else { None };
-    let printables_token = printables_token_from_headers(&headers).filter(|_| remote.source == Source::Printables);
+    let token = if remote.source == Source::Makerworld && !selected.is_empty() {
+        Some(bambu_token(&state, &headers).await?)
+    } else {
+        None
+    };
+    let printables_token =
+        printables_token_from_headers(&headers).filter(|_| remote.source == Source::Printables);
     let now = now_rfc3339();
     if body.keep_in_sync
         && let Some(t) = &token
     {
-        db::set_token(pool, BAMBU_TOKEN, t, &now).await.map_err(|e| db_error(e).into_response())?;
+        db::set_token(pool, BAMBU_TOKEN, t, &now)
+            .await
+            .map_err(|e| db_error(e).into_response())?;
     }
 
-    let base = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&remote.name).to_string();
-    let base = if base.is_empty() { format!("{source} collection {}", remote.source_id) } else { base };
-    let collection = free_collection(pool, &user.id, &base, &remote.description, &now).await.map_err(IntoResponse::into_response)?;
+    let base = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&remote.name)
+        .to_string();
+    let base = if base.is_empty() {
+        format!("{source} collection {}", remote.source_id)
+    } else {
+        base
+    };
+    let collection = free_collection(pool, &user.id, &base, &remote.description, &now)
+        .await
+        .map_err(IntoResponse::into_response)?;
 
     let row = SourceRow {
         id: uuid::Uuid::new_v4().to_string(),
@@ -249,9 +347,23 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
         last_error: None,
         created_at: now,
     };
-    db::create(pool, &row).await.map_err(|e| db_error(e).into_response())?;
-    let job_id = collection_sync::start(&state, row, Some(selected), token, printables_token, "import", Some(&user.id)).await;
-    Ok(StartCollectionImportResponse { job_id, collection_id: collection.id })
+    db::create(pool, &row)
+        .await
+        .map_err(|e| db_error(e).into_response())?;
+    let job_id = collection_sync::start(
+        &state,
+        row,
+        Some(selected),
+        token,
+        printables_token,
+        "import",
+        Some(&user.id),
+    )
+    .await;
+    Ok(StartCollectionImportResponse {
+        job_id,
+        collection_id: collection.id,
+    })
 }
 
 #[utoipa::path(
@@ -264,38 +376,76 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
         (status = 404, description = "Unknown job, finished more than an hour ago, or started by another user (admins see every job)", body = ApiErrorBody),
     )
 )]
-pub async fn collection_job_status(State(state): State<AppState>, user: CurrentUser, Path(job_id): Path<String>) -> Result<Json<CollectionJob>, ApiErrorResponse> {
+pub async fn collection_job_status(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(job_id): Path<String>,
+) -> Result<Json<CollectionJob>, ApiErrorResponse> {
     collection_sync::job_for(&state, &job_id, &user)
         .map(Json)
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Unknown import job"))
+        .ok_or_else(|| {
+            ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Unknown import job")
+        })
 }
 
 /// The source, when the collection it fills is one the user can see.
-async fn visible_collection(pool: &sqlx::Pool<sqlx::Sqlite>, user: &CurrentUser, source: Option<SourceRow>) -> Result<Option<SourceRow>, ApiErrorResponse> {
-    let Some(source) = source else { return Ok(None) };
-    let collection = lima_db::queries::collections::get_collection(pool, &source.collection_id).await.map_err(db_error)?;
-    Ok(collection.filter(|c| c.visible_to(&user.viewer())).map(|_| source))
+async fn visible_collection(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    user: &CurrentUser,
+    source: Option<SourceRow>,
+) -> Result<Option<SourceRow>, ApiErrorResponse> {
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    let collection = lima_db::queries::collections::get_collection(pool, &source.collection_id)
+        .await
+        .map_err(db_error)?;
+    Ok(collection
+        .filter(|c| c.visible_to(&user.viewer()))
+        .map(|_| source))
 }
 
 /// The source of a collection the user can change (its owner, or an admin): 404 for one they
 /// can't see, 403 for one they can only look at.
-async fn source_of(state: &AppState, user: &CurrentUser, collection_id: &str) -> Result<SourceRow, ApiErrorResponse> {
+async fn source_of(
+    state: &AppState,
+    user: &CurrentUser,
+    collection_id: &str,
+) -> Result<SourceRow, ApiErrorResponse> {
     crate::routes::collections::editable(state.db.pool(), &user.viewer(), collection_id).await?;
     db::by_collection(state.db.pool(), collection_id)
         .await
         .map_err(db_error)?
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "no_source", "This collection wasn't imported from a site"))
+        .ok_or_else(|| {
+            ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "no_source",
+                "This collection wasn't imported from a site",
+            )
+        })
 }
 
-async fn source_response(state: &AppState, user: &CurrentUser, s: SourceRow) -> Result<CollectionSourceResponse, ApiErrorResponse> {
+async fn source_response(
+    state: &AppState,
+    user: &CurrentUser,
+    s: SourceRow,
+) -> Result<CollectionSourceResponse, ApiErrorResponse> {
     let items = db::items(state.db.pool(), &s.id).await.map_err(db_error)?;
-    let has_login = s.source != "makerworld" || db::token(state.db.pool(), BAMBU_TOKEN).await.map_err(db_error)?.is_some();
+    let has_login = s.source != "makerworld"
+        || db::token(state.db.pool(), BAMBU_TOKEN)
+            .await
+            .map_err(db_error)?
+            .is_some();
     Ok(CollectionSourceResponse {
         // Only a job the user may follow; someone else's sync of it is not shown.
-        job_id: collection_sync::running_job(state, &s.collection_id).filter(|id| collection_sync::job_for(state, id, user).is_some()),
+        job_id: collection_sync::running_job(state, &s.collection_id)
+            .filter(|id| collection_sync::job_for(state, id, user).is_some()),
         models: items.len(),
         excluded: items.iter().filter(|i| i.excluded).count(),
-        failed: items.iter().filter(|i| !i.excluded && i.project_id.is_none() && i.last_error.is_some()).count(),
+        failed: items
+            .iter()
+            .filter(|i| !i.excluded && i.project_id.is_none() && i.last_error.is_some())
+            .count(),
         source: s.source,
         url: s.url,
         keep_in_sync: s.keep_in_sync,
@@ -317,7 +467,11 @@ async fn source_response(state: &AppState, user: &CurrentUser, s: SourceRow) -> 
         (status = 404, description = "Collection not found, or not imported from a site", body = ApiErrorBody),
     )
 )]
-pub async fn get_collection_source(State(state): State<AppState>, user: CurrentUser, Path(collection_id): Path<String>) -> Result<Json<CollectionSourceResponse>, ApiErrorResponse> {
+pub async fn get_collection_source(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(collection_id): Path<String>,
+) -> Result<Json<CollectionSourceResponse>, ApiErrorResponse> {
     let s = source_of(&state, &user, &collection_id).await?;
     Ok(Json(source_response(&state, &user, s).await?))
 }
@@ -344,14 +498,26 @@ pub async fn update_collection_source(
     headers: HeaderMap,
     Json(body): Json<UpdateCollectionSourceRequest>,
 ) -> Result<Json<CollectionSourceResponse>, Response> {
-    let s = source_of(&state, &user, &collection_id).await.map_err(IntoResponse::into_response)?;
+    let s = source_of(&state, &user, &collection_id)
+        .await
+        .map_err(IntoResponse::into_response)?;
     if body.keep_in_sync && s.source == "makerworld" {
         let token = bambu_token(&state, &headers).await?;
-        db::set_token(state.db.pool(), BAMBU_TOKEN, &token, &now_rfc3339()).await.map_err(|e| db_error(e).into_response())?;
+        db::set_token(state.db.pool(), BAMBU_TOKEN, &token, &now_rfc3339())
+            .await
+            .map_err(|e| db_error(e).into_response())?;
     }
-    db::set_keep_in_sync(state.db.pool(), &s.id, body.keep_in_sync).await.map_err(|e| db_error(e).into_response())?;
-    let s = source_of(&state, &user, &collection_id).await.map_err(IntoResponse::into_response)?;
-    Ok(Json(source_response(&state, &user, s).await.map_err(IntoResponse::into_response)?))
+    db::set_keep_in_sync(state.db.pool(), &s.id, body.keep_in_sync)
+        .await
+        .map_err(|e| db_error(e).into_response())?;
+    let s = source_of(&state, &user, &collection_id)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    Ok(Json(
+        source_response(&state, &user, s)
+            .await
+            .map_err(IntoResponse::into_response)?,
+    ))
 }
 
 #[utoipa::path(
@@ -366,29 +532,52 @@ pub async fn update_collection_source(
         (status = 409, description = "Another user's sync of this collection is running (code sync_running)", body = ApiErrorBody),
     )
 )]
-pub async fn sync_collection_now(State(state): State<AppState>, user: CurrentUser, Path(collection_id): Path<String>, headers: HeaderMap) -> Result<(StatusCode, Json<StartSyncResponse>), ApiErrorResponse> {
+pub async fn sync_collection_now(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(collection_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<(StatusCode, Json<StartSyncResponse>), ApiErrorResponse> {
     let s = source_of(&state, &user, &collection_id).await?;
     // Someone else's run of this collection is already going: don't hand out its job.
     if let Some(running) = collection_sync::running_job(&state, &collection_id)
         && collection_sync::job_for(&state, &running, &user).is_none()
     {
-        return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "sync_running", "Another user is already syncing this collection"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::CONFLICT,
+            "sync_running",
+            "Another user is already syncing this collection",
+        ));
     }
     // This browser's login first (and refresh the stored one with it), else the stored one.
     let token = if s.source == "makerworld" {
         match bambu::token_from_headers(&headers) {
             Some(t) => {
                 if s.keep_in_sync {
-                    db::set_token(state.db.pool(), BAMBU_TOKEN, &t, &now_rfc3339()).await.map_err(db_error)?;
+                    db::set_token(state.db.pool(), BAMBU_TOKEN, &t, &now_rfc3339())
+                        .await
+                        .map_err(db_error)?;
                 }
                 Some(t)
             }
-            None => db::token(state.db.pool(), BAMBU_TOKEN).await.map_err(db_error)?,
+            None => db::token(state.db.pool(), BAMBU_TOKEN)
+                .await
+                .map_err(db_error)?,
         }
     } else {
         None
     };
-    let printables_token = printables_token_from_headers(&headers).filter(|_| s.source == "printables");
-    let job_id = collection_sync::start(&state, s, None, token, printables_token, "manual", Some(&user.id)).await;
+    let printables_token =
+        printables_token_from_headers(&headers).filter(|_| s.source == "printables");
+    let job_id = collection_sync::start(
+        &state,
+        s,
+        None,
+        token,
+        printables_token,
+        "manual",
+        Some(&user.id),
+    )
+    .await;
     Ok((StatusCode::ACCEPTED, Json(StartSyncResponse { job_id })))
 }

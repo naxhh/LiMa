@@ -16,7 +16,12 @@ impl Fixture {
     async fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("lima-sync-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(dir.join("library")).unwrap();
-        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("lima.db").display())).await.unwrap();
+        let db = Db::connect(&format!(
+            "sqlite:{}?mode=rwc",
+            dir.join("lima.db").display()
+        ))
+        .await
+        .unwrap();
         db.migrate().await.unwrap();
         Self { dir, db }
     }
@@ -32,7 +37,9 @@ impl Fixture {
     fn write_png(&self, rel: &str, width: u32, color: [u8; 3]) {
         let path = self.library().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        image::RgbImage::from_pixel(width, width / 2, image::Rgb(color)).save(path).unwrap();
+        image::RgbImage::from_pixel(width, width / 2, image::Rgb(color))
+            .save(path)
+            .unwrap();
     }
 
     fn write(&self, rel: &str, contents: &str) {
@@ -42,11 +49,16 @@ impl Fixture {
     }
 
     async fn manager(&self) -> SyncManager {
-        SyncManager::new(self.db.pool().clone(), self.library(), self.thumbs()).await.unwrap()
+        SyncManager::new(self.db.pool().clone(), self.library(), self.thumbs())
+            .await
+            .unwrap()
     }
 
     async fn count(&self, sql: &str) -> i64 {
-        sqlx::query_scalar::<_, i64>(sql).fetch_one(self.db.pool()).await.unwrap()
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(self.db.pool())
+            .await
+            .unwrap()
     }
 }
 
@@ -58,7 +70,10 @@ impl Drop for Fixture {
 
 async fn wait_done(pool: &Pool<Sqlite>, run_id: &str) -> SyncRunRow {
     for _ in 0..200 {
-        let run = lima_db::queries::sync::get_run(pool, run_id).await.unwrap().unwrap();
+        let run = lima_db::queries::sync::get_run(pool, run_id)
+            .await
+            .unwrap()
+            .unwrap();
         if run.status != "running" {
             return run;
         }
@@ -104,7 +119,10 @@ async fn indexes_existing_folders() {
     assert_eq!(fx.count("SELECT COUNT(*) FROM projects").await, 2);
     assert_eq!(fx.count("SELECT COUNT(*) FROM assets").await, 3);
     assert_eq!(
-        fx.count("SELECT COUNT(*) FROM assets WHERE file_path = 'photos/cover.png' AND kind = 'image'").await,
+        fx.count(
+            "SELECT COUNT(*) FROM assets WHERE file_path = 'photos/cover.png' AND kind = 'image'"
+        )
+        .await,
         1
     );
     // First image becomes the main image.
@@ -116,14 +134,27 @@ async fn indexes_existing_folders() {
         1
     );
 
-    let events = lima_db::queries::sync::list_events(fx.db.pool(), &run.id, 0, 100).await.unwrap();
+    let events = lima_db::queries::sync::list_events(fx.db.pool(), &run.id, 0, 100)
+        .await
+        .unwrap();
     let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(kinds, ["run_started", "project_added", "project_added", "run_finished"]);
+    assert_eq!(
+        kinds,
+        [
+            "run_started",
+            "project_added",
+            "project_added",
+            "run_finished"
+        ]
+    );
 
     // A second run with no changes is a no-op.
     let again = run_full(&fx, &manager).await;
     assert_eq!(again.status, "complete");
-    assert_eq!(again.stats.projects_added + again.stats.assets_added + again.stats.assets_updated, 0);
+    assert_eq!(
+        again.stats.projects_added + again.stats.assets_added + again.stats.assets_updated,
+        0
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -152,7 +183,11 @@ async fn reconciles_changes() {
     assert_eq!(fx.count("SELECT COUNT(*) FROM projects").await, 1);
     assert_eq!(fx.count("SELECT COUNT(*) FROM assets").await, 2);
     // The removed cover was the main image.
-    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NOT NULL").await, 0);
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NOT NULL")
+            .await,
+        0
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -172,7 +207,13 @@ async fn refuses_to_wipe_when_library_looks_unmounted() {
 #[tokio::test(flavor = "multi_thread")]
 async fn fails_when_library_missing() {
     let fx = Fixture::new().await;
-    let manager = SyncManager::new(fx.db.pool().clone(), Path::new("/definitely/not/here"), fx.thumbs()).await.unwrap();
+    let manager = SyncManager::new(
+        fx.db.pool().clone(),
+        Path::new("/definitely/not/here"),
+        fx.thumbs(),
+    )
+    .await
+    .unwrap();
     let run = run_full(&fx, &manager).await;
     assert_eq!(run.status, "failed");
 }
@@ -184,7 +225,10 @@ async fn only_one_run_at_a_time() {
         fx.write(&format!("p{i}/model.stl"), "solid");
     }
     let manager = fx.manager().await;
-    let first = manager.start(SyncMode::Full, SyncReason::Manual).await.unwrap();
+    let first = manager
+        .start(SyncMode::Full, SyncReason::Manual)
+        .await
+        .unwrap();
     match manager.start(SyncMode::Full, SyncReason::Manual).await {
         Err(StartSyncError::AlreadyRunning { run_id }) => assert_eq!(run_id, first.id),
         other => panic!("expected AlreadyRunning, got {other:?}"),
@@ -195,9 +239,21 @@ async fn only_one_run_at_a_time() {
 #[tokio::test(flavor = "multi_thread")]
 async fn startup_fails_leftover_runs() {
     let fx = Fixture::new().await;
-    lima_db::queries::sync::create_run(fx.db.pool(), "stale", "full", "manual", &Default::default(), &now()).await.unwrap();
+    lima_db::queries::sync::create_run(
+        fx.db.pool(),
+        "stale",
+        "full",
+        "manual",
+        &Default::default(),
+        &now(),
+    )
+    .await
+    .unwrap();
     let _manager = fx.manager().await;
-    let run = lima_db::queries::sync::get_run(fx.db.pool(), "stale").await.unwrap().unwrap();
+    let run = lima_db::queries::sync::get_run(fx.db.pool(), "stale")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(run.status, "failed");
 }
 
@@ -223,7 +279,10 @@ async fn hashes_new_and_changed_files() {
     let run = run_mode(&fx, &manager, SyncMode::Incremental).await;
     assert_eq!(run.status, "complete", "error: {}", run.error);
     assert_eq!(run.stats.assets_hashed, 2);
-    assert_eq!(stored_hash(&fx, "benchy.stl").await, Some(blake3_hex("solid")));
+    assert_eq!(
+        stored_hash(&fx, "benchy.stl").await,
+        Some(blake3_hex("solid"))
+    );
 
     // Unchanged files are not re-hashed by an incremental run.
     let again = run_mode(&fx, &manager, SyncMode::Incremental).await;
@@ -234,7 +293,10 @@ async fn hashes_new_and_changed_files() {
     let changed = run_mode(&fx, &manager, SyncMode::Incremental).await;
     assert_eq!(changed.stats.assets_hashed, 1);
     assert_eq!(changed.stats.assets_updated, 1);
-    assert_eq!(stored_hash(&fx, "benchy.stl").await, Some(blake3_hex("solid v2")));
+    assert_eq!(
+        stored_hash(&fx, "benchy.stl").await,
+        Some(blake3_hex("solid v2"))
+    );
 
     // A full run verifies every file.
     let full = run_mode(&fx, &manager, SyncMode::Full).await;
@@ -249,11 +311,17 @@ async fn backfills_missing_hashes() {
     let manager = fx.manager().await;
     run_mode(&fx, &manager, SyncMode::Incremental).await;
 
-    sqlx::query("UPDATE assets SET file_hash = NULL").execute(fx.db.pool()).await.unwrap();
+    sqlx::query("UPDATE assets SET file_hash = NULL")
+        .execute(fx.db.pool())
+        .await
+        .unwrap();
     let run = run_mode(&fx, &manager, SyncMode::Incremental).await;
     assert_eq!(run.stats.assets_hashed, 1);
     assert_eq!(run.stats.assets_updated, 0);
-    assert_eq!(stored_hash(&fx, "benchy.stl").await, Some(blake3_hex("solid")));
+    assert_eq!(
+        stored_hash(&fx, "benchy.stl").await,
+        Some(blake3_hex("solid"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -267,15 +335,28 @@ async fn full_run_detects_in_place_rewrites() {
     let path = fx.library().join("benchy/benchy.stl");
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
     fs::write(&path, "bbbbb").unwrap();
-    fs::File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
 
     let incremental = run_mode(&fx, &manager, SyncMode::Incremental).await;
-    assert_eq!(incremental.stats.assets_updated, 0, "incremental trusts stat data");
+    assert_eq!(
+        incremental.stats.assets_updated, 0,
+        "incremental trusts stat data"
+    );
 
     let full = run_mode(&fx, &manager, SyncMode::Full).await;
     assert_eq!(full.stats.assets_updated, 1);
-    assert_eq!(stored_hash(&fx, "benchy.stl").await, Some(blake3_hex("bbbbb")));
-    let events = lima_db::queries::sync::list_events(fx.db.pool(), &full.id, 0, 100).await.unwrap();
+    assert_eq!(
+        stored_hash(&fx, "benchy.stl").await,
+        Some(blake3_hex("bbbbb"))
+    );
+    let events = lima_db::queries::sync::list_events(fx.db.pool(), &full.id, 0, 100)
+        .await
+        .unwrap();
     assert!(events.iter().any(|e| e.kind == "asset_content_changed"));
 }
 
@@ -306,8 +387,14 @@ async fn manages_thumbnails() {
     let img = image::open(&thumb).unwrap();
     assert_eq!((img.width(), img.height()), (1024, 512));
 
-    let events = lima_db::queries::sync::list_events(fx.db.pool(), &run.id, 0, 100).await.unwrap();
-    assert!(events.iter().any(|e| e.kind == "thumbnail_failed" && e.data["path"] == "benchy/broken.jpg"));
+    let events = lima_db::queries::sync::list_events(fx.db.pool(), &run.id, 0, 100)
+        .await
+        .unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.kind == "thumbnail_failed" && e.data["path"] == "benchy/broken.jpg")
+    );
 
     // Unchanged images keep their thumbnail; a deleted thumbnail is recreated.
     let (dragon_project, dragon_id) = asset_id(&fx, "dragon.png").await;
@@ -345,10 +432,17 @@ async fn scoped_run_only_touches_requested_folders() {
     fx.write("castle/castle.stl", "castle");
 
     let run = manager
-        .start_scoped(SyncMode::Incremental, SyncReason::Watcher, Some(vec!["benchy".into(), "castle".into()]))
+        .start_scoped(
+            SyncMode::Incremental,
+            SyncReason::Watcher,
+            Some(vec!["benchy".into(), "castle".into()]),
+        )
         .await
         .unwrap();
-    assert_eq!(run.options.folders.as_deref(), Some(&["benchy".to_string(), "castle".to_string()][..]));
+    assert_eq!(
+        run.options.folders.as_deref(),
+        Some(&["benchy".to_string(), "castle".to_string()][..])
+    );
     let done = wait_done(fx.db.pool(), &run.id).await;
     assert_eq!(done.status, "complete", "error: {}", done.error);
     assert_eq!(done.stats.projects_total, 2);
@@ -356,12 +450,20 @@ async fn scoped_run_only_touches_requested_folders() {
     assert_eq!(done.stats.assets_added, 2);
     // dragon is gone from disk but was out of scope: still indexed.
     assert_eq!(done.stats.projects_removed, 0);
-    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'").await, 1);
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'")
+            .await,
+        1
+    );
 
     // Scoping to a removed folder removes it.
     manager.wait_idle().await;
     let run = manager
-        .start_scoped(SyncMode::Incremental, SyncReason::Watcher, Some(vec!["dragon".into()]))
+        .start_scoped(
+            SyncMode::Incremental,
+            SyncReason::Watcher,
+            Some(vec!["dragon".into()]),
+        )
         .await
         .unwrap();
     let done = wait_done(fx.db.pool(), &run.id).await;
@@ -376,7 +478,10 @@ async fn wait_for(fx: &Fixture, sql: &str, expected: i64) {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("timed out waiting for `{sql}` == {expected} (got {})", fx.count(sql).await);
+    panic!(
+        "timed out waiting for `{sql}` == {expected} (got {})",
+        fx.count(sql).await
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -398,31 +503,53 @@ async fn watcher_syncs_changed_folders() {
     fx.write("dragon/notes.txt", "notes");
     wait_for(&fx, "SELECT COUNT(*) FROM assets a JOIN projects p ON p.id = a.project_id WHERE p.folder_path = 'dragon'", 2).await;
 
-    let run = lima_db::queries::sync::latest_run(fx.db.pool()).await.unwrap().unwrap();
+    let run = lima_db::queries::sync::latest_run(fx.db.pool())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(run.reason, "watcher");
     assert_eq!(run.options.folders, Some(vec!["dragon".to_string()]));
 
     // File removed from an existing project.
     fs::remove_file(fx.library().join("benchy/benchy.stl")).unwrap();
-    wait_for(&fx, "SELECT COUNT(*) FROM assets WHERE file_path = 'benchy.stl'", 0).await;
+    wait_for(
+        &fx,
+        "SELECT COUNT(*) FROM assets WHERE file_path = 'benchy.stl'",
+        0,
+    )
+    .await;
 
     // Whole project folder removed.
     fs::remove_dir_all(fx.library().join("dragon")).unwrap();
-    wait_for(&fx, "SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'", 0).await;
+    wait_for(
+        &fx,
+        "SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'",
+        0,
+    )
+    .await;
 
     // Hidden files do not trigger runs.
     manager.wait_idle().await;
     let runs_before = fx.count("SELECT COUNT(*) FROM sync_runs").await;
     fx.write("benchy/.DS_Store", "junk");
     tokio::time::sleep(Duration::from_millis(900)).await;
-    assert_eq!(fx.count("SELECT COUNT(*) FROM sync_runs").await, runs_before);
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM sync_runs").await,
+        runs_before
+    );
     assert!(manager.watcher_status().pending_folders.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn watcher_reports_missing_library() {
     let fx = Fixture::new().await;
-    let manager = SyncManager::new(fx.db.pool().clone(), Path::new("/definitely/not/here"), fx.thumbs()).await.unwrap();
+    let manager = SyncManager::new(
+        fx.db.pool().clone(),
+        Path::new("/definitely/not/here"),
+        fx.thumbs(),
+    )
+    .await
+    .unwrap();
     manager.start_watcher(WatcherConfig::default());
     let status = manager.watcher_status();
     assert!(status.enabled && !status.active);
@@ -443,25 +570,49 @@ async fn skips_ignored_folders_until_unignored() {
         .fetch_one(fx.db.pool())
         .await
         .unwrap();
-    lima_db::queries::projects_delete::remove_project_keep_files(fx.db.pool(), &dragon, "t").await.unwrap();
+    lima_db::queries::projects_delete::remove_project_keep_files(fx.db.pool(), &dragon, "t")
+        .await
+        .unwrap();
 
     for mode in [SyncMode::Incremental, SyncMode::Full] {
         let run = run_mode(&fx, &manager, mode).await;
         assert_eq!(run.status, "complete", "error: {}", run.error);
         assert_eq!(run.stats.projects_total, 1, "{mode:?}");
-        assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'").await, 0, "{mode:?}");
+        assert_eq!(
+            fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'")
+                .await,
+            0,
+            "{mode:?}"
+        );
     }
     assert!(fx.library().join("dragon/dragon.3mf").exists());
 
     // A scoped run (what the watcher does) skips it too.
-    let run = manager.start_scoped(SyncMode::Incremental, SyncReason::Watcher, Some(vec!["dragon".into()])).await.unwrap();
+    let run = manager
+        .start_scoped(
+            SyncMode::Incremental,
+            SyncReason::Watcher,
+            Some(vec!["dragon".into()]),
+        )
+        .await
+        .unwrap();
     wait_done(fx.db.pool(), &run.id).await;
     manager.wait_idle().await;
-    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'").await, 0);
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'")
+            .await,
+        0
+    );
 
-    lima_db::queries::ignored_folders::unignore(fx.db.pool(), "dragon").await.unwrap();
+    lima_db::queries::ignored_folders::unignore(fx.db.pool(), "dragon")
+        .await
+        .unwrap();
     run_mode(&fx, &manager, SyncMode::Incremental).await;
-    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'").await, 1);
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM projects WHERE folder_path = 'dragon'")
+            .await,
+        1
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -486,21 +637,42 @@ async fn previews_models_once() {
     let manager = fx.manager().await;
     let run = run_mode(&fx, &manager, SyncMode::Incremental).await;
     assert_eq!(run.status, "complete", "error: {}", run.error);
-    assert_eq!(run.stats.thumbnails_generated, 1, "only the STL can be previewed");
-    assert_eq!(run.stats.errors, 0, "a model without a preview isn't an error");
+    assert_eq!(
+        run.stats.thumbnails_generated, 1,
+        "only the STL can be previewed"
+    );
+    assert_eq!(
+        run.stats.errors, 0,
+        "a model without a preview isn't an error"
+    );
 
     let pool = fx.db.pool().clone();
     let id = |name: &'static str| {
         let pool = pool.clone();
-        async move { sqlx::query_scalar::<_, String>("SELECT id FROM assets WHERE file_path = ?1").bind(name).fetch_one(&pool).await.unwrap() }
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT id FROM assets WHERE file_path = ?1")
+                .bind(name)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
     };
-    let project: String = sqlx::query_scalar("SELECT id FROM projects").fetch_one(fx.db.pool()).await.unwrap();
+    let project: String = sqlx::query_scalar("SELECT id FROM projects")
+        .fetch_one(fx.db.pool())
+        .await
+        .unwrap();
     let stl_thumb = crate::thumbnails::thumb_path(&fx.thumbs(), &project, &id("bracket.stl").await);
     assert_eq!(image::open(&stl_thumb).unwrap().width(), 1024);
     let broken = crate::thumbnails::thumb_path(&fx.thumbs(), &project, &id("broken.3mf").await);
-    assert!(!broken.exists() && broken.with_extension("none").exists(), "failure is remembered");
+    assert!(
+        !broken.exists() && broken.with_extension("none").exists(),
+        "failure is remembered"
+    );
     let step = crate::thumbnails::thumb_path(&fx.thumbs(), &project, &id("part.step").await);
-    assert!(!step.exists() && !step.with_extension("none").exists(), "STEP isn't attempted");
+    assert!(
+        !step.exists() && !step.with_extension("none").exists(),
+        "STEP isn't attempted"
+    );
 
     // Nothing is retried on the next sync.
     let again = run_mode(&fx, &manager, SyncMode::Incremental).await;
@@ -514,13 +686,23 @@ async fn clears_a_cover_that_points_at_a_missing_file() {
     let manager = fx.manager().await;
     run_full(&fx, &manager).await;
     // A cover left over from an image deleted earlier.
-    sqlx::query("UPDATE projects SET main_image_id = 'gone'").execute(fx.db.pool()).await.unwrap();
+    sqlx::query("UPDATE projects SET main_image_id = 'gone'")
+        .execute(fx.db.pool())
+        .await
+        .unwrap();
 
     run_mode(&fx, &manager, SyncMode::Incremental).await;
-    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NULL").await, 1);
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NULL")
+            .await,
+        1
+    );
 
     // With an image available, it becomes the cover instead.
-    sqlx::query("UPDATE projects SET main_image_id = 'gone'").execute(fx.db.pool()).await.unwrap();
+    sqlx::query("UPDATE projects SET main_image_id = 'gone'")
+        .execute(fx.db.pool())
+        .await
+        .unwrap();
     fx.write_png("benchy/photo.png", 64, [1, 2, 3]);
     run_mode(&fx, &manager, SyncMode::Incremental).await;
     assert_eq!(
@@ -537,17 +719,30 @@ async fn deleting_a_cover_file_clears_every_project_using_it() {
     let manager = fx.manager().await;
     run_full(&fx, &manager).await;
     // The API accepts any asset as a cover, so another project can use this one.
-    sqlx::query("UPDATE projects SET main_image_id = (SELECT id FROM assets WHERE file_path = 'cover.png')")
-        .execute(fx.db.pool())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE projects SET main_image_id = (SELECT id FROM assets WHERE file_path = 'cover.png')",
+    )
+    .execute(fx.db.pool())
+    .await
+    .unwrap();
 
     fs::remove_file(fx.library().join("benchy/cover.png")).unwrap();
     // Only benchy is scanned, so dragon's cover isn't fixed by its own scan.
     let run = manager
-        .start_scoped(SyncMode::Incremental, SyncReason::Manual, Some(vec!["benchy".to_string()]))
+        .start_scoped(
+            SyncMode::Incremental,
+            SyncReason::Manual,
+            Some(vec!["benchy".to_string()]),
+        )
         .await
         .unwrap();
-    assert_eq!(wait_done(fx.db.pool(), &run.id).await.stats.assets_removed, 1);
-    assert_eq!(fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NOT NULL").await, 0);
+    assert_eq!(
+        wait_done(fx.db.pool(), &run.id).await.stats.assets_removed,
+        1
+    );
+    assert_eq!(
+        fx.count("SELECT COUNT(*) FROM projects WHERE main_image_id IS NOT NULL")
+            .await,
+        0
+    );
 }

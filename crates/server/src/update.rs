@@ -86,16 +86,26 @@ pub async fn update_from_bundle(
     project_id: &str,
     bundle_id: &str,
 ) -> Result<(Vec<ProjectAssetRow>, MergeOutcome), MergeError> {
-    let project = projects_detail::get_project(state.db.pool(), project_id).await.map_err(project_not_found)?;
-    let bundle_dir = state.paths.bundle(bundle_id).ok_or(MergeError::BundleNotFound)?;
-    let meta = crate::bundles::read_bundle_meta(&bundle_dir).await.map_err(|e| MergeError::Io(e.to_string()))?;
+    let project = projects_detail::get_project(state.db.pool(), project_id)
+        .await
+        .map_err(project_not_found)?;
+    let bundle_dir = state
+        .paths
+        .bundle(bundle_id)
+        .ok_or(MergeError::BundleNotFound)?;
+    let meta = crate::bundles::read_bundle_meta(&bundle_dir)
+        .await
+        .map_err(|e| MergeError::Io(e.to_string()))?;
     if meta.files.is_empty() {
         return Err(MergeError::EmptyBundle);
     }
 
     let project_dir = state.paths.project_dir(&project.folder_path);
     let existing = projects_detail::get_project_assets(state.db.pool(), project_id).await?;
-    let mut by_path: HashMap<String, ProjectAssetRow> = existing.into_iter().map(|a| (a.file_path.clone(), a)).collect();
+    let mut by_path: HashMap<String, ProjectAssetRow> = existing
+        .into_iter()
+        .map(|a| (a.file_path.clone(), a))
+        .collect();
     let mut rows = Vec::with_capacity(meta.files.len());
     let mut outcome = MergeOutcome::default();
 
@@ -120,7 +130,9 @@ pub async fn update_from_bundle(
             None => None,
         };
 
-        if same_content(old_hash.as_deref(), new_hash.as_deref()) && tokio::fs::metadata(&dst).await.is_ok() {
+        if same_content(old_hash.as_deref(), new_hash.as_deref())
+            && tokio::fs::metadata(&dst).await.is_ok()
+        {
             outcome.unchanged += 1;
             // An unindexed file that happens to match still gets its asset row.
             rows.push(match old {
@@ -151,21 +163,33 @@ pub async fn update_from_bundle(
     Ok((rows, outcome))
 }
 
-async fn replace_asset(state: &AppState, project_id: &str, asset: &ProjectAssetRow, dst: &Path) -> Result<(), MergeError> {
+async fn replace_asset(
+    state: &AppState,
+    project_id: &str,
+    asset: &ProjectAssetRow,
+    dst: &Path,
+) -> Result<(), MergeError> {
     if state.trash_days > 0 {
         crate::trash::trash_file(state, project_id, &asset.id, None)
             .await
             .map_err(|e| MergeError::Io(format!("could not trash the replaced file: {e:?}")))?;
-    } else if let Err(e) = lima_db::queries::assets::delete_asset(state.db.pool(), &state.paths, project_id, &asset.id).await {
+    } else if let Err(e) =
+        lima_db::queries::assets::delete_asset(state.db.pool(), &state.paths, project_id, &asset.id)
+            .await
+    {
         // The file may already be gone; only its index row is left to drop then.
         if tokio::fs::metadata(dst).await.is_ok() {
-            return Err(MergeError::Io(format!("could not delete the replaced file: {e}")));
+            return Err(MergeError::Io(format!(
+                "could not delete the replaced file: {e}"
+            )));
         }
-        sqlx::query("UPDATE projects SET main_image_id = NULL WHERE id = ?1 AND main_image_id = ?2")
-            .bind(project_id)
-            .bind(&asset.id)
-            .execute(state.db.pool())
-            .await?;
+        sqlx::query(
+            "UPDATE projects SET main_image_id = NULL WHERE id = ?1 AND main_image_id = ?2",
+        )
+        .bind(project_id)
+        .bind(&asset.id)
+        .execute(state.db.pool())
+        .await?;
         sqlx::query("DELETE FROM assets WHERE id = ?1 AND project_id = ?2")
             .bind(&asset.id)
             .bind(project_id)
@@ -177,8 +201,18 @@ async fn replace_asset(state: &AppState, project_id: &str, asset: &ProjectAssetR
     Ok(())
 }
 
-async fn upsert_asset(state: &AppState, project_id: &str, file: &FileMeta) -> Result<ProjectAssetRow, MergeError> {
-    let id = lima_db::queries::projects_import::upsert_asset(state.db.pool(), project_id, file, &crate::backups::now()).await?;
+async fn upsert_asset(
+    state: &AppState,
+    project_id: &str,
+    file: &FileMeta,
+) -> Result<ProjectAssetRow, MergeError> {
+    let id = lima_db::queries::projects_import::upsert_asset(
+        state.db.pool(),
+        project_id,
+        file,
+        &crate::backups::now(),
+    )
+    .await?;
     Ok(ProjectAssetRow {
         id,
         file_path: file.name.clone(),
@@ -190,17 +224,30 @@ async fn upsert_asset(state: &AppState, project_id: &str, file: &FileMeta) -> Re
 
 /// Copies `source_id`'s files and metadata onto `keep_id`. Existing files in the kept
 /// project stay; same-name files are replaced only when their content differs.
-pub async fn update_from_project(state: &AppState, keep_id: &str, source_id: &str) -> Result<MergeOutcome, MergeError> {
+pub async fn update_from_project(
+    state: &AppState,
+    keep_id: &str,
+    source_id: &str,
+) -> Result<MergeOutcome, MergeError> {
     if keep_id == source_id {
-        return Err(MergeError::Io("a project can't be updated from itself".into()));
+        return Err(MergeError::Io(
+            "a project can't be updated from itself".into(),
+        ));
     }
-    let keep = projects_detail::get_project(state.db.pool(), keep_id).await.map_err(project_not_found)?;
-    let source = projects_detail::get_project(state.db.pool(), source_id).await.map_err(project_not_found)?;
+    let keep = projects_detail::get_project(state.db.pool(), keep_id)
+        .await
+        .map_err(project_not_found)?;
+    let source = projects_detail::get_project(state.db.pool(), source_id)
+        .await
+        .map_err(project_not_found)?;
     let keep_dir = state.paths.project_dir(&keep.folder_path);
     let source_dir = state.paths.project_dir(&source.folder_path);
 
     let existing = projects_detail::get_project_assets(state.db.pool(), keep_id).await?;
-    let mut by_path: HashMap<String, ProjectAssetRow> = existing.into_iter().map(|a| (a.file_path.clone(), a)).collect();
+    let mut by_path: HashMap<String, ProjectAssetRow> = existing
+        .into_iter()
+        .map(|a| (a.file_path.clone(), a))
+        .collect();
     let mut outcome = MergeOutcome::default();
     let keep_cover = keep.main_image_id.clone();
     let mut replaced_cover: Option<String> = None;
@@ -225,7 +272,9 @@ pub async fn update_from_project(state: &AppState, keep_id: &str, source_id: &st
             None => None,
         };
 
-        if same_content(old_hash.as_deref(), new_hash.as_deref()) && tokio::fs::metadata(&to).await.is_ok() {
+        if same_content(old_hash.as_deref(), new_hash.as_deref())
+            && tokio::fs::metadata(&to).await.is_ok()
+        {
             outcome.unchanged += 1;
             continue;
         }
@@ -246,8 +295,13 @@ pub async fn update_from_project(state: &AppState, keep_id: &str, source_id: &st
         }
         tokio::fs::copy(&from, &to).await?;
         let meta = file_meta(&to, &asset.file_path, &asset.kind).await?;
-        let new_id =
-            lima_db::queries::projects_import::upsert_asset(state.db.pool(), keep_id, &meta, &crate::backups::now()).await?;
+        let new_id = lima_db::queries::projects_import::upsert_asset(
+            state.db.pool(),
+            keep_id,
+            &meta,
+            &crate::backups::now(),
+        )
+        .await?;
         if was_cover {
             replaced_cover = Some(new_id);
         }
@@ -255,7 +309,13 @@ pub async fn update_from_project(state: &AppState, keep_id: &str, source_id: &st
 
     // A replaced cover keeps pointing at the updated picture when the copy has no cover of its own.
     if let Some(cover) = replaced_cover {
-        lima_db::queries::projects_update::set_main_image(state.db.pool(), keep_id, &cover, &crate::backups::now()).await?;
+        lima_db::queries::projects_update::set_main_image(
+            state.db.pool(),
+            keep_id,
+            &cover,
+            &crate::backups::now(),
+        )
+        .await?;
     }
     apply_copy_metadata(state, &keep, &source, keep_id, source_id).await?;
     Ok(outcome)
@@ -296,16 +356,23 @@ async fn apply_copy_metadata(
                 .fetch_optional(state.db.pool())
                 .await?;
         if let Some(Some(hash)) = cover_hash {
-            let mine: Option<String> =
-                sqlx::query_scalar("SELECT id FROM assets WHERE project_id = ?1 AND file_hash = ?2 LIMIT 1")
-                    .bind(keep_id)
-                    .bind(hash)
-                    .fetch_optional(state.db.pool())
-                    .await?;
+            let mine: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM assets WHERE project_id = ?1 AND file_hash = ?2 LIMIT 1",
+            )
+            .bind(keep_id)
+            .bind(hash)
+            .fetch_optional(state.db.pool())
+            .await?;
             if let Some(mine) = mine
                 && keep.main_image_id.as_deref() != Some(mine.as_str())
             {
-                lima_db::queries::projects_update::set_main_image(state.db.pool(), keep_id, &mine, &now).await?;
+                lima_db::queries::projects_update::set_main_image(
+                    state.db.pool(),
+                    keep_id,
+                    &mine,
+                    &now,
+                )
+                .await?;
             }
         }
     }
@@ -321,7 +388,9 @@ pub async fn apply_import_metadata(
     tags: &[String],
     model: &lima_importers::RemoteModel,
 ) -> Result<(), MergeError> {
-    let project = projects_detail::get_project(state.db.pool(), project_id).await.map_err(project_not_found)?;
+    let project = projects_detail::get_project(state.db.pool(), project_id)
+        .await
+        .map_err(project_not_found)?;
     let now = crate::backups::now();
     if let Some(description) = description.map(str::trim).filter(|d| !d.is_empty())
         && description != project.description
@@ -346,9 +415,13 @@ pub async fn apply_import_metadata(
         )
         .await?;
     }
-    let tags: Vec<String> = tags.iter().filter_map(|t| lima_domain::models::tag::normalize_tag_name(t)).collect();
+    let tags: Vec<String> = tags
+        .iter()
+        .filter_map(|t| lima_domain::models::tag::normalize_tag_name(t))
+        .collect();
     if !tags.is_empty() {
-        lima_db::queries::bulk::add_tags(state.db.pool(), &[project_id.to_string()], &tags, &now).await?;
+        lima_db::queries::bulk::add_tags(state.db.pool(), &[project_id.to_string()], &tags, &now)
+            .await?;
     }
     Ok(())
 }

@@ -1,4 +1,7 @@
-use axum::{Json, extract::{Path, Query, State}};
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -44,7 +47,10 @@ pub async fn collection_detail(
     Query(params): Query<CollectionDetailParams>,
 ) -> Result<Json<CollectionDetailResponse>, ApiErrorResponse> {
     let (sort, descending) = match params.sort.as_deref() {
-        None | Some("added") => (None, crate::routes::project::parse_order(params.order.as_deref(), false)?),
+        None | Some("added") => (
+            None,
+            crate::routes::project::parse_order(params.order.as_deref(), false)?,
+        ),
         other => {
             let (s, d) = crate::routes::project::parse_sort(other, params.order.as_deref())?;
             (Some(s), d)
@@ -53,9 +59,13 @@ pub async fn collection_detail(
     let pool = state.db.pool();
     let viewer = user.viewer();
     let collection = load(pool, &viewer, &collection_id).await?;
-    let projects = lima_db::queries::collections::collection_projects(pool, &collection_id, sort, descending)
-        .await
-        .map_err(db_error)?;
+    let projects =
+        lima_db::queries::collections::collection_projects(pool, &collection_id, sort, descending)
+            .await
+            .map_err(db_error)?;
     let projects = with_summaries(&state, &viewer, projects).await?;
-    Ok(Json(CollectionDetailResponse { collection, projects }))
+    Ok(Json(CollectionDetailResponse {
+        collection,
+        projects,
+    }))
 }

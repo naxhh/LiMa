@@ -1,8 +1,4 @@
-use axum::{
-    Json,
-    extract::State,
-    http::StatusCode,
-};
+use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -49,7 +45,12 @@ pub async fn delete_tags(
     let deleted = lima_db::queries::tags::delete_tags(state.db.pool(), &payload.tag_ids)
         .await
         .map_err(|e| {
-            ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to delete tags").with_cause(&e.to_string())
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "Failed to delete tags",
+            )
+            .with_cause(&e.to_string())
         })?;
 
     Ok(Json(DeleteTagsResponse { deleted }))

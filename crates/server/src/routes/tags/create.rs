@@ -33,13 +33,25 @@ pub async fn create_tag(
     Json(payload): Json<CreateTagRequest>,
 ) -> Result<Json<Tag>, ApiErrorResponse> {
     let name = normalize_tag_name(&payload.name).ok_or_else(invalid_name)?;
-    let color = payload.color.as_deref().map(|c| normalize_tag_color(c).ok_or_else(invalid_color)).transpose()?;
+    let color = payload
+        .color
+        .as_deref()
+        .map(|c| normalize_tag_color(c).ok_or_else(invalid_color))
+        .transpose()?;
     let pool = state.db.pool();
 
     let db_err = |e: sqlx::Error| {
-        ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to create tag").with_cause(&e.to_string())
+        ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "Failed to create tag",
+        )
+        .with_cause(&e.to_string())
     };
-    if let Some(existing) = lima_db::queries::tags::find_tag_id_by_name(pool, &name).await.map_err(db_err)? {
+    if let Some(existing) = lima_db::queries::tags::find_tag_id_by_name(pool, &name)
+        .await
+        .map_err(db_err)?
+    {
         return Err(name_taken(&existing));
     }
 
@@ -54,14 +66,30 @@ pub async fn create_tag(
 }
 
 pub(super) fn invalid_name() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_tag_name", "Tag name must be 1 to 64 characters")
+    ApiErrorResponse::new(
+        StatusCode::BAD_REQUEST,
+        "invalid_tag_name",
+        "Tag name must be 1 to 64 characters",
+    )
 }
 
 pub(super) fn invalid_color() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_tag_color", "Color must be a #RRGGBB hex value")
+    ApiErrorResponse::new(
+        StatusCode::BAD_REQUEST,
+        "invalid_tag_color",
+        "Color must be a #RRGGBB hex value",
+    )
 }
 
 pub(super) fn name_taken(existing_id: &str) -> ApiErrorResponse {
-    let err = ApiErrorResponse::new(StatusCode::CONFLICT, "tag_name_taken", "A tag with that name already exists");
-    if existing_id.is_empty() { err } else { err.with_details(serde_json::json!({ "tag_id": existing_id })) }
+    let err = ApiErrorResponse::new(
+        StatusCode::CONFLICT,
+        "tag_name_taken",
+        "A tag with that name already exists",
+    );
+    if existing_id.is_empty() {
+        err
+    } else {
+        err.with_details(serde_json::json!({ "tag_id": existing_id }))
+    }
 }

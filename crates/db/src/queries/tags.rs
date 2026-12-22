@@ -23,8 +23,8 @@ pub async fn list_tags(
     cursor: Option<Cursor>,
 ) -> Result<Vec<TagRow>, sqlx::Error> {
     match cursor {
-        None => { list_tags_from_start(pool, limit).await },
-        Some(cursor) => { list_tags_from_cursor(pool, limit, &cursor.updated_at, &cursor.id).await },
+        None => list_tags_from_start(pool, limit).await,
+        Some(cursor) => list_tags_from_cursor(pool, limit, &cursor.updated_at, &cursor.id).await,
     }
 }
 
@@ -66,10 +66,13 @@ pub async fn create_tag<'e, E>(
     color: Option<&str>,
     now: &str,
 ) -> Result<TagRow, sqlx::Error>
-where E: sqlx::Executor<'e, Database = Sqlite>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
 {
     let id = Uuid::new_v4().to_string();
-    let color = color.map(str::to_string).unwrap_or_else(|| default_tag_color(name));
+    let color = color
+        .map(str::to_string)
+        .unwrap_or_else(|| default_tag_color(name));
 
     sqlx::query(
         r#"INSERT INTO tags (id, name, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)"#,
@@ -80,7 +83,7 @@ where E: sqlx::Executor<'e, Database = Sqlite>
     .bind(now)
     .execute(ex)
     .await?;
-    
+
     Ok(TagRow {
         id: id.to_string(),
         name: name.to_string(),
@@ -100,7 +103,8 @@ pub async fn get_tag(pool: &Pool<Sqlite>, id: &str) -> Result<Option<TagRow>, sq
 
 /// Id of a tag with this name, ignoring case.
 pub async fn find_tag_id_by_name<'e, E>(ex: E, name: &str) -> Result<Option<String>, sqlx::Error>
-where E: sqlx::Executor<'e, Database = Sqlite>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
 {
     sqlx::query_scalar::<_, String>(r#"SELECT id FROM tags WHERE name = ?1 COLLATE NOCASE LIMIT 1"#)
         .bind(name)
@@ -176,7 +180,10 @@ pub async fn delete_tag(pool: &Pool<Sqlite>, id: &str) -> Result<bool, sqlx::Err
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    let res = sqlx::query(r#"DELETE FROM tags WHERE id = ?1"#).bind(id).execute(&mut *tx).await?;
+    let res = sqlx::query(r#"DELETE FROM tags WHERE id = ?1"#)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(res.rows_affected() > 0)
 }
@@ -231,20 +238,20 @@ pub async fn merge_tag(
 
     let mut tx = pool.begin().await?;
 
-    let ids: Vec<String> =
-        sqlx::query_scalar(r#"SELECT id FROM tags WHERE id IN (?1, ?2)"#)
-            .bind(from_id)
-            .bind(into_id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let ids: Vec<String> = sqlx::query_scalar(r#"SELECT id FROM tags WHERE id IN (?1, ?2)"#)
+        .bind(from_id)
+        .bind(into_id)
+        .fetch_all(&mut *tx)
+        .await?;
     if !ids.iter().any(|id| id == from_id) || !ids.iter().any(|id| id == into_id) {
         return Err(MergeTagError::NotFound);
     }
 
-    let affected: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM project_tags WHERE tag_id = ?1"#)
-        .bind(from_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let affected: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM project_tags WHERE tag_id = ?1"#)
+            .bind(from_id)
+            .fetch_one(&mut *tx)
+            .await?;
 
     // Add the target tag to every project that has the source tag (duplicates ignored).
     sqlx::query(
@@ -298,27 +305,21 @@ pub async fn set_project_tags(
     project_id: &str,
     tag_ids: &[String],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        r#"DELETE FROM project_tags WHERE project_id = ?1"#,
-    )
-    .bind(project_id)
-    .execute(&mut **tx)
-    .await?;
-
-    for tag_id in tag_ids {
-        sqlx::query(
-            r#"INSERT OR IGNORE INTO project_tags (project_id, tag_id) VALUES (?1, ?2)"#,
-        )
+    sqlx::query(r#"DELETE FROM project_tags WHERE project_id = ?1"#)
         .bind(project_id)
-        .bind(tag_id)
         .execute(&mut **tx)
         .await?;
+
+    for tag_id in tag_ids {
+        sqlx::query(r#"INSERT OR IGNORE INTO project_tags (project_id, tag_id) VALUES (?1, ?2)"#)
+            .bind(project_id)
+            .bind(tag_id)
+            .execute(&mut **tx)
+            .await?;
     }
 
     Ok(())
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -330,7 +331,9 @@ mod tests {
     async fn db() -> (Db, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("lima-db-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display())).await.unwrap();
+        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display()))
+            .await
+            .unwrap();
         db.migrate().await.unwrap();
         (db, dir)
     }
@@ -383,16 +386,35 @@ mod tests {
         project(pool, "dragon", &["fantasy"]).await;
         let boats = find_tag_id_by_name(pool, "boats").await.unwrap().unwrap();
 
-        let renamed = update_tag(pool, &boats, Some("ships"), Some("#112233"), NOW).await.unwrap();
-        assert_eq!((renamed.name.as_str(), renamed.color.as_str(), renamed.project_count), ("ships", "#112233", 1));
+        let renamed = update_tag(pool, &boats, Some("ships"), Some("#112233"), NOW)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                renamed.name.as_str(),
+                renamed.color.as_str(),
+                renamed.project_count
+            ),
+            ("ships", "#112233", 1)
+        );
         // Search index follows the rename.
         assert_eq!(search(pool, "ships").await, ["benchy"]);
         assert!(search(pool, "boats").await.is_empty());
 
         // Case-only rename of itself is allowed; taking another tag's name is not.
-        assert!(update_tag(pool, &boats, Some("Ships"), None, NOW).await.is_ok());
-        assert!(matches!(update_tag(pool, &boats, Some("FANTASY"), None, NOW).await, Err(UpdateTagError::NameTaken)));
-        assert!(matches!(update_tag(pool, "missing", Some("x"), None, NOW).await, Err(UpdateTagError::NotFound)));
+        assert!(
+            update_tag(pool, &boats, Some("Ships"), None, NOW)
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            update_tag(pool, &boats, Some("FANTASY"), None, NOW).await,
+            Err(UpdateTagError::NameTaken)
+        ));
+        assert!(matches!(
+            update_tag(pool, "missing", Some("x"), None, NOW).await,
+            Err(UpdateTagError::NotFound)
+        ));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -407,8 +429,15 @@ mod tests {
         assert!(delete_tag(pool, &boats).await.unwrap());
         assert!(!delete_tag(pool, &boats).await.unwrap());
         assert!(search(pool, "boats").await.is_empty());
-        assert_eq!(search(pool, "pla").await, ["benchy"], "other tags stay searchable");
-        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags").fetch_one(pool).await.unwrap();
+        assert_eq!(
+            search(pool, "pla").await,
+            ["benchy"],
+            "other tags stay searchable"
+        );
+        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags")
+            .fetch_one(pool)
+            .await
+            .unwrap();
         assert_eq!(links, 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -431,7 +460,11 @@ mod tests {
         assert!(find_tag_id_by_name(pool, "boats").await.unwrap().is_none());
         assert_eq!(search(pool, "boats").await, Vec::<String>::new());
         assert_eq!(search(pool, "ships").await, ["benchy", "dragon"]);
-        assert_eq!(search(pool, "pla").await, ["dragon"], "untouched tag stays searchable");
+        assert_eq!(
+            search(pool, "pla").await,
+            ["dragon"],
+            "untouched tag stays searchable"
+        );
         // No duplicate links for the project that already had both.
         let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags WHERE project_id = (SELECT id FROM projects WHERE name = 'dragon')")
             .fetch_one(pool)
@@ -450,11 +483,17 @@ mod tests {
         let ships = find_tag_id_by_name(pool, "ships").await.unwrap().unwrap();
 
         let affected = merge_tag(pool, &boats, &ships).await.unwrap();
-        assert_eq!(affected, 1, "the project gained nothing new but still counts");
+        assert_eq!(
+            affected, 1,
+            "the project gained nothing new but still counts"
+        );
         assert!(find_tag_id_by_name(pool, "boats").await.unwrap().is_none());
         assert_eq!(search(pool, "ships").await, ["benchy"]);
         assert!(search(pool, "boats").await.is_empty());
-        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags").fetch_one(pool).await.unwrap();
+        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags")
+            .fetch_one(pool)
+            .await
+            .unwrap();
         assert_eq!(links, 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -466,9 +505,18 @@ mod tests {
         project(pool, "benchy", &["boats"]).await;
         let boats = find_tag_id_by_name(pool, "boats").await.unwrap().unwrap();
 
-        assert!(matches!(merge_tag(pool, "missing", &boats).await, Err(MergeTagError::NotFound)));
-        assert!(matches!(merge_tag(pool, &boats, "missing").await, Err(MergeTagError::NotFound)));
-        assert!(matches!(merge_tag(pool, &boats, &boats).await, Err(MergeTagError::SameTag)));
+        assert!(matches!(
+            merge_tag(pool, "missing", &boats).await,
+            Err(MergeTagError::NotFound)
+        ));
+        assert!(matches!(
+            merge_tag(pool, &boats, "missing").await,
+            Err(MergeTagError::NotFound)
+        ));
+        assert!(matches!(
+            merge_tag(pool, &boats, &boats).await,
+            Err(MergeTagError::SameTag)
+        ));
         // The failed merges left the tag alone.
         assert_eq!(search(pool, "boats").await, ["benchy"]);
         std::fs::remove_dir_all(dir).unwrap();
@@ -483,11 +531,16 @@ mod tests {
         let boats = find_tag_id_by_name(pool, "boats").await.unwrap().unwrap();
         let pla = find_tag_id_by_name(pool, "pla").await.unwrap().unwrap();
 
-        let deleted = delete_tags(pool, &[boats.clone(), pla.clone(), "missing".to_string()]).await.unwrap();
+        let deleted = delete_tags(pool, &[boats.clone(), pla.clone(), "missing".to_string()])
+            .await
+            .unwrap();
         assert_eq!(deleted, 2, "only real tags count");
         assert!(search(pool, "boats").await.is_empty());
         assert!(search(pool, "pla").await.is_empty());
-        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags").fetch_one(pool).await.unwrap();
+        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM project_tags")
+            .fetch_one(pool)
+            .await
+            .unwrap();
         assert_eq!(links, 0);
         // Deleting nothing deletes nothing.
         assert_eq!(delete_tags(pool, &[]).await.unwrap(), 0);
@@ -499,13 +552,18 @@ mod tests {
         let sorted = |rows: Vec<(String, String, String)>| -> Vec<(String, String, Vec<String>)> {
             rows.into_iter()
                 .map(|(id, name, tags)| {
-                    let mut tags: Vec<String> = tags.split_whitespace().map(str::to_string).collect();
+                    let mut tags: Vec<String> =
+                        tags.split_whitespace().map(str::to_string).collect();
                     tags.sort();
                     (id, name, tags)
                 })
                 .collect()
         };
-        let indexed = sqlx::query_as("SELECT project_id, name, tags FROM projects_fts ORDER BY project_id").fetch_all(pool).await.unwrap();
+        let indexed =
+            sqlx::query_as("SELECT project_id, name, tags FROM projects_fts ORDER BY project_id")
+                .fetch_all(pool)
+                .await
+                .unwrap();
         let expected = sqlx::query_as(
             "SELECT p.id, p.name, COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM projects p
              LEFT JOIN project_tags pt ON pt.project_id = p.id LEFT JOIN tags t ON t.id = pt.tag_id
@@ -516,7 +574,10 @@ mod tests {
         .unwrap();
         assert_eq!(sorted(indexed), sorted(expected), "{step}");
         // Fails when the inverted index doesn't match the stored text.
-        sqlx::query("INSERT INTO projects_fts(projects_fts) VALUES ('integrity-check')").execute(pool).await.expect(step);
+        sqlx::query("INSERT INTO projects_fts(projects_fts) VALUES ('integrity-check')")
+            .execute(pool)
+            .await
+            .expect(step);
         let orphans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects_fts_rows WHERE project_id NOT IN (SELECT id FROM projects)")
             .fetch_one(pool)
             .await
@@ -535,13 +596,25 @@ mod tests {
         assert_index_in_sync(pool, "create").await;
         assert_eq!(search(pool, "toy").await, vec!["dragon"]);
 
-        sqlx::query("UPDATE projects SET name = 'wyvern' WHERE id = ?1").bind(&dragon).execute(pool).await.unwrap();
+        sqlx::query("UPDATE projects SET name = 'wyvern' WHERE id = ?1")
+            .bind(&dragon)
+            .execute(pool)
+            .await
+            .unwrap();
         assert_index_in_sync(pool, "rename project").await;
         assert!(search(pool, "dragon").await.is_empty());
-        assert_eq!(search(pool, "wyvern toy").await, vec!["wyvern"], "tags survive a rename");
+        assert_eq!(
+            search(pool, "wyvern toy").await,
+            vec!["wyvern"],
+            "tags survive a rename"
+        );
 
         // The FK cascade fires the project_tags trigger for a project that no longer exists.
-        sqlx::query("DELETE FROM projects WHERE id = ?1").bind(&gone).execute(pool).await.unwrap();
+        sqlx::query("DELETE FROM projects WHERE id = ?1")
+            .bind(&gone)
+            .execute(pool)
+            .await
+            .unwrap();
         assert_index_in_sync(pool, "delete project").await;
         assert_eq!(search(pool, "gift").await, vec!["wyvern"]);
 
@@ -549,20 +622,33 @@ mod tests {
         sqlx::query("VACUUM").execute(pool).await.unwrap();
         assert_index_in_sync(pool, "vacuum").await;
 
-        crate::queries::bulk::add_tags(pool, &[dragon.clone(), bins.clone()], &["printed".into(), "desk".into()], NOW).await.unwrap();
+        crate::queries::bulk::add_tags(
+            pool,
+            &[dragon.clone(), bins.clone()],
+            &["printed".into(), "desk".into()],
+            NOW,
+        )
+        .await
+        .unwrap();
         assert_index_in_sync(pool, "add tags").await;
         assert_eq!(search(pool, "printed desk").await.len(), 2);
-        crate::queries::bulk::remove_tags(pool, std::slice::from_ref(&bins), &["desk".into()]).await.unwrap();
+        crate::queries::bulk::remove_tags(pool, std::slice::from_ref(&bins), &["desk".into()])
+            .await
+            .unwrap();
         assert_index_in_sync(pool, "remove tag").await;
         assert_eq!(search(pool, "desk").await, vec!["wyvern"]);
 
         let tag = async |name: &str| find_tag_id_by_name(pool, name).await.unwrap().unwrap();
-        update_tag(pool, &tag("printed").await, Some("finished"), None, NOW).await.unwrap();
+        update_tag(pool, &tag("printed").await, Some("finished"), None, NOW)
+            .await
+            .unwrap();
         assert_index_in_sync(pool, "rename tag").await;
         assert_eq!(search(pool, "finished").await.len(), 2);
         assert!(search(pool, "printed").await.is_empty());
 
-        merge_tag(pool, &tag("toy").await, &tag("PLA").await).await.unwrap();
+        merge_tag(pool, &tag("toy").await, &tag("PLA").await)
+            .await
+            .unwrap();
         assert_index_in_sync(pool, "merge tag").await;
         assert_eq!(search(pool, "PLA").await.len(), 2);
         assert!(search(pool, "toy").await.is_empty());

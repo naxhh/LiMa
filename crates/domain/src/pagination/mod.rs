@@ -1,5 +1,5 @@
-use serde::{Serialize, Deserialize};
 use base64::{Engine as _, engine::general_purpose};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Cursor {
@@ -13,9 +13,12 @@ pub struct Cursor {
 }
 
 pub fn decode_cursor(cursor: &str) -> Result<Cursor, String> {
-    let bytes = general_purpose::STANDARD.decode(cursor).map_err(|e| e.to_string())?;
-    let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|e: serde_json::Error| e.to_string())?;
-    
+    let bytes = general_purpose::STANDARD
+        .decode(cursor)
+        .map_err(|e| e.to_string())?;
+    let cursor: Cursor =
+        serde_json::from_slice(&bytes).map_err(|e: serde_json::Error| e.to_string())?;
+
     Ok(cursor)
 }
 

@@ -30,7 +30,10 @@ pub struct TrashCandidate {
     pub size_bytes: i64,
 }
 
-pub async fn candidate(pool: &Pool<Sqlite>, project_id: &str) -> Result<Option<TrashCandidate>, sqlx::Error> {
+pub async fn candidate(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+) -> Result<Option<TrashCandidate>, sqlx::Error> {
     sqlx::query_as::<_, TrashCandidate>(
         r#"
         SELECT p.folder_path, p.name,
@@ -45,7 +48,11 @@ pub async fn candidate(pool: &Pool<Sqlite>, project_id: &str) -> Result<Option<T
 }
 
 /// Records the trashed project and removes it from the index, in one transaction.
-pub async fn trash_project(pool: &Pool<Sqlite>, project_id: &str, row: &TrashRow) -> Result<(), sqlx::Error> {
+pub async fn trash_project(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+    row: &TrashRow,
+) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO trash (id, folder_path, name, file_count, size_bytes, snapshot, trashed_at, deleted_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -60,7 +67,10 @@ pub async fn trash_project(pool: &Pool<Sqlite>, project_id: &str, row: &TrashRow
     .bind(&row.deleted_by)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM projects WHERE id = ?1").bind(project_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM projects WHERE id = ?1")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await
 }
 
@@ -74,7 +84,11 @@ pub struct FileCandidate {
     pub is_cover: bool,
 }
 
-pub async fn file_candidate(pool: &Pool<Sqlite>, project_id: &str, asset_id: &str) -> Result<Option<FileCandidate>, sqlx::Error> {
+pub async fn file_candidate(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+    asset_id: &str,
+) -> Result<Option<FileCandidate>, sqlx::Error> {
     sqlx::query_as::<_, FileCandidate>(
         "SELECT p.folder_path, p.name AS project_name, a.file_path, a.size_bytes, (p.main_image_id = a.id) AS is_cover
          FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ?1 AND a.project_id = ?2",
@@ -86,7 +100,12 @@ pub async fn file_candidate(pool: &Pool<Sqlite>, project_id: &str, asset_id: &st
 }
 
 /// Records a trashed file and removes its asset (and cover, if it was one), in one transaction.
-pub async fn trash_file(pool: &Pool<Sqlite>, project_id: &str, asset_id: &str, row: &TrashRow) -> Result<(), sqlx::Error> {
+pub async fn trash_file(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+    asset_id: &str,
+    row: &TrashRow,
+) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO trash (id, folder_path, name, file_count, size_bytes, snapshot, trashed_at, file_path, deleted_by) VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8)",
@@ -101,8 +120,16 @@ pub async fn trash_file(pool: &Pool<Sqlite>, project_id: &str, asset_id: &str, r
     .bind(&row.deleted_by)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE projects SET main_image_id = NULL WHERE id = ?1 AND main_image_id = ?2").bind(project_id).bind(asset_id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM assets WHERE id = ?1 AND project_id = ?2").bind(asset_id).bind(project_id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE projects SET main_image_id = NULL WHERE id = ?1 AND main_image_id = ?2")
+        .bind(project_id)
+        .bind(asset_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM assets WHERE id = ?1 AND project_id = ?2")
+        .bind(asset_id)
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await
 }
 
@@ -116,14 +143,25 @@ pub async fn list(pool: &Pool<Sqlite>) -> Result<Vec<TrashRow>, sqlx::Error> {
 }
 
 pub async fn get(pool: &Pool<Sqlite>, id: &str) -> Result<Option<TrashRow>, sqlx::Error> {
-    sqlx::query_as::<_, TrashRow>("SELECT * FROM trash WHERE id = ?1").bind(id).fetch_optional(pool).await
+    sqlx::query_as::<_, TrashRow>("SELECT * FROM trash WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
 }
 
 /// Items trashed before `cutoff` (RFC 3339).
 pub async fn older_than(pool: &Pool<Sqlite>, cutoff: &str) -> Result<Vec<TrashRow>, sqlx::Error> {
-    sqlx::query_as::<_, TrashRow>("SELECT * FROM trash WHERE trashed_at < ?1").bind(cutoff).fetch_all(pool).await
+    sqlx::query_as::<_, TrashRow>("SELECT * FROM trash WHERE trashed_at < ?1")
+        .bind(cutoff)
+        .fetch_all(pool)
+        .await
 }
 
 pub async fn remove(pool: &Pool<Sqlite>, id: &str) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query("DELETE FROM trash WHERE id = ?1").bind(id).execute(pool).await?.rows_affected() > 0)
+    Ok(sqlx::query("DELETE FROM trash WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
 }

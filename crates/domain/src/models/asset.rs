@@ -13,7 +13,8 @@ pub enum AssetKind {
 
 impl AssetKind {
     /// Model formats (lower case).
-    pub const MODEL_EXTENSIONS: &'static [&'static str] = &["stl", "obj", "3mf", "step", "stp", "fbx", "glb", "gltf"];
+    pub const MODEL_EXTENSIONS: &'static [&'static str] =
+        &["stl", "obj", "3mf", "step", "stp", "fbx", "glb", "gltf"];
     /// Image formats (lower case).
     pub const IMAGE_EXTENSIONS: &'static [&'static str] = &["png", "jpg", "jpeg", "webp"];
 

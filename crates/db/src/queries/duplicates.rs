@@ -94,7 +94,10 @@ fn group_projects(rows: Vec<(String, String)>) -> Vec<ProjectGroup> {
     // Projects with exactly the same model files share one set.
     let mut by_set: HashMap<Vec<String>, Vec<String>> = HashMap::new();
     for (project, hashes) in per_project {
-        by_set.entry(hashes.into_iter().collect()).or_default().push(project);
+        by_set
+            .entry(hashes.into_iter().collect())
+            .or_default()
+            .push(project);
     }
     let sets: Vec<(Vec<String>, Vec<String>)> = by_set.into_iter().collect();
 
@@ -106,7 +109,10 @@ fn group_projects(rows: Vec<(String, String)>) -> Vec<ProjectGroup> {
         }
     }
     let mut common: HashMap<(usize, usize), usize> = HashMap::new();
-    for owners in sets_with.values().filter(|o| o.len() > 1 && o.len() <= MAX_SETS_PER_FILE) {
+    for owners in sets_with
+        .values()
+        .filter(|o| o.len() > 1 && o.len() <= MAX_SETS_PER_FILE)
+    {
         for (n, &a) in owners.iter().enumerate() {
             for &b in &owners[n + 1..] {
                 *common.entry((a, b)).or_default() += 1;
@@ -128,7 +134,10 @@ fn group_projects(rows: Vec<(String, String)>) -> Vec<ProjectGroup> {
     let mut groups: Vec<ProjectGroup> = components
         .into_values()
         .filter_map(|members| {
-            let mut project_ids: Vec<String> = members.iter().flat_map(|&i| sets[i].1.iter().cloned()).collect();
+            let mut project_ids: Vec<String> = members
+                .iter()
+                .flat_map(|&i| sets[i].1.iter().cloned())
+                .collect();
             if project_ids.len() < 2 {
                 return None;
             }
@@ -146,15 +155,27 @@ fn group_projects(rows: Vec<(String, String)>) -> Vec<ProjectGroup> {
             })
         })
         .collect();
-    groups.sort_by(|a, b| b.project_ids.len().cmp(&a.project_ids.len()).then_with(|| a.key.cmp(&b.key)));
+    groups.sort_by(|a, b| {
+        b.project_ids
+            .len()
+            .cmp(&a.project_ids.len())
+            .then_with(|| a.key.cmp(&b.key))
+    });
     groups
 }
 
 pub async fn find(pool: &Pool<Sqlite>) -> Result<Report, sqlx::Error> {
-    let dismissed: BTreeSet<String> = sqlx::query_scalar("SELECT key FROM duplicate_dismissals").fetch_all(pool).await?.into_iter().collect();
+    let dismissed: BTreeSet<String> = sqlx::query_scalar("SELECT key FROM duplicate_dismissals")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
 
-    let models: Vec<(String, String)> =
-        sqlx::query_as("SELECT project_id, file_hash FROM assets WHERE kind = 'model' AND file_hash IS NOT NULL").fetch_all(pool).await?;
+    let models: Vec<(String, String)> = sqlx::query_as(
+        "SELECT project_id, file_hash FROM assets WHERE kind = 'model' AND file_hash IS NOT NULL",
+    )
+    .fetch_all(pool)
+    .await?;
     let all_groups = group_projects(models);
 
     // Which group each project is in, so files shared inside a group aren't listed twice.
@@ -165,8 +186,9 @@ pub async fn find(pool: &Pool<Sqlite>) -> Result<Report, sqlx::Error> {
         }
     }
 
-    let entries: Vec<(String, SharedFileEntry)> = sqlx::query_as::<_, (String, String, String, String, String, i64)>(
-        r#"
+    let entries: Vec<(String, SharedFileEntry)> =
+        sqlx::query_as::<_, (String, String, String, String, String, i64)>(
+            r#"
         SELECT file_hash, project_id, id, file_path, kind, size_bytes FROM assets
         WHERE size_bytes > 0 AND file_hash IN (
             SELECT file_hash FROM assets WHERE file_hash IS NOT NULL AND size_bytes > 0
@@ -174,30 +196,54 @@ pub async fn find(pool: &Pool<Sqlite>) -> Result<Report, sqlx::Error> {
         )
         ORDER BY file_hash, project_id, file_path
         "#,
-    )
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|(hash, project_id, asset_id, file_path, kind, size_bytes)| (hash, SharedFileEntry { project_id, asset_id, file_path, kind, size_bytes }))
-    .collect();
+        )
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(
+            |(hash, project_id, asset_id, file_path, kind, size_bytes)| {
+                (
+                    hash,
+                    SharedFileEntry {
+                        project_id,
+                        asset_id,
+                        file_path,
+                        kind,
+                        size_bytes,
+                    },
+                )
+            },
+        )
+        .collect();
     let mut by_hash: Vec<SharedFile> = Vec::new();
     for (hash, entry) in entries {
         match by_hash.last_mut() {
             Some(f) if f.hash == hash => f.entries.push(entry),
-            _ => by_hash.push(SharedFile { key: file_key(&hash), hash, entries: vec![entry] }),
+            _ => by_hash.push(SharedFile {
+                key: file_key(&hash),
+                hash,
+                entries: vec![entry],
+            }),
         }
     }
     let mut shared_files: Vec<SharedFile> = by_hash
         .into_iter()
         .filter(|f| {
             // Listed only when it spans projects that aren't one duplicate group.
-            let groups: BTreeSet<Option<usize>> = f.entries.iter().map(|e| group_of.get(e.project_id.as_str()).copied()).collect();
+            let groups: BTreeSet<Option<usize>> = f
+                .entries
+                .iter()
+                .map(|e| group_of.get(e.project_id.as_str()).copied())
+                .collect();
             groups.len() > 1 || groups.contains(&None)
         })
         .collect();
-    shared_files.sort_by_key(|f| std::cmp::Reverse(f.entries.iter().map(|e| e.size_bytes).sum::<i64>()));
+    shared_files
+        .sort_by_key(|f| std::cmp::Reverse(f.entries.iter().map(|e| e.size_bytes).sum::<i64>()));
 
-    let unhashed_files = sqlx::query_scalar("SELECT COUNT(*) FROM assets WHERE file_hash IS NULL").fetch_one(pool).await?;
+    let unhashed_files = sqlx::query_scalar("SELECT COUNT(*) FROM assets WHERE file_hash IS NULL")
+        .fetch_one(pool)
+        .await?;
     let mut hidden = 0;
     let project_groups = all_groups
         .into_iter()
@@ -215,7 +261,12 @@ pub async fn find(pool: &Pool<Sqlite>) -> Result<Report, sqlx::Error> {
             keep
         })
         .collect();
-    Ok(Report { project_groups, shared_files, unhashed_files, dismissed: hidden })
+    Ok(Report {
+        project_groups,
+        shared_files,
+        unhashed_files,
+        dismissed: hidden,
+    })
 }
 
 /// A project already in the library that the model being imported looks like.
@@ -229,7 +280,10 @@ pub struct SimilarProject {
 
 /// The project to link to when an import's model files already exist: the one sharing
 /// at least [`SIMILARITY`] of the larger file set. `hashes` are the imported model files.
-pub async fn find_similar(pool: &Pool<Sqlite>, hashes: &[String]) -> Result<Option<SimilarProject>, sqlx::Error> {
+pub async fn find_similar(
+    pool: &Pool<Sqlite>,
+    hashes: &[String],
+) -> Result<Option<SimilarProject>, sqlx::Error> {
     if hashes.is_empty() {
         return Ok(None);
     }
@@ -255,39 +309,70 @@ pub async fn find_similar(pool: &Pool<Sqlite>, hashes: &[String]) -> Result<Opti
     .bind(SIMILARITY)
     .fetch_optional(pool)
     .await?;
-    let Some((project_id, name, main_image_id)) = row else { return Ok(None) };
+    let Some((project_id, name, main_image_id)) = row else {
+        return Ok(None);
+    };
     let cover_asset_id = cover_of(pool, &project_id, main_image_id).await?;
-    Ok(Some(SimilarProject { project_id, name, cover_asset_id }))
+    Ok(Some(SimilarProject {
+        project_id,
+        name,
+        cover_asset_id,
+    }))
 }
 
 /// What to link to for a project the library already has for this model page.
-pub async fn describe(pool: &Pool<Sqlite>, project_id: &str) -> Result<Option<SimilarProject>, sqlx::Error> {
+pub async fn describe(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+) -> Result<Option<SimilarProject>, sqlx::Error> {
     let row: Option<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT id, name, main_image_id FROM projects WHERE id = ?1").bind(project_id).fetch_optional(pool).await?;
-    let Some((project_id, name, main_image_id)) = row else { return Ok(None) };
+        sqlx::query_as("SELECT id, name, main_image_id FROM projects WHERE id = ?1")
+            .bind(project_id)
+            .fetch_optional(pool)
+            .await?;
+    let Some((project_id, name, main_image_id)) = row else {
+        return Ok(None);
+    };
     let cover_asset_id = cover_of(pool, &project_id, main_image_id).await?;
-    Ok(Some(SimilarProject { project_id, name, cover_asset_id }))
+    Ok(Some(SimilarProject {
+        project_id,
+        name,
+        cover_asset_id,
+    }))
 }
 
-async fn cover_of(pool: &Pool<Sqlite>, project_id: &str, main_image_id: Option<String>) -> Result<Option<String>, sqlx::Error> {
+async fn cover_of(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+    main_image_id: Option<String>,
+) -> Result<Option<String>, sqlx::Error> {
     if main_image_id.is_some() {
         return Ok(main_image_id);
     }
     // No image: a model's preview thumbnail stands in for it the way the cards do.
-    sqlx::query_scalar("SELECT id FROM assets WHERE project_id = ?1 AND kind = 'model' ORDER BY file_path LIMIT 1")
-        .bind(project_id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_scalar(
+        "SELECT id FROM assets WHERE project_id = ?1 AND kind = 'model' ORDER BY file_path LIMIT 1",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn dismiss(pool: &Pool<Sqlite>, key: &str, now: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT OR IGNORE INTO duplicate_dismissals (key, created_at) VALUES (?1, ?2)").bind(key).bind(now).execute(pool).await?;
+    sqlx::query("INSERT OR IGNORE INTO duplicate_dismissals (key, created_at) VALUES (?1, ?2)")
+        .bind(key)
+        .bind(now)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
 /// Shows every dismissed group again. Returns how many there were.
 pub async fn clear_dismissed(pool: &Pool<Sqlite>) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query("DELETE FROM duplicate_dismissals").execute(pool).await?.rows_affected())
+    Ok(sqlx::query("DELETE FROM duplicate_dismissals")
+        .execute(pool)
+        .await?
+        .rows_affected())
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -302,10 +387,18 @@ pub struct Merged {
 /// Copies what the user curated on `others` onto `keep`: tags and collections (Favourites
 /// included) are combined; description, source and cover fill in only where `keep` has none.
 /// Returns `None` when `keep` doesn't exist.
-pub async fn merge_into(pool: &Pool<Sqlite>, keep: &str, others: &[String], now: &str) -> Result<Option<Merged>, sqlx::Error> {
+pub async fn merge_into(
+    pool: &Pool<Sqlite>,
+    keep: &str,
+    others: &[String],
+    now: &str,
+) -> Result<Option<Merged>, sqlx::Error> {
     let others_json = serde_json::to_string(others).expect("serialize ids");
     let mut tx = pool.begin().await?;
-    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = ?1").bind(keep).fetch_one(&mut *tx).await?;
+    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects WHERE id = ?1")
+        .bind(keep)
+        .fetch_one(&mut *tx)
+        .await?;
     if exists == 0 {
         return Ok(None);
     }
@@ -399,7 +492,11 @@ pub async fn merge_into(pool: &Pool<Sqlite>, keep: &str, others: &[String], now:
     };
 
     if merged != Merged::default() {
-        sqlx::query("UPDATE projects SET updated_at = ?2 WHERE id = ?1").bind(keep).bind(now).execute(&mut *tx).await?;
+        sqlx::query("UPDATE projects SET updated_at = ?2 WHERE id = ?1")
+            .bind(keep)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     Ok(Some(merged))
@@ -412,7 +509,9 @@ mod tests {
     use uuid::Uuid;
 
     fn rows(spec: &[(&str, &[&str])]) -> Vec<(String, String)> {
-        spec.iter().flat_map(|(p, hs)| hs.iter().map(move |h| (p.to_string(), h.to_string()))).collect()
+        spec.iter()
+            .flat_map(|(p, hs)| hs.iter().map(move |h| (p.to_string(), h.to_string())))
+            .collect()
     }
 
     #[test]
@@ -425,7 +524,10 @@ mod tests {
             ("e", &["x"]),
             ("f", &["x"]),
         ]));
-        let ids: Vec<Vec<&str>> = groups.iter().map(|g| g.project_ids.iter().map(String::as_str).collect()).collect();
+        let ids: Vec<Vec<&str>> = groups
+            .iter()
+            .map(|g| g.project_ids.iter().map(String::as_str).collect())
+            .collect();
         assert_eq!(ids, vec![vec!["a", "b", "c"], vec!["e", "f"]]);
         assert!(!groups[0].identical);
         assert_eq!(groups[0].shared_models, 4);
@@ -444,7 +546,13 @@ mod tests {
         id
     }
 
-    async fn asset(pool: &Pool<Sqlite>, project: &str, path: &str, kind: &str, hash: &str) -> String {
+    async fn asset(
+        pool: &Pool<Sqlite>,
+        project: &str,
+        path: &str,
+        kind: &str,
+        hash: &str,
+    ) -> String {
         let id = Uuid::new_v4().to_string();
         sqlx::query(
             "INSERT INTO assets (id, project_id, file_path, kind, size_bytes, mtime, file_hash, created_at, updated_at)
@@ -465,7 +573,9 @@ mod tests {
     async fn finds_merges_and_dismisses() {
         let dir = std::env::temp_dir().join(format!("lima-db-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display())).await.unwrap();
+        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display()))
+            .await
+            .unwrap();
         db.migrate().await.unwrap();
         let pool = db.pool();
 
@@ -490,26 +600,79 @@ mod tests {
         let mut expected = vec![keep.clone(), copy.clone()];
         expected.sort();
         assert_eq!(report.project_groups[0].project_ids, expected);
-        assert_eq!(report.shared_files.len(), 1, "benchy.stl is also in a project that isn't a duplicate");
+        assert_eq!(
+            report.shared_files.len(),
+            1,
+            "benchy.stl is also in a project that isn't a duplicate"
+        );
         assert_eq!(report.shared_files[0].entries.len(), 3);
 
-        crate::queries::bulk::add_tags(pool, std::slice::from_ref(&copy), &["boat".into()], "t").await.unwrap();
-        let me: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'").fetch_one(pool).await.unwrap();
-        let fav = crate::queries::collections::ensure_favourites(pool, &me, "t").await.unwrap();
-        crate::queries::collections::add_project(pool, &fav, &copy, "t").await.unwrap();
+        crate::queries::bulk::add_tags(pool, std::slice::from_ref(&copy), &["boat".into()], "t")
+            .await
+            .unwrap();
+        let me: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let fav = crate::queries::collections::ensure_favourites(pool, &me, "t")
+            .await
+            .unwrap();
+        crate::queries::collections::add_project(pool, &fav, &copy, "t")
+            .await
+            .unwrap();
 
-        let merged = merge_into(pool, &keep, std::slice::from_ref(&copy), "t2").await.unwrap().unwrap();
-        assert_eq!(merged, Merged { tags: 1, collections: 1, description: true, source: true, cover: true });
+        let merged = merge_into(pool, &keep, std::slice::from_ref(&copy), "t2")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            merged,
+            Merged {
+                tags: 1,
+                collections: 1,
+                description: true,
+                source: true,
+                cover: true
+            }
+        );
         let (description, cover, source): (String, Option<String>, Option<String>) =
-            sqlx::query_as("SELECT description, main_image_id, source_url FROM projects WHERE id = ?1").bind(&keep).fetch_one(pool).await.unwrap();
+            sqlx::query_as(
+                "SELECT description, main_image_id, source_url FROM projects WHERE id = ?1",
+            )
+            .bind(&keep)
+            .fetch_one(pool)
+            .await
+            .unwrap();
         assert_eq!(description, "A tiny boat");
-        assert_eq!(cover.as_deref(), Some(my_photo.as_str()), "the kept project's own copy of the cover");
+        assert_eq!(
+            cover.as_deref(),
+            Some(my_photo.as_str()),
+            "the kept project's own copy of the cover"
+        );
         assert_eq!(source.as_deref(), Some("https://example.com/b"));
-        assert!(crate::queries::collections::is_favourite(pool, &keep, &me).await.unwrap());
-        assert_eq!(merge_into(pool, &keep, std::slice::from_ref(&copy), "t3").await.unwrap().unwrap(), Merged::default(), "nothing new the second time");
-        assert_eq!(merge_into(pool, "missing", std::slice::from_ref(&copy), "t").await.unwrap(), None);
+        assert!(
+            crate::queries::collections::is_favourite(pool, &keep, &me)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            merge_into(pool, &keep, std::slice::from_ref(&copy), "t3")
+                .await
+                .unwrap()
+                .unwrap(),
+            Merged::default(),
+            "nothing new the second time"
+        );
+        assert_eq!(
+            merge_into(pool, "missing", std::slice::from_ref(&copy), "t")
+                .await
+                .unwrap(),
+            None
+        );
 
-        dismiss(pool, &report.project_groups[0].key, "t").await.unwrap();
+        dismiss(pool, &report.project_groups[0].key, "t")
+            .await
+            .unwrap();
         let report = find(pool).await.unwrap();
         assert!(report.project_groups.is_empty());
         assert_eq!(report.dismissed, 1);
@@ -522,7 +685,9 @@ mod tests {
     async fn finds_a_similar_project_by_hashes() {
         let dir = std::env::temp_dir().join(format!("lima-db-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display())).await.unwrap();
+        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display()))
+            .await
+            .unwrap();
         db.migrate().await.unwrap();
         let pool = db.pool();
 
@@ -531,12 +696,21 @@ mod tests {
         asset(pool, &project_id, "hull.stl", "model", "h2").await;
         asset(pool, &project_id, "photo.jpg", "image", "p1").await;
 
-        let found = find_similar(pool, &["h1".into(), "h2".into()]).await.unwrap().unwrap();
+        let found = find_similar(pool, &["h1".into(), "h2".into()])
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(found.project_id, project_id);
         assert_eq!(found.name, "benchy");
-        assert!(found.cover_asset_id.is_some(), "a model stands in when there is no image");
+        assert!(
+            found.cover_asset_id.is_some(),
+            "a model stands in when there is no image"
+        );
 
-        assert!(find_similar(pool, &["h1".into()]).await.unwrap().is_none(), "1 of 2 files is only 50%");
+        assert!(
+            find_similar(pool, &["h1".into()]).await.unwrap().is_none(),
+            "1 of 2 files is only 50%"
+        );
         assert!(find_similar(pool, &[]).await.unwrap().is_none());
 
         let described = describe(pool, &project_id).await.unwrap().unwrap();

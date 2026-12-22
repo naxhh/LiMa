@@ -14,15 +14,17 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use super::fs_walk::{self, FsFile};
-use crate::thumbnails;
 use super::{SyncMode, now};
+use crate::thumbnails;
 
 #[derive(Debug)]
 pub enum ScanError {
     LibraryMissing(PathBuf, String),
     /// Refused to drop every indexed project because the library looks empty
     /// (likely an unmounted volume rather than a real deletion).
-    LibraryEmpty { indexed: usize },
+    LibraryEmpty {
+        indexed: usize,
+    },
     Db(sqlx::Error),
     Io(String),
 }
@@ -30,7 +32,9 @@ pub enum ScanError {
 impl std::fmt::Display for ScanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ScanError::LibraryMissing(path, e) => write!(f, "Library folder {} is not readable: {e}", path.display()),
+            ScanError::LibraryMissing(path, e) => {
+                write!(f, "Library folder {} is not readable: {e}", path.display())
+            }
             ScanError::LibraryEmpty { indexed } => write!(
                 f,
                 "Library folder is empty but {indexed} project(s) are indexed; refusing to remove them all. Is the library mounted?"
@@ -58,9 +62,14 @@ struct ProjectChanges {
 enum Action {
     Insert,
     /// Size or mtime differ from the index.
-    Update { asset_id: String },
+    Update {
+        asset_id: String,
+    },
     /// Stat data unchanged.
-    Keep { asset_id: String, stored_hash: Option<String> },
+    Keep {
+        asset_id: String,
+        stored_hash: Option<String>,
+    },
 }
 
 struct Planned<'f> {
@@ -105,7 +114,9 @@ impl<'a> Scanner<'a> {
         mode: SyncMode,
         scope: Option<HashSet<String>>,
     ) -> Self {
-        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
         Self {
             pool,
             root,
@@ -126,7 +137,8 @@ impl<'a> Scanner<'a> {
         // Let in-flight thumbnails finish even if the scan failed.
         self.drain_thumbs(true).await;
         if result.is_ok() {
-            self.event("info", "run_finished", json!({ "stats": self.stats })).await;
+            self.event("info", "run_finished", json!({ "stats": self.stats }))
+                .await;
             // Only a whole-library run has seen every thumbnail. Scoped runs leave the
             // other folders on the old format until the next full scan.
             if self.scope.is_none()
@@ -137,17 +149,19 @@ impl<'a> Scanner<'a> {
             }
         }
         if let Err(e) = &result {
-            self.event("error", "run_failed", json!({ "error": e.to_string() })).await;
+            self.event("error", "run_failed", json!({ "error": e.to_string() }))
+                .await;
         }
         (self.stats, result)
     }
 
     async fn scan(&mut self) -> Result<(), ScanError> {
         let root = self.root.to_path_buf();
-        let (dirs, skipped) = tokio::task::spawn_blocking(move || fs_walk::list_project_dirs(&root))
-            .await
-            .map_err(|e| ScanError::Io(e.to_string()))?
-            .map_err(|e| ScanError::LibraryMissing(self.root.to_path_buf(), e.to_string()))?;
+        let (dirs, skipped) =
+            tokio::task::spawn_blocking(move || fs_walk::list_project_dirs(&root))
+                .await
+                .map_err(|e| ScanError::Io(e.to_string()))?
+                .map_err(|e| ScanError::LibraryMissing(self.root.to_path_buf(), e.to_string()))?;
 
         for (name, reason) in skipped {
             self.skip_event(&name, &reason).await;
@@ -156,7 +170,9 @@ impl<'a> Scanner<'a> {
         let mut indexed = idx::list_indexed_projects(self.pool).await?;
 
         if dirs.is_empty() && !indexed.is_empty() {
-            return Err(ScanError::LibraryEmpty { indexed: indexed.len() });
+            return Err(ScanError::LibraryEmpty {
+                indexed: indexed.len(),
+            });
         }
 
         // Folders removed from LiMa with their files kept stay out of the index.
@@ -195,7 +211,10 @@ impl<'a> Scanner<'a> {
 
         // Projects whose folder disappeared.
         let on_disk: HashSet<&str> = dirs.iter().map(String::as_str).collect();
-        for project in indexed.iter().filter(|p| !on_disk.contains(p.folder_path.as_str())) {
+        for project in indexed
+            .iter()
+            .filter(|p| !on_disk.contains(p.folder_path.as_str()))
+        {
             idx::remove_missing_project(self.pool, &project.id).await?;
             self.remove_thumbs(&project.id, None).await;
             self.stats.projects_removed += 1;
@@ -207,15 +226,22 @@ impl<'a> Scanner<'a> {
             .await;
         }
 
-        let by_folder: HashMap<&str, &idx::IndexedProject> =
-            indexed.iter().map(|p| (p.folder_path.as_str(), p)).collect();
+        let by_folder: HashMap<&str, &idx::IndexedProject> = indexed
+            .iter()
+            .map(|p| (p.folder_path.as_str(), p))
+            .collect();
 
         for folder in &dirs {
             let existing = by_folder.get(folder.as_str()).copied();
             if let Err(e) = self.scan_project(folder, existing).await {
                 // A broken project should not abort the whole run.
                 self.stats.errors += 1;
-                self.event("error", "project_failed", json!({ "folder_path": folder, "error": e.to_string() })).await;
+                self.event(
+                    "error",
+                    "project_failed",
+                    json!({ "folder_path": folder, "error": e.to_string() }),
+                )
+                .await;
             }
             self.stats.projects_scanned += 1;
             self.drain_thumbs(false).await;
@@ -225,7 +251,11 @@ impl<'a> Scanner<'a> {
         Ok(())
     }
 
-    async fn scan_project(&mut self, folder: &str, existing: Option<&idx::IndexedProject>) -> Result<(), ScanError> {
+    async fn scan_project(
+        &mut self,
+        folder: &str,
+        existing: Option<&idx::IndexedProject>,
+    ) -> Result<(), ScanError> {
         let project_dir = self.root.join(folder);
         let walk_dir = project_dir.clone();
         let walk = tokio::task::spawn_blocking(move || fs_walk::walk_project(&walk_dir))
@@ -242,8 +272,10 @@ impl<'a> Scanner<'a> {
             Some(p) => idx::list_indexed_assets(self.pool, &p.id).await?,
             None => Vec::new(),
         };
-        let mut by_path: HashMap<String, idx::IndexedAsset> =
-            indexed_assets.into_iter().map(|a| (a.file_path.clone(), a)).collect();
+        let mut by_path: HashMap<String, idx::IndexedAsset> = indexed_assets
+            .into_iter()
+            .map(|a| (a.file_path.clone(), a))
+            .collect();
 
         let verify_all = self.mode == SyncMode::Full;
         let plan: Vec<Planned> = walk
@@ -252,14 +284,23 @@ impl<'a> Scanner<'a> {
             .map(|file| {
                 let action = match by_path.remove(&file.rel_path) {
                     None => Action::Insert,
-                    Some(a) if a.size_bytes != file.size || a.mtime != file.mtime => Action::Update { asset_id: a.id },
-                    Some(a) => Action::Keep { asset_id: a.id, stored_hash: a.file_hash },
+                    Some(a) if a.size_bytes != file.size || a.mtime != file.mtime => {
+                        Action::Update { asset_id: a.id }
+                    }
+                    Some(a) => Action::Keep {
+                        asset_id: a.id,
+                        stored_hash: a.file_hash,
+                    },
                 };
                 let needs_hash = match &action {
                     Action::Insert | Action::Update { .. } => true,
                     Action::Keep { stored_hash, .. } => verify_all || stored_hash.is_none(),
                 };
-                Planned { file, action, needs_hash }
+                Planned {
+                    file,
+                    action,
+                    needs_hash,
+                }
             })
             .collect();
         let missing: Vec<idx::IndexedAsset> = by_path.into_values().collect();
@@ -288,7 +329,13 @@ impl<'a> Scanner<'a> {
                         self.stats.assets_hashed += 1;
                         hashes.insert(i, hash);
                     }
-                    Err(e) => self.skip_event(&format!("{folder}/{}", plan[i].file.rel_path), &format!("Hashing failed: {e}")).await,
+                    Err(e) => {
+                        self.skip_event(
+                            &format!("{folder}/{}", plan[i].file.rel_path),
+                            &format!("Hashing failed: {e}"),
+                        )
+                        .await
+                    }
                 }
             }
         }
@@ -299,7 +346,11 @@ impl<'a> Scanner<'a> {
 
         let (project_id, mut main_image_id, is_new) = match existing {
             Some(p) => (p.id.clone(), p.main_image_id.clone(), false),
-            None => (idx::insert_discovered_project(&mut tx, folder, &now).await?, None, true),
+            None => (
+                idx::insert_discovered_project(&mut tx, folder, &now).await?,
+                None,
+                true,
+            ),
         };
 
         let mut changes = ProjectChanges::default();
@@ -319,15 +370,34 @@ impl<'a> Scanner<'a> {
                     insert_asset(&mut tx, &project_id, file, hash, &now).await?
                 }
                 Action::Update { asset_id } => {
-                    idx::update_changed_asset(&mut tx, asset_id, file.size, &file.mtime, hash, &now).await?;
+                    idx::update_changed_asset(
+                        &mut tx,
+                        asset_id,
+                        file.size,
+                        &file.mtime,
+                        hash,
+                        &now,
+                    )
+                    .await?;
                     changes.updated += 1;
                     asset_id.clone()
                 }
-                Action::Keep { asset_id, stored_hash } => {
+                Action::Keep {
+                    asset_id,
+                    stored_hash,
+                } => {
                     match (stored_hash.as_deref(), hash) {
                         // Same size and mtime but different bytes: content was rewritten in place.
                         (Some(stored), Some(new)) if stored != new => {
-                            idx::update_changed_asset(&mut tx, asset_id, file.size, &file.mtime, Some(new), &now).await?;
+                            idx::update_changed_asset(
+                                &mut tx,
+                                asset_id,
+                                file.size,
+                                &file.mtime,
+                                Some(new),
+                                &now,
+                            )
+                            .await?;
                             changes.updated += 1;
                             content_changed.push(&file.rel_path);
                         }
@@ -348,7 +418,11 @@ impl<'a> Scanner<'a> {
             }
             let source = project_dir.join(&file.rel_path);
             if thumbnails::has_thumbnail(&source, kind) {
-                thumb_jobs.push(ThumbJob { asset_id, source, force: force_thumb });
+                thumb_jobs.push(ThumbJob {
+                    asset_id,
+                    source,
+                    force: force_thumb,
+                });
             }
         }
 
@@ -362,12 +436,17 @@ impl<'a> Scanner<'a> {
 
         // The cover must be one of the project's files (it can point at one deleted earlier).
         let had_cover = main_image_id.is_some();
-        if main_image_id.as_ref().is_some_and(|id| !present.contains(id)) {
+        if main_image_id
+            .as_ref()
+            .is_some_and(|id| !present.contains(id))
+        {
             main_image_id = None;
         }
         if main_image_id.is_none() {
             match first_image {
-                Some(image_id) => idx::set_main_image(&mut tx, &project_id, Some(&image_id)).await?,
+                Some(image_id) => {
+                    idx::set_main_image(&mut tx, &project_id, Some(&image_id)).await?
+                }
                 None if had_cover => idx::set_main_image(&mut tx, &project_id, None).await?,
                 None => {}
             }
@@ -446,7 +525,11 @@ impl<'a> Scanner<'a> {
     /// Records finished thumbnail jobs. With `wait` blocks until all are done.
     async fn drain_thumbs(&mut self, wait: bool) {
         loop {
-            let next = if wait { self.thumb_tasks.join_next().await } else { self.thumb_tasks.try_join_next() };
+            let next = if wait {
+                self.thumb_tasks.join_next().await
+            } else {
+                self.thumb_tasks.try_join_next()
+            };
             let Some(joined) = next else { break };
             match joined {
                 Ok((_, None)) => {}
@@ -457,12 +540,26 @@ impl<'a> Scanner<'a> {
                 }
                 Ok((source, Some(Err(e)))) => {
                     self.stats.errors += 1;
-                    let path = source.strip_prefix(self.root).unwrap_or(&source).display().to_string();
-                    self.event("warn", "thumbnail_failed", json!({ "path": path, "error": e })).await;
+                    let path = source
+                        .strip_prefix(self.root)
+                        .unwrap_or(&source)
+                        .display()
+                        .to_string();
+                    self.event(
+                        "warn",
+                        "thumbnail_failed",
+                        json!({ "path": path, "error": e }),
+                    )
+                    .await;
                 }
                 Err(e) => {
                     self.stats.errors += 1;
-                    self.event("error", "thumbnail_failed", json!({ "error": e.to_string() })).await;
+                    self.event(
+                        "error",
+                        "thumbnail_failed",
+                        json!({ "error": e.to_string() }),
+                    )
+                    .await;
                 }
             }
         }
@@ -488,13 +585,22 @@ impl<'a> Scanner<'a> {
 
     async fn skip_event(&mut self, path: &str, reason: &str) {
         self.stats.errors += 1;
-        self.event("warn", "entry_skipped", json!({ "path": path, "reason": reason })).await;
+        self.event(
+            "warn",
+            "entry_skipped",
+            json!({ "path": path, "reason": reason }),
+        )
+        .await;
     }
 
     /// Event logging is best effort: a failure here should not fail the run.
     async fn event(&self, level: &str, kind: &str, data: serde_json::Value) {
-        if let Err(e) = runs::insert_event(self.pool, self.run_id, level, kind, &data, &now()).await {
-            tracing::warn!("Failed to record sync event {kind} for run {}: {e}", self.run_id);
+        if let Err(e) = runs::insert_event(self.pool, self.run_id, level, kind, &data, &now()).await
+        {
+            tracing::warn!(
+                "Failed to record sync event {kind} for run {}: {e}",
+                self.run_id
+            );
         }
     }
 
@@ -512,7 +618,9 @@ async fn insert_asset(
     file_hash: Option<&str>,
     now: &str,
 ) -> Result<String, sqlx::Error> {
-    let mime = mime_guess::from_path(&file.rel_path).first_or_octet_stream().to_string();
+    let mime = mime_guess::from_path(&file.rel_path)
+        .first_or_octet_stream()
+        .to_string();
     idx::insert_discovered_asset(
         tx,
         project_id,

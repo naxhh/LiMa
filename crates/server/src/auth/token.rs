@@ -41,7 +41,9 @@ pub fn hint(token: &str) -> String {
 pub fn from_headers(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
-    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim().to_string())
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim().to_string())
 }
 
 /// The user behind a token, if it is live.
@@ -50,10 +52,17 @@ pub async fn resolve(pool: &Pool<Sqlite>, token: &str) -> Result<Option<CurrentU
         return Ok(None);
     }
     let now = OffsetDateTime::now_utc();
-    let Some(found) = api_tokens::find_user(pool, &hash(token), &session::format(now)).await? else {
+    let Some(found) = api_tokens::find_user(pool, &hash(token), &session::format(now)).await?
+    else {
         return Ok(None);
     };
-    api_tokens::touch(pool, &found.token_id, &session::format(now), &session::format(now - TOUCH_EVERY)).await?;
+    api_tokens::touch(
+        pool,
+        &found.token_id,
+        &session::format(now),
+        &session::format(now - TOUCH_EVERY),
+    )
+    .await?;
     let mut user = session::current_user(found.user, String::new());
     user.token_id = Some(found.token_id);
     Ok(Some(user))
@@ -80,8 +89,14 @@ mod tests {
 
     #[test]
     fn reads_the_bearer_scheme_only() {
-        assert_eq!(from_headers(&headers("Bearer lima_abc")).as_deref(), Some("lima_abc"));
-        assert_eq!(from_headers(&headers("bearer   lima_abc ")).as_deref(), Some("lima_abc"));
+        assert_eq!(
+            from_headers(&headers("Bearer lima_abc")).as_deref(),
+            Some("lima_abc")
+        );
+        assert_eq!(
+            from_headers(&headers("bearer   lima_abc ")).as_deref(),
+            Some("lima_abc")
+        );
         assert_eq!(from_headers(&headers("Bearer")).as_deref(), Some(""));
         assert_eq!(from_headers(&headers("Basic dXNlcjpwdw==")), None);
         assert_eq!(from_headers(&HeaderMap::new()), None);

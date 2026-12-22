@@ -2,8 +2,8 @@
 
 use axum::http::{HeaderMap, header::COOKIE};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use password_hash::rand_core::{OsRng, RngCore};
 use lima_db::queries::{sessions, users::UserRow};
+use password_hash::rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use sqlx::{Pool, Sqlite};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -58,7 +58,10 @@ pub fn is_https(headers: &HeaderMap) -> bool {
 }
 
 pub fn set_cookie(token: &str, secure: bool) -> String {
-    let mut cookie = format!("{COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}", LIFETIME.whole_seconds());
+    let mut cookie = format!(
+        "{COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}",
+        LIFETIME.whole_seconds()
+    );
     if secure {
         cookie.push_str("; Secure");
     }
@@ -98,6 +101,16 @@ pub async fn resolve(pool: &Pool<Sqlite>, token: &str) -> Result<Option<Resolved
     let Some(row) = sessions::find_user(pool, &id, &format(now)).await? else {
         return Ok(None);
     };
-    let refreshed = sessions::touch(pool, &id, &format(now), &expiry_from(now), &format(now - TOUCH_EVERY)).await?;
-    Ok(Some(Resolved { user: current_user(row, id), refreshed }))
+    let refreshed = sessions::touch(
+        pool,
+        &id,
+        &format(now),
+        &expiry_from(now),
+        &format(now - TOUCH_EVERY),
+    )
+    .await?;
+    Ok(Some(Resolved {
+        user: current_user(row, id),
+        refreshed,
+    }))
 }

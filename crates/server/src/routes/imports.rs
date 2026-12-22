@@ -157,7 +157,6 @@ struct PendingImport {
     keep_zips: bool,
 }
 
-
 pub(crate) fn fetch_error(e: ImportError) -> ApiErrorResponse {
     match e {
         ImportError::UnsupportedUrl => ApiErrorResponse::new(
@@ -175,26 +174,43 @@ pub(crate) fn fetch_error(e: ImportError) -> ApiErrorResponse {
             "thingiverse_token_rejected",
             "Thingiverse rejected the app token in LIMA_THINGIVERSE_TOKEN.",
         ),
-        ImportError::NotFound => ApiErrorResponse::new(StatusCode::NOT_FOUND, "model_not_found", "No model found at that link."),
+        ImportError::NotFound => ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "model_not_found",
+            "No model found at that link.",
+        ),
         ImportError::CaptchaRequired => ApiErrorResponse::new(
             StatusCode::TOO_MANY_REQUESTS,
             "makerworld_captcha",
             "MakerWorld wants a captcha. Open the model page in a browser, pass it, and try again.",
         ),
-        e => ApiErrorResponse::new(StatusCode::BAD_GATEWAY, "upstream_error", "Could not read the model page.")
-            .with_cause(&e.to_string()),
+        e => ApiErrorResponse::new(
+            StatusCode::BAD_GATEWAY,
+            "upstream_error",
+            "Could not read the model page.",
+        )
+        .with_cause(&e.to_string()),
     }
 }
 
 async fn fetch(state: &AppState, url: &str) -> Result<RemoteModel, ApiErrorResponse> {
     let Some(model_ref) = lima_importers::parse_url(url) else {
         if lima_importers::collections::parse_collection_url(url).is_some() {
-            return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "collection_url", "That's a collection link: use the collection import."));
+            return Err(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "collection_url",
+                "That's a collection link: use the collection import.",
+            ));
         }
         return Err(fetch_error(ImportError::UnsupportedUrl));
     };
-    let tokens = lima_importers::Tokens { thingiverse: state.thingiverse_token.as_deref(), ..Default::default() };
-    lima_importers::fetch_model(&state.http, &model_ref, tokens).await.map_err(fetch_error)
+    let tokens = lima_importers::Tokens {
+        thingiverse: state.thingiverse_token.as_deref(),
+        ..Default::default()
+    };
+    lima_importers::fetch_model(&state.http, &model_ref, tokens)
+        .await
+        .map_err(fetch_error)
 }
 
 #[utoipa::path(
@@ -223,13 +239,27 @@ pub async fn import_preview(
         author: m.author,
         license: m.license,
         tags: m.tags,
-        images: m.images.into_iter().map(|i| ImportImage { url: i.url, name: i.name }).collect(),
+        images: m
+            .images
+            .into_iter()
+            .map(|i| ImportImage {
+                url: i.url,
+                name: i.name,
+            })
+            .collect(),
         files: m
             .files
             .into_iter()
-            .map(|f| ImportFile { id: f.id, name: f.name, size: f.size, kind: f.kind, group: f.group })
+            .map(|f| ImportFile {
+                id: f.id,
+                name: f.name,
+                size: f.size,
+                kind: f.kind,
+                group: f.group,
+            })
             .collect(),
-        login_required: m.source.downloads_need_login() || m.source == lima_importers::Source::Printables,
+        login_required: m.source.downloads_need_login()
+            || m.source == lima_importers::Source::Printables,
         logged_in: match m.source {
             lima_importers::Source::Printables => printables_token_from_headers(&headers).is_some(),
             _ => bambu::token_from_headers(&headers).is_some(),
@@ -241,7 +271,12 @@ pub async fn import_preview(
 pub const PRINTABLES_TOKEN_HEADER: &str = "x-printables-token";
 
 pub fn printables_token_from_headers(headers: &HeaderMap) -> Option<String> {
-    headers.get(PRINTABLES_TOKEN_HEADER).and_then(|v| v.to_str().ok()).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+    headers
+        .get(PRINTABLES_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 pub(crate) fn source_name(m: &RemoteModel) -> &'static str {
@@ -265,7 +300,12 @@ pub(crate) fn source_name(m: &RemoteModel) -> &'static str {
         (status = 502, description = "The site answered unexpectedly", body = ApiErrorBody),
     )
 )]
-pub async fn start_import(State(state): State<AppState>, user: CurrentUser, headers: HeaderMap, Json(body): Json<StartImportRequest>) -> Response {
+pub async fn start_import(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    headers: HeaderMap,
+    Json(body): Json<StartImportRequest>,
+) -> Response {
     match start_inner(state, user, headers, body).await {
         Ok(res) => (StatusCode::ACCEPTED, Json(res)).into_response(),
         Err(res) => res,
@@ -274,12 +314,19 @@ pub async fn start_import(State(state): State<AppState>, user: CurrentUser, head
 
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, body: StartImportRequest) -> Result<StartImportResponse, Response> {
+async fn start_inner(
+    state: AppState,
+    user: CurrentUser,
+    headers: HeaderMap,
+    body: StartImportRequest,
+) -> Result<StartImportResponse, Response> {
     if let Some(job_id) = body.resume_job_id.clone() {
         return resume_import(state, &user, body, &job_id).await;
     }
 
-    let model = fetch(&state, &body.url).await.map_err(IntoResponse::into_response)?;
+    let model = fetch(&state, &body.url)
+        .await
+        .map_err(IntoResponse::into_response)?;
 
     // Updating a project the library already has: never create a second copy.
     let updating = match body.update_project_id.as_deref() {
@@ -291,8 +338,12 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
     if updating.is_none()
         && !body.force
         && let Some(project_id) =
-            lima_db::queries::collection_sources::project_for_url(state.db.pool(), &model.url).await.map_err(db_error)?
-        && let Some(similar) = lima_db::queries::duplicates::describe(state.db.pool(), &project_id).await.map_err(db_error)?
+            lima_db::queries::collection_sources::project_for_url(state.db.pool(), &model.url)
+                .await
+                .map_err(db_error)?
+        && let Some(similar) = lima_db::queries::duplicates::describe(state.db.pool(), &project_id)
+            .await
+            .map_err(db_error)?
     {
         return Err(duplicate_error(&similar));
     }
@@ -303,13 +354,21 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
             Some(f) if !files.iter().any(|x| x.id == f.id) => files.push(f.clone()),
             Some(_) => {}
             None => {
-                return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "unknown_file", "A selected file is no longer on the model page.")
-                    .with_cause(id)
-                    .into_response());
+                return Err(ApiErrorResponse::new(
+                    StatusCode::BAD_REQUEST,
+                    "unknown_file",
+                    "A selected file is no longer on the model page.",
+                )
+                .with_cause(id)
+                .into_response());
             }
         }
     }
-    let images = if body.include_images.unwrap_or(true) { model.images.clone() } else { vec![] };
+    let images = if body.include_images.unwrap_or(true) {
+        model.images.clone()
+    } else {
+        vec![]
+    };
 
     // Check the token before creating anything, so the UI can ask for a login and retry.
     let token = if model.source.downloads_need_login() && !files.is_empty() {
@@ -329,16 +388,31 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
         None
     };
 
-    let printables_token = if model.source == lima_importers::Source::Printables { printables_token_from_headers(&headers) } else { None };
+    let printables_token = if model.source == lima_importers::Source::Printables {
+        printables_token_from_headers(&headers)
+    } else {
+        None
+    };
 
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
-        None => (create_import_project(&state, &model, &body, &user.id).await?.id, true),
+        None => (
+            create_import_project(&state, &model, &body, &user.id)
+                .await?
+                .id,
+            true,
+        ),
     };
     let cover_name = chosen_cover(&images, body.cover_index);
     let job_id = start_job(&state, &user.id, &project_id, images.len() + files.len());
 
-    tracing::info!("Importing {} into project {} ({} images, {} files)", model.url, project_id, images.len(), files.len());
+    tracing::info!(
+        "Importing {} into project {} ({} images, {} files)",
+        model.url,
+        project_id,
+        images.len(),
+        files.len()
+    );
     let update_description = requested_description(&body, &model);
     let update_tags = requested_tags(&body, &model);
     let task = ImportTask {
@@ -367,19 +441,40 @@ async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, bod
 /// **Import anyway** after a duplicate: imports from the job's already downloaded bundle.
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn resume_import(state: AppState, user: &CurrentUser, body: StartImportRequest, job_id: &str) -> Result<StartImportResponse, Response> {
+async fn resume_import(
+    state: AppState,
+    user: &CurrentUser,
+    body: StartImportRequest,
+    job_id: &str,
+) -> Result<StartImportResponse, Response> {
     let pending = {
         let mut jobs = state.imports.lock().unwrap();
-        let job = jobs.get_mut(job_id).filter(|j| user.owns_job(Some(&j.owner_id))).ok_or_else(|| {
-            ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Import job not found.").into_response()
-        })?;
+        let job = jobs
+            .get_mut(job_id)
+            .filter(|j| user.owns_job(Some(&j.owner_id)))
+            .ok_or_else(|| {
+                ApiErrorResponse::new(
+                    StatusCode::NOT_FOUND,
+                    "job_not_found",
+                    "Import job not found.",
+                )
+                .into_response()
+            })?;
         if job.status != "duplicate" {
-            return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "not_a_duplicate", "That import isn't waiting on a duplicate.")
-                .into_response());
+            return Err(ApiErrorResponse::new(
+                StatusCode::CONFLICT,
+                "not_a_duplicate",
+                "That import isn't waiting on a duplicate.",
+            )
+            .into_response());
         }
         job.pending.clone().ok_or_else(|| {
-            ApiErrorResponse::new(StatusCode::GONE, "job_expired", "The downloaded files are gone; start the import again.")
-                .into_response()
+            ApiErrorResponse::new(
+                StatusCode::GONE,
+                "job_expired",
+                "The downloaded files are gone; start the import again.",
+            )
+            .into_response()
         })?
     };
 
@@ -390,7 +485,12 @@ async fn resume_import(state: AppState, user: &CurrentUser, body: StartImportReq
     };
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
-        None => (create_import_project(&state, &model, &body, &user.id).await?.id, true),
+        None => (
+            create_import_project(&state, &model, &body, &user.id)
+                .await?
+                .id,
+            true,
+        ),
     };
     let update_description = requested_description(&body, &model);
     let update_tags = requested_tags(&body, &model);
@@ -424,41 +524,69 @@ async fn resume_import(state: AppState, user: &CurrentUser, body: StartImportReq
     };
     tokio::spawn(task.run());
 
-    Ok(StartImportResponse { job_id: job_id.to_string(), project_id })
+    Ok(StartImportResponse {
+        job_id: job_id.to_string(),
+        project_id,
+    })
 }
 
 fn db_error(e: sqlx::Error) -> Response {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string()).into_response()
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
+    .into_response()
 }
 
 fn duplicate_error(similar: &lima_db::queries::duplicates::SimilarProject) -> Response {
-    ApiErrorResponse::new(StatusCode::CONFLICT, "duplicate_project", "This model is already in the library.")
-        .with_details(serde_json::json!({
-            "project_id": similar.project_id,
-            "name": similar.name,
-            "cover_asset_id": similar.cover_asset_id,
-        }))
-        .into_response()
+    ApiErrorResponse::new(
+        StatusCode::CONFLICT,
+        "duplicate_project",
+        "This model is already in the library.",
+    )
+    .with_details(serde_json::json!({
+        "project_id": similar.project_id,
+        "name": similar.name,
+        "cover_asset_id": similar.cover_asset_id,
+    }))
+    .into_response()
 }
 
 /// The image picked in the preview, else the first (the site's own order).
 fn chosen_cover(images: &[RemoteImage], index: Option<usize>) -> Option<String> {
-    images.get(index.unwrap_or(0)).or_else(|| images.first()).map(|i| i.name.clone())
+    images
+        .get(index.unwrap_or(0))
+        .or_else(|| images.first())
+        .map(|i| i.name.clone())
 }
 
 /// The project an update import writes into; refuses projects that aren't there.
 #[allow(clippy::result_large_err)]
-async fn get_import_target(state: &AppState, project_id: &str) -> Result<lima_db::queries::projects_detail::ProjectDetailRow, Response> {
-    lima_db::queries::projects_detail::get_project(state.db.pool(), project_id).await.map_err(|e| match e {
-        lima_db::queries::projects_detail::GetProjectError::NotFound => {
-            ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project to update not found.").into_response()
-        }
-        lima_db::queries::projects_detail::GetProjectError::Db(e) => db_error(e),
-    })
+async fn get_import_target(
+    state: &AppState,
+    project_id: &str,
+) -> Result<lima_db::queries::projects_detail::ProjectDetailRow, Response> {
+    lima_db::queries::projects_detail::get_project(state.db.pool(), project_id)
+        .await
+        .map_err(|e| match e {
+            lima_db::queries::projects_detail::GetProjectError::NotFound => ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "project_not_found",
+                "Project to update not found.",
+            )
+            .into_response(),
+            lima_db::queries::projects_detail::GetProjectError::Db(e) => db_error(e),
+        })
 }
 
 fn requested_description(body: &StartImportRequest, model: &RemoteModel) -> Option<String> {
-    Some(body.description.clone().unwrap_or_else(|| model.description.clone()))
+    Some(
+        body.description
+            .clone()
+            .unwrap_or_else(|| model.description.clone()),
+    )
 }
 
 fn requested_tags(body: &StartImportRequest, model: &RemoteModel) -> Vec<String> {
@@ -478,16 +606,35 @@ async fn create_import_project(
     body: &StartImportRequest,
     created_by: &str,
 ) -> Result<lima_db::queries::projects_create::CreatedProject, Response> {
-    let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&model.name).to_string();
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&model.name)
+        .to_string();
     if name.is_empty() {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "empty_name", "Project name cannot be empty").into_response());
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "empty_name",
+            "Project name cannot be empty",
+        )
+        .into_response());
     }
-    let description = body.description.clone().unwrap_or_else(|| model.description.clone());
+    let description = body
+        .description
+        .clone()
+        .unwrap_or_else(|| model.description.clone());
     let tags = requested_tags(body, model);
     let now = now_rfc3339();
     let folder_path = crate::routes::project_create::slugify_string(&name);
     if folder_path.is_empty() {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "empty_name", "Project name cannot be empty").into_response());
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "empty_name",
+            "Project name cannot be empty",
+        )
+        .into_response());
     }
     let project = lima_db::queries::projects_create::create_project(
         state.db.pool(),
@@ -504,11 +651,21 @@ async fn create_import_project(
     .map_err(|e| {
         let msg = e.to_string();
         if msg.to_ascii_lowercase().contains("unique") {
-            ApiErrorResponse::new(StatusCode::CONFLICT, "existing_project", "A project with that name already exists.")
-                .with_cause(&msg)
-                .into_response()
+            ApiErrorResponse::new(
+                StatusCode::CONFLICT,
+                "existing_project",
+                "A project with that name already exists.",
+            )
+            .with_cause(&msg)
+            .into_response()
         } else {
-            ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to create project").with_cause(&msg).into_response()
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "Failed to create project",
+            )
+            .with_cause(&msg)
+            .into_response()
         }
     })?;
 
@@ -526,7 +683,12 @@ async fn create_import_project(
     Ok(project)
 }
 
-pub(crate) fn start_job(state: &AppState, owner_id: &str, project_id: &str, total: usize) -> String {
+pub(crate) fn start_job(
+    state: &AppState,
+    owner_id: &str,
+    project_id: &str,
+    total: usize,
+) -> String {
     let job_id = uuid::Uuid::new_v4().to_string();
     let job = ImportJobResponse {
         id: job_id.clone(),
@@ -559,7 +721,11 @@ pub(crate) fn start_job(state: &AppState, owner_id: &str, project_id: &str, tota
         (status = 404, description = "Unknown job, finished more than an hour ago, or started by another user (admins see every job)", body = ApiErrorBody),
     )
 )]
-pub async fn import_status(State(state): State<AppState>, user: CurrentUser, UrlPath(job_id): UrlPath<String>) -> Result<Json<ImportJobResponse>, ApiErrorResponse> {
+pub async fn import_status(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    UrlPath(job_id): UrlPath<String>,
+) -> Result<Json<ImportJobResponse>, ApiErrorResponse> {
     state
         .imports
         .lock()
@@ -568,7 +734,13 @@ pub async fn import_status(State(state): State<AppState>, user: CurrentUser, Url
         .filter(|j| user.owns_job(Some(&j.owner_id)))
         .cloned()
         .map(Json)
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Import job not found."))
+        .ok_or_else(|| {
+            ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "job_not_found",
+                "Import job not found.",
+            )
+        })
 }
 
 /// Discards a job waiting on a duplicate: its downloaded files are removed.
@@ -582,14 +754,29 @@ pub async fn import_status(State(state): State<AppState>, user: CurrentUser, Url
         (status = 409, description = "The import is running", body = ApiErrorBody),
     )
 )]
-pub async fn discard_import(State(state): State<AppState>, user: CurrentUser, UrlPath(job_id): UrlPath<String>) -> Result<StatusCode, ApiErrorResponse> {
+pub async fn discard_import(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    UrlPath(job_id): UrlPath<String>,
+) -> Result<StatusCode, ApiErrorResponse> {
     let job = {
         let mut jobs = state.imports.lock().unwrap();
-        let Some(job) = jobs.get(&job_id).filter(|j| user.owns_job(Some(&j.owner_id))) else {
-            return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Import job not found."));
+        let Some(job) = jobs
+            .get(&job_id)
+            .filter(|j| user.owns_job(Some(&j.owner_id)))
+        else {
+            return Err(ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "job_not_found",
+                "Import job not found.",
+            ));
         };
         if job.status == "downloading" || job.status == "importing" {
-            return Err(ApiErrorResponse::new(StatusCode::CONFLICT, "job_running", "The import is still running."));
+            return Err(ApiErrorResponse::new(
+                StatusCode::CONFLICT,
+                "job_running",
+                "The import is still running.",
+            ));
         }
         jobs.remove(&job_id).expect("checked above")
     };
@@ -602,7 +789,9 @@ pub async fn discard_import(State(state): State<AppState>, user: CurrentUser, Ur
 }
 
 pub(crate) fn now_rfc3339() -> String {
-    OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_default()
 }
 
 struct ImportTask {
@@ -650,26 +839,62 @@ pub(crate) async fn import_model_now(
     created_by: Option<&str>,
 ) -> Result<String, ModelImportError> {
     let now = now_rfc3339();
-    let tags: Vec<String> = model.tags.iter().filter_map(|t| lima_domain::models::tag::normalize_tag_name(t)).collect();
-    let base = if model.name.trim().is_empty() { format!("{} {}", source_name(&model), model.source_id) } else { model.name.clone() };
+    let tags: Vec<String> = model
+        .tags
+        .iter()
+        .filter_map(|t| lima_domain::models::tag::normalize_tag_name(t))
+        .collect();
+    let base = if model.name.trim().is_empty() {
+        format!("{} {}", source_name(&model), model.source_id)
+    } else {
+        model.name.clone()
+    };
     let mut project = None;
     for n in 1..=50 {
-        let name = if n == 1 { base.clone() } else { format!("{base} ({n})") };
+        let name = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base} ({n})")
+        };
         let folder = crate::routes::project_create::slugify_string(&name);
         if folder.is_empty() || state.paths.project_dir(&folder).exists() {
             continue;
         }
-        match lima_db::queries::projects_create::create_project(state.db.pool(), &state.paths, &name, &folder, &model.description, None, &tags, created_by, &now).await {
+        match lima_db::queries::projects_create::create_project(
+            state.db.pool(),
+            &state.paths,
+            &name,
+            &folder,
+            &model.description,
+            None,
+            &tags,
+            created_by,
+            &now,
+        )
+        .await
+        {
             Ok(p) => {
                 project = Some(p);
                 break;
             }
             Err(e) if e.to_string().to_ascii_lowercase().contains("unique") => continue,
-            Err(e) => return Err(ModelImportError::Other(format!("Could not create the project: {e}"))),
+            Err(e) => {
+                return Err(ModelImportError::Other(format!(
+                    "Could not create the project: {e}"
+                )));
+            }
         }
     }
     let project = project.ok_or_else(|| ModelImportError::Other("No free project name".into()))?;
-    if let Err(e) = lima_db::queries::projects_source::set_project_source(state.db.pool(), &project.id, &model.url, model.author.as_deref(), model.license.as_deref()).await {
+    if let Err(e) = lima_db::queries::projects_source::set_project_source(
+        state.db.pool(),
+        &project.id,
+        &model.url,
+        model.author.as_deref(),
+        model.license.as_deref(),
+    )
+    .await
+    {
         tracing::warn!("Could not record the source of project {}: {e}", project.id);
     }
 
@@ -692,21 +917,42 @@ pub(crate) async fn import_model_now(
         update_tags: vec![],
     };
     let bundle_id = uuid::Uuid::new_v4().to_string();
-    let bundle_dir = state.paths.bundle(&bundle_id).expect("generated bundle ids are UUIDs");
+    let bundle_dir = state
+        .paths
+        .bundle(&bundle_id)
+        .expect("generated bundle ids are UUIDs");
     let result = task.download_and_import(&bundle_id, &bundle_dir).await;
     let _ = tokio::fs::remove_dir_all(&bundle_dir).await;
     match result {
         Ok(ImportOutcome::Done) => Ok(project.id),
         // The same files are already in the library: link that project instead of a second copy.
         Ok(ImportOutcome::Duplicate(similar)) => {
-            if let Err(e) = lima_db::queries::projects_delete::delete_project(state.db.pool(), &state.paths, &project.id).await {
-                tracing::warn!("Could not remove the empty project {} after a duplicate import: {e:?}", project.id);
+            if let Err(e) = lima_db::queries::projects_delete::delete_project(
+                state.db.pool(),
+                &state.paths,
+                &project.id,
+            )
+            .await
+            {
+                tracing::warn!(
+                    "Could not remove the empty project {} after a duplicate import: {e:?}",
+                    project.id
+                );
             }
             Ok(similar.project_id)
         }
         Err(fatal) => {
-            if let Err(e) = lima_db::queries::projects_delete::delete_project(state.db.pool(), &state.paths, &project.id).await {
-                tracing::error!("Could not remove project {} after a failed import: {e:?}", project.id);
+            if let Err(e) = lima_db::queries::projects_delete::delete_project(
+                state.db.pool(),
+                &state.paths,
+                &project.id,
+            )
+            .await
+            {
+                tracing::error!(
+                    "Could not remove project {} after a failed import: {e:?}",
+                    project.id
+                );
             }
             Err(match fatal.code {
                 "bambu_login_required" => ModelImportError::LoginRequired,
@@ -739,8 +985,15 @@ impl ImportTask {
     }
 
     async fn run(self) {
-        let bundle_id = self.resume_bundle.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let bundle_dir = self.state.paths.bundle(&bundle_id).expect("generated bundle ids are UUIDs");
+        let bundle_id = self
+            .resume_bundle
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let bundle_dir = self
+            .state
+            .paths
+            .bundle(&bundle_id)
+            .expect("generated bundle ids are UUIDs");
 
         let result = self.download_and_import(&bundle_id, &bundle_dir).await;
         match result {
@@ -754,12 +1007,24 @@ impl ImportTask {
                 });
             }
             Ok(ImportOutcome::Duplicate(duplicate)) => {
-                tracing::info!("Import job {} stopped: {} already has the same files", self.job_id, duplicate.name);
+                tracing::info!(
+                    "Import job {} stopped: {} already has the same files",
+                    self.job_id,
+                    duplicate.name
+                );
                 // Nothing was imported: remove the project so Import anyway starts from its bundle.
                 if self.created_project
-                    && let Err(e) = lima_db::queries::projects_delete::delete_project(self.state.db.pool(), &self.state.paths, &self.project_id).await
+                    && let Err(e) = lima_db::queries::projects_delete::delete_project(
+                        self.state.db.pool(),
+                        &self.state.paths,
+                        &self.project_id,
+                    )
+                    .await
                 {
-                    tracing::error!("Could not remove project {} after a duplicate import: {e:?}", self.project_id);
+                    tracing::error!(
+                        "Could not remove project {} after a duplicate import: {e:?}",
+                        self.project_id
+                    );
                 }
                 // The downloaded bundle stays for a forced retry.
                 let pending = PendingImport {
@@ -783,9 +1048,17 @@ impl ImportTask {
                 // Nothing useful was imported: remove a project this import made so a retry
                 // starts clean. An existing project being updated stays.
                 if self.created_project
-                    && let Err(e) = lima_db::queries::projects_delete::delete_project(self.state.db.pool(), &self.state.paths, &self.project_id).await
+                    && let Err(e) = lima_db::queries::projects_delete::delete_project(
+                        self.state.db.pool(),
+                        &self.state.paths,
+                        &self.project_id,
+                    )
+                    .await
                 {
-                    tracing::error!("Could not remove project {} after failed import: {e:?}", self.project_id);
+                    tracing::error!(
+                        "Could not remove project {} after failed import: {e:?}",
+                        self.project_id
+                    );
                 }
                 self.update(|j| {
                     j.status = "failed".into();
@@ -798,10 +1071,15 @@ impl ImportTask {
         }
     }
 
-    async fn download_and_import(&self, bundle_id: &str, dir: &Path) -> Result<ImportOutcome, Fatal> {
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| Fatal { code: "filesystem_error", message: format!("Could not create the download folder: {e}") })?;
+    async fn download_and_import(
+        &self,
+        bundle_id: &str,
+        dir: &Path,
+    ) -> Result<ImportOutcome, Fatal> {
+        tokio::fs::create_dir_all(dir).await.map_err(|e| Fatal {
+            code: "filesystem_error",
+            message: format!("Could not create the download folder: {e}"),
+        })?;
 
         if self.resume_bundle.is_none() {
             let http = &self.state.http;
@@ -827,7 +1105,10 @@ impl ImportTask {
             }
 
             if !self.files.is_empty() && files_ok == 0 {
-                return Err(Fatal { code: "downloads_failed", message: "None of the selected files could be downloaded.".into() });
+                return Err(Fatal {
+                    code: "downloads_failed",
+                    message: "None of the selected files could be downloaded.".into(),
+                });
             }
             self.update(|j| {
                 j.status = "importing".into();
@@ -839,7 +1120,10 @@ impl ImportTask {
 
             crate::bundles::write_bundle_meta(dir, metas)
                 .await
-                .map_err(|e| Fatal { code: "filesystem_error", message: format!("Could not write the bundle: {e}") })?;
+                .map_err(|e| Fatal {
+                    code: "filesystem_error",
+                    message: format!("Could not write the bundle: {e}"),
+                })?;
 
             if self.extract_zips {
                 // A zip that can't be extracted is imported as it is.
@@ -852,8 +1136,12 @@ impl ImportTask {
                     }
                     Err(e) => {
                         let msg = match e {
-                            crate::archive::ExtractError::Archive { name, error } => format!("{name} wasn't extracted: {error}"),
-                            crate::archive::ExtractError::Io(e) => format!("Zips weren't extracted: {e}"),
+                            crate::archive::ExtractError::Archive { name, error } => {
+                                format!("{name} wasn't extracted: {error}")
+                            }
+                            crate::archive::ExtractError::Io(e) => {
+                                format!("Zips weren't extracted: {e}")
+                            }
                         };
                         self.update(|j| j.warnings.push(msg));
                     }
@@ -864,12 +1152,23 @@ impl ImportTask {
             if !self.force {
                 let meta = crate::bundles::read_bundle_meta(dir)
                     .await
-                    .map_err(|e| Fatal { code: "filesystem_error", message: format!("Could not read the bundle: {e}") })?;
-                let hashes: Vec<String> =
-                    meta.files.iter().filter(|f| f.kind == "model").filter_map(|f| f.checksum.clone()).collect();
-                if let Some(similar) = lima_db::queries::duplicates::find_similar(self.state.db.pool(), &hashes)
-                    .await
-                    .map_err(|e| Fatal { code: "db_failure", message: format!("Could not compare with the library: {e}") })?
+                    .map_err(|e| Fatal {
+                        code: "filesystem_error",
+                        message: format!("Could not read the bundle: {e}"),
+                    })?;
+                let hashes: Vec<String> = meta
+                    .files
+                    .iter()
+                    .filter(|f| f.kind == "model")
+                    .filter_map(|f| f.checksum.clone())
+                    .collect();
+                if let Some(similar) =
+                    lima_db::queries::duplicates::find_similar(self.state.db.pool(), &hashes)
+                        .await
+                        .map_err(|e| Fatal {
+                            code: "db_failure",
+                            message: format!("Could not compare with the library: {e}"),
+                        })?
                     && similar.project_id != self.project_id
                 {
                     return Ok(ImportOutcome::Duplicate(DuplicateImport {
@@ -882,13 +1181,25 @@ impl ImportTask {
         }
 
         let assets = if self.created_project {
-            lima_db::queries::projects_import::import_assets_from_bundle(self.state.db.pool(), &self.state.paths, &self.project_id, bundle_id)
-                .await
-                .map_err(|e| Fatal { code: "import_failed", message: e.to_string() })?
+            lima_db::queries::projects_import::import_assets_from_bundle(
+                self.state.db.pool(),
+                &self.state.paths,
+                &self.project_id,
+                bundle_id,
+            )
+            .await
+            .map_err(|e| Fatal {
+                code: "import_failed",
+                message: e.to_string(),
+            })?
         } else {
-            let (assets, _outcome) = crate::update::update_from_bundle(&self.state, &self.project_id, bundle_id)
-                .await
-                .map_err(|e| Fatal { code: "update_failed", message: e.to_string() })?;
+            let (assets, _outcome) =
+                crate::update::update_from_bundle(&self.state, &self.project_id, bundle_id)
+                    .await
+                    .map_err(|e| Fatal {
+                        code: "update_failed",
+                        message: e.to_string(),
+                    })?;
             crate::update::apply_import_metadata(
                 &self.state,
                 &self.project_id,
@@ -897,45 +1208,83 @@ impl ImportTask {
                 &self.model,
             )
             .await
-            .map_err(|e| Fatal { code: "update_failed", message: e.to_string() })?;
+            .map_err(|e| Fatal {
+                code: "update_failed",
+                message: e.to_string(),
+            })?;
             assets
         };
 
-        if let Ok(project) = lima_db::queries::projects_detail::get_project(self.state.db.pool(), &self.project_id).await {
+        if let Ok(project) =
+            lima_db::queries::projects_detail::get_project(self.state.db.pool(), &self.project_id)
+                .await
+        {
             // An update leaves the project's other images alone; while the thumbnail format
             // is still being refreshed, rebuild those too so the page doesn't show old ones.
-            let thumb_assets = if !self.created_project && lima_indexer::thumbnails::needs_refresh(&self.state.paths.thumbnails()) {
-                lima_db::queries::projects_detail::get_project_assets(self.state.db.pool(), &self.project_id)
-                    .await
-                    .unwrap_or_else(|_| assets.clone())
+            let thumb_assets = if !self.created_project
+                && lima_indexer::thumbnails::needs_refresh(&self.state.paths.thumbnails())
+            {
+                lima_db::queries::projects_detail::get_project_assets(
+                    self.state.db.pool(),
+                    &self.project_id,
+                )
+                .await
+                .unwrap_or_else(|_| assets.clone())
             } else {
                 assets.clone()
             };
-            crate::routes::project_import::generate_thumbnails(&self.state, &self.project_id, &project.folder_path, &thumb_assets).await;
+            crate::routes::project_import::generate_thumbnails(
+                &self.state,
+                &self.project_id,
+                &project.folder_path,
+                &thumb_assets,
+            )
+            .await;
         }
 
         // The picked image is the cover; without a pick the site's first one is.
         let cover = self
             .cover_name
             .as_ref()
-            .and_then(|name| assets.iter().find(|a| a.kind == "image" && &a.file_path == name))
+            .and_then(|name| {
+                assets
+                    .iter()
+                    .find(|a| a.kind == "image" && &a.file_path == name)
+            })
             .or_else(|| assets.iter().find(|a| a.kind == "image"));
         if let Some(cover) = cover
-            && let Err(e) = lima_db::queries::projects_update::set_main_image(self.state.db.pool(), &self.project_id, &cover.id, &now_rfc3339()).await
+            && let Err(e) = lima_db::queries::projects_update::set_main_image(
+                self.state.db.pool(),
+                &self.project_id,
+                &cover.id,
+                &now_rfc3339(),
+            )
+            .await
         {
-            tracing::warn!("Could not set the cover of project {}: {e}", self.project_id);
+            tracing::warn!(
+                "Could not set the cover of project {}: {e}",
+                self.project_id
+            );
         }
         Ok(ImportOutcome::Done)
     }
 
     /// Records one download. `Ok(true)` when it succeeded, `Ok(false)` when it
     /// failed but the import can go on; `Err` when the whole import must stop.
-    async fn collect(&self, name: &str, res: lima_importers::Result<std::path::PathBuf>, metas: &mut Vec<FileMeta>) -> Result<bool, Fatal> {
+    async fn collect(
+        &self,
+        name: &str,
+        res: lima_importers::Result<std::path::PathBuf>,
+        metas: &mut Vec<FileMeta>,
+    ) -> Result<bool, Fatal> {
         self.update(|j| j.done += 1);
         let path = match res {
             Ok(path) => path,
             Err(ImportError::LoginRequired) => {
-                return Err(Fatal { code: "bambu_login_required", message: "Bambu rejected the login. Log in again and retry.".into() });
+                return Err(Fatal {
+                    code: "bambu_login_required",
+                    message: "Bambu rejected the login. Log in again and retry.".into(),
+                });
             }
             Err(ImportError::PrintablesLoginRequired) => {
                 return Err(Fatal {
@@ -968,7 +1317,6 @@ impl ImportTask {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -980,7 +1328,13 @@ mod tests {
         assert_eq!(printables_token_from_headers(&headers), None);
         headers.insert(PRINTABLES_TOKEN_HEADER, HeaderValue::from_static("  "));
         assert_eq!(printables_token_from_headers(&headers), None);
-        headers.insert(PRINTABLES_TOKEN_HEADER, HeaderValue::from_static(" abc.def "));
-        assert_eq!(printables_token_from_headers(&headers).as_deref(), Some("abc.def"));
+        headers.insert(
+            PRINTABLES_TOKEN_HEADER,
+            HeaderValue::from_static(" abc.def "),
+        );
+        assert_eq!(
+            printables_token_from_headers(&headers).as_deref(),
+            Some("abc.def")
+        );
     }
 }

@@ -59,7 +59,9 @@ pub enum StartSyncError {
 impl std::fmt::Display for StartSyncError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StartSyncError::AlreadyRunning { run_id } => write!(f, "Sync run {run_id} is already in progress"),
+            StartSyncError::AlreadyRunning { run_id } => {
+                write!(f, "Sync run {run_id} is already in progress")
+            }
             StartSyncError::Db(e) => write!(f, "Database error: {e}"),
         }
     }
@@ -115,7 +117,11 @@ impl SyncManager {
     }
 
     /// Records a new run over the whole library and executes it in the background.
-    pub async fn start(&self, mode: SyncMode, reason: SyncReason) -> Result<SyncRunRow, StartSyncError> {
+    pub async fn start(
+        &self,
+        mode: SyncMode,
+        reason: SyncReason,
+    ) -> Result<SyncRunRow, StartSyncError> {
         self.start_scoped(mode, reason, None).await
     }
 
@@ -128,7 +134,9 @@ impl SyncManager {
     ) -> Result<SyncRunRow, StartSyncError> {
         let mut current = self.inner.current.lock().await;
         if let Some(run_id) = current.as_ref() {
-            return Err(StartSyncError::AlreadyRunning { run_id: run_id.clone() });
+            return Err(StartSyncError::AlreadyRunning {
+                run_id: run_id.clone(),
+            });
         }
 
         let run_id = uuid::Uuid::new_v4().to_string();
@@ -137,7 +145,9 @@ impl SyncManager {
             &run_id,
             mode.as_str(),
             reason.as_str(),
-            &SyncOptions { folders: folders.clone() },
+            &SyncOptions {
+                folders: folders.clone(),
+            },
             &now(),
         )
         .await
@@ -146,7 +156,11 @@ impl SyncManager {
         *current = Some(run_id.clone());
         drop(current);
 
-        tracing::info!("Sync run {run_id} started (mode={}, reason={})", mode.as_str(), reason.as_str());
+        tracing::info!(
+            "Sync run {run_id} started (mode={}, reason={})",
+            mode.as_str(),
+            reason.as_str()
+        );
 
         let scope: Option<HashSet<String>> = folders.map(|f| f.into_iter().collect());
         let inner = self.inner.clone();
@@ -163,18 +177,31 @@ impl SyncManager {
                     mode,
                     scope,
                 )
-                    .run()
-                    .await
+                .run()
+                .await
             })
             .await;
 
             let (status, stats, error) = match outcome {
                 Ok((stats, Ok(()))) => ("complete", stats, String::new()),
                 Ok((stats, Err(e))) => ("failed", stats, e.to_string()),
-                Err(join_err) => ("failed", SyncStats::default(), format!("Sync task crashed: {join_err}")),
+                Err(join_err) => (
+                    "failed",
+                    SyncStats::default(),
+                    format!("Sync task crashed: {join_err}"),
+                ),
             };
 
-            if let Err(e) = lima_db::queries::sync::finish_run(&inner.pool, &run_id, status, &stats, &error, &now()).await {
+            if let Err(e) = lima_db::queries::sync::finish_run(
+                &inner.pool,
+                &run_id,
+                status,
+                &stats,
+                &error,
+                &now(),
+            )
+            .await
+            {
                 tracing::error!("Failed to record end of sync run {run_id}: {e}");
             }
 

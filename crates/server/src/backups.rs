@@ -62,9 +62,17 @@ pub fn list(dir: &Path) -> io::Result<Vec<BackupFile>> {
         let created_at = meta
             .modified()
             .ok()
-            .and_then(|t| time::OffsetDateTime::from(t).format(&time::format_description::well_known::Rfc3339).ok())
+            .and_then(|t| {
+                time::OffsetDateTime::from(t)
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
             .unwrap_or_default();
-        out.push(BackupFile { name, size_bytes: meta.len(), created_at });
+        out.push(BackupFile {
+            name,
+            size_bytes: meta.len(),
+            created_at,
+        });
     }
     // Names embed the UTC timestamp, so name order is time order.
     out.sort_by(|a, b| b.name.cmp(&a.name));
@@ -91,14 +99,18 @@ pub async fn write_backup(
     keep: usize,
     only_if_changed: bool,
 ) -> Result<Option<BackupFile>, String> {
-    let backup = lima_db::queries::metadata::export_metadata(pool, &now()).await.map_err(|e| e.to_string())?;
+    let backup = lima_db::queries::metadata::export_metadata(pool, &now())
+        .await
+        .map_err(|e| e.to_string())?;
     let dir = dir.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         if only_if_changed {
             let latest = list(&dir).map_err(|e| e.to_string())?.into_iter().next();
             if let Some(latest) = latest
-                && read(&dir.join(&latest.name)).and_then(|b| fingerprint(&b)) == fingerprint(&backup)
+                && read(&dir.join(&latest.name)).and_then(|b| fingerprint(&b))
+                    == fingerprint(&backup)
             {
                 return Ok(None);
             }
@@ -108,9 +120,13 @@ pub async fn write_backup(
         let tmp = dir.join(format!(".{name}.tmp"));
         let json = serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, &json).map_err(|e| format!("Cannot write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+        std::fs::rename(&tmp, &path)
+            .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
         prune(&dir, keep);
-        let file = list(&dir).map_err(|e| e.to_string())?.into_iter().find(|f| f.name == name);
+        let file = list(&dir)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|f| f.name == name);
         Ok(file)
     })
     .await
@@ -137,10 +153,19 @@ pub struct AutoBackup {
 impl AutoBackup {
     /// `LIMA_BACKUP_INTERVAL_HOURS` (0 disables) and `LIMA_BACKUP_KEEP`.
     pub fn from_env() -> Option<Self> {
-        let num = |key: &str| std::env::var(key).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let num = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
         let hours = num("LIMA_BACKUP_INTERVAL_HOURS").unwrap_or(DEFAULT_INTERVAL_HOURS);
-        let keep = num("LIMA_BACKUP_KEEP").map(|k| k as usize).unwrap_or(DEFAULT_KEEP);
-        (hours > 0).then(|| Self { interval: Duration::from_secs(hours * 3600), keep: keep.max(1) })
+        let keep = num("LIMA_BACKUP_KEEP")
+            .map(|k| k as usize)
+            .unwrap_or(DEFAULT_KEEP);
+        (hours > 0).then(|| Self {
+            interval: Duration::from_secs(hours * 3600),
+            keep: keep.max(1),
+        })
     }
 }
 

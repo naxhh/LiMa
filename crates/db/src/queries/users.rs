@@ -14,14 +14,20 @@ pub struct UserRow {
     pub password_hash: Option<String>,
 }
 
-pub(crate) const COLUMNS: &str = "u.id, u.username, u.email, u.role, u.disabled, u.must_change_password, u.password_hash";
+pub(crate) const COLUMNS: &str =
+    "u.id, u.username, u.email, u.role, u.disabled, u.must_change_password, u.password_hash";
 
 /// Usernames are case-insensitive (the column is `COLLATE NOCASE`).
-pub async fn find_by_username(pool: &Pool<Sqlite>, username: &str) -> Result<Option<UserRow>, sqlx::Error> {
-    sqlx::query_as(&format!("SELECT {COLUMNS} FROM users u WHERE u.username = ?1"))
-        .bind(username)
-        .fetch_optional(pool)
-        .await
+pub async fn find_by_username(
+    pool: &Pool<Sqlite>,
+    username: &str,
+) -> Result<Option<UserRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM users u WHERE u.username = ?1"
+    ))
+    .bind(username)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn find_by_id(pool: &Pool<Sqlite>, id: &str) -> Result<Option<UserRow>, sqlx::Error> {
@@ -42,7 +48,12 @@ pub async fn awaiting_first_password(pool: &Pool<Sqlite>) -> Result<Vec<UserRow>
 
 /// Sets the first password. Does nothing (returns `false`) when the user already has one,
 /// so two racing starts can't overwrite each other.
-pub async fn set_first_password(pool: &Pool<Sqlite>, id: &str, hash: &str, now: &str) -> Result<bool, sqlx::Error> {
+pub async fn set_first_password(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    hash: &str,
+    now: &str,
+) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         "UPDATE users SET password_hash = ?1, must_change_password = 1, updated_at = ?2 WHERE id = ?3 AND password_hash IS NULL",
     )
@@ -55,7 +66,13 @@ pub async fn set_first_password(pool: &Pool<Sqlite>, id: &str, hash: &str, now: 
 }
 
 /// Replaces the password hash and sets whether the user must pick a new one at next login.
-pub async fn set_password(pool: &Pool<Sqlite>, id: &str, hash: &str, must_change: bool, now: &str) -> Result<(), sqlx::Error> {
+pub async fn set_password(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    hash: &str,
+    must_change: bool,
+    now: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE users SET password_hash = ?1, must_change_password = ?2, updated_at = ?3 WHERE id = ?4")
         .bind(hash)
         .bind(must_change)
@@ -97,7 +114,11 @@ pub async fn list(pool: &Pool<Sqlite>, now: &str) -> Result<Vec<UserSummary>, sq
     .await
 }
 
-pub async fn summary(pool: &Pool<Sqlite>, id: &str, now: &str) -> Result<Option<UserSummary>, sqlx::Error> {
+pub async fn summary(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    now: &str,
+) -> Result<Option<UserSummary>, sqlx::Error> {
     sqlx::query_as(&format!("SELECT {SUMMARY} FROM users u WHERE u.id = ?2"))
         .bind(now)
         .bind(id)
@@ -107,7 +128,14 @@ pub async fn summary(pool: &Pool<Sqlite>, id: &str, now: &str) -> Result<Option<
 
 /// Adds a user (with their Favourites collection) who must change the given password at
 /// first sign in. `false` when the username is taken (usernames are case-insensitive).
-pub async fn create(pool: &Pool<Sqlite>, id: &str, username: &str, role: &str, password_hash: &str, now: &str) -> Result<bool, sqlx::Error> {
+pub async fn create(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    username: &str,
+    role: &str,
+    password_hash: &str,
+    now: &str,
+) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         "INSERT INTO users (id, username, role, must_change_password, password_hash, created_at, updated_at)
          VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5) ON CONFLICT(username) DO NOTHING",
@@ -138,7 +166,13 @@ pub enum Updated {
 /// Sets the role and whether the account is disabled, refusing a change that would leave no
 /// active admin (checked in the same statement as the update, so two requests can't both
 /// pass it). Disabling also signs the user out everywhere.
-pub async fn set_role_and_disabled(pool: &Pool<Sqlite>, id: &str, role: &str, disabled: bool, now: &str) -> Result<Updated, sqlx::Error> {
+pub async fn set_role_and_disabled(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    role: &str,
+    disabled: bool,
+    now: &str,
+) -> Result<Updated, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let res = sqlx::query(
         "UPDATE users SET role = ?1, disabled = ?2, updated_at = ?3
@@ -155,11 +189,21 @@ pub async fn set_role_and_disabled(pool: &Pool<Sqlite>, id: &str, role: &str, di
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 0 {
-        let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM users WHERE id = ?1").bind(id).fetch_optional(&mut *tx).await?;
-        return Ok(if exists.is_some() { Updated::LastAdmin } else { Updated::NotFound });
+        let exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM users WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        return Ok(if exists.is_some() {
+            Updated::LastAdmin
+        } else {
+            Updated::NotFound
+        });
     }
     if disabled {
-        sqlx::query("DELETE FROM sessions WHERE user_id = ?1").bind(id).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     Ok(Updated::Done)

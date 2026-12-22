@@ -17,7 +17,10 @@ pub const TRASH_DIR: &str = ".lima-trash";
 
 /// `LIMA_TRASH_DAYS`: how long trashed projects are kept. 0 disables the trash (deletes are final).
 pub fn days_from_env() -> u64 {
-    std::env::var("LIMA_TRASH_DAYS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(DEFAULT_DAYS)
+    std::env::var("LIMA_TRASH_DAYS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_DAYS)
 }
 
 #[derive(Debug)]
@@ -47,20 +50,32 @@ fn trashed_folder(library: &Path, row: &TrashRow) -> PathBuf {
 }
 
 /// Moves a project to the trash for `user_id` (none for a change nobody asked for). Returns the trash item id.
-pub async fn trash_project(state: &AppState, project_id: &str, user_id: Option<&str>) -> Result<String, TrashError> {
+pub async fn trash_project(
+    state: &AppState,
+    project_id: &str,
+    user_id: Option<&str>,
+) -> Result<String, TrashError> {
     let pool = state.db.pool();
     let now = crate::backups::now();
-    let candidate = trash::candidate(pool, project_id).await?.ok_or(TrashError::NotFound)?;
-    let snapshot = lima_db::queries::metadata::export_project(pool, project_id, &now).await?.ok_or(TrashError::NotFound)?;
+    let candidate = trash::candidate(pool, project_id)
+        .await?
+        .ok_or(TrashError::NotFound)?;
+    let snapshot = lima_db::queries::metadata::export_project(pool, project_id, &now)
+        .await?
+        .ok_or(TrashError::NotFound)?;
     let id = uuid::Uuid::new_v4().to_string();
     let library = &state.paths.library;
 
     let from = state.paths.project_dir(&candidate.folder_path);
     let to = trash_dir(library, &id).join(&candidate.folder_path);
     if let Some(parent) = to.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| io("Creating the trash folder", e))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| io("Creating the trash folder", e))?;
     }
-    tokio::fs::rename(&from, &to).await.map_err(|e| io("Moving the folder to the trash", e))?;
+    tokio::fs::rename(&from, &to)
+        .await
+        .map_err(|e| io("Moving the folder to the trash", e))?;
 
     let row = TrashRow {
         id: id.clone(),
@@ -92,15 +107,26 @@ struct FileSnapshot {
 }
 
 /// Moves one file of a project to the trash for `user_id`. Returns the trash item id.
-pub async fn trash_file(state: &AppState, project_id: &str, asset_id: &str, user_id: Option<&str>) -> Result<String, TrashError> {
+pub async fn trash_file(
+    state: &AppState,
+    project_id: &str,
+    asset_id: &str,
+    user_id: Option<&str>,
+) -> Result<String, TrashError> {
     let pool = state.db.pool();
-    let c = trash::file_candidate(pool, project_id, asset_id).await?.ok_or(TrashError::NotFound)?;
+    let c = trash::file_candidate(pool, project_id, asset_id)
+        .await?
+        .ok_or(TrashError::NotFound)?;
     let id = uuid::Uuid::new_v4().to_string();
     let library = &state.paths.library;
     let from = state.paths.project_dir(&c.folder_path).join(&c.file_path);
-    let to = trash_dir(library, &id).join(&c.folder_path).join(&c.file_path);
+    let to = trash_dir(library, &id)
+        .join(&c.folder_path)
+        .join(&c.file_path);
     if let Some(parent) = to.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| io("Creating the trash folder", e))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| io("Creating the trash folder", e))?;
     }
     match tokio::fs::rename(&from, &to).await {
         Ok(()) => {}
@@ -114,7 +140,8 @@ pub async fn trash_file(state: &AppState, project_id: &str, asset_id: &str, user
         name: c.project_name,
         file_count: 1,
         size_bytes: c.size_bytes,
-        snapshot: serde_json::to_string(&FileSnapshot { cover: c.is_cover }).expect("serialize snapshot"),
+        snapshot: serde_json::to_string(&FileSnapshot { cover: c.is_cover })
+            .expect("serialize snapshot"),
         trashed_at: crate::backups::now(),
         file_path: Some(c.file_path),
         deleted_by: user_id.map(str::to_string),
@@ -127,7 +154,10 @@ pub async fn trash_file(state: &AppState, project_id: &str, asset_id: &str, user
     }
     let thumbs = state.paths.thumbnails();
     let (project, asset) = (project_id.to_string(), asset_id.to_string());
-    let _ = tokio::task::spawn_blocking(move || lima_indexer::thumbnails::remove_asset(&thumbs, &project, &asset)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        lima_indexer::thumbnails::remove_asset(&thumbs, &project, &asset)
+    })
+    .await;
     Ok(id)
 }
 
@@ -141,33 +171,56 @@ fn free_file(dir: &Path, wanted: &str) -> String {
         _ => (wanted.to_string(), String::new()),
     };
     (1..)
-        .map(|n| if n == 1 { format!("{stem}-restored{ext}") } else { format!("{stem}-restored-{n}{ext}") })
+        .map(|n| {
+            if n == 1 {
+                format!("{stem}-restored{ext}")
+            } else {
+                format!("{stem}-restored-{n}{ext}")
+            }
+        })
         .find(|name| !dir.join(name).exists())
         .expect("some name is free")
 }
 
 /// Puts a trashed file back into its project folder (recreated if needed) and indexes it.
-async fn restore_file(state: &AppState, row: &TrashRow, file_path: &str) -> Result<String, TrashError> {
+async fn restore_file(
+    state: &AppState,
+    row: &TrashRow,
+    file_path: &str,
+) -> Result<String, TrashError> {
     let pool = state.db.pool();
     let library = &state.paths.library;
     let dir = state.paths.project_dir(&row.folder_path);
     let target = free_file(&dir, file_path);
     let dest = dir.join(&target);
     if let Some(parent) = dest.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| io("Recreating the folder", e))?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| io("Recreating the folder", e))?;
     }
-    tokio::fs::rename(trash_dir(library, &row.id).join(&row.folder_path).join(file_path), &dest)
-        .await
-        .map_err(|e| io("Moving the file back", e))?;
+    tokio::fs::rename(
+        trash_dir(library, &row.id)
+            .join(&row.folder_path)
+            .join(file_path),
+        &dest,
+    )
+    .await
+    .map_err(|e| io("Moving the file back", e))?;
     let _ = tokio::fs::remove_dir_all(trash_dir(library, &row.id)).await;
     trash::remove(pool, &row.id).await?;
 
     sync_folder(state, &row.folder_path).await?;
-    let project_id = sqlx::query_scalar::<_, String>("SELECT id FROM projects WHERE folder_path = ?1")
-        .bind(&row.folder_path)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| TrashError::Io(format!("{} was restored but couldn't be indexed", row.folder_path)))?;
+    let project_id =
+        sqlx::query_scalar::<_, String>("SELECT id FROM projects WHERE folder_path = ?1")
+            .bind(&row.folder_path)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| {
+                TrashError::Io(format!(
+                    "{} was restored but couldn't be indexed",
+                    row.folder_path
+                ))
+            })?;
     let snapshot: FileSnapshot = serde_json::from_str(&row.snapshot).unwrap_or_default();
     if snapshot.cover {
         sqlx::query("UPDATE projects SET main_image_id = (SELECT id FROM assets WHERE project_id = ?1 AND file_path = ?2) WHERE id = ?1 AND main_image_id IS NULL")
@@ -185,7 +238,13 @@ fn free_folder(library: &Path, wanted: &str) -> String {
         return wanted.to_string();
     }
     (1..)
-        .map(|n| if n == 1 { format!("{wanted}-restored") } else { format!("{wanted}-restored-{n}") })
+        .map(|n| {
+            if n == 1 {
+                format!("{wanted}-restored")
+            } else {
+                format!("{wanted}-restored-{n}")
+            }
+        })
         .find(|name| !library.join(name).exists())
         .expect("some name is free")
 }
@@ -193,7 +252,15 @@ fn free_folder(library: &Path, wanted: &str) -> String {
 /// Indexes one folder now, waiting for any running sync first.
 async fn sync_folder(state: &AppState, folder: &str) -> Result<(), TrashError> {
     loop {
-        match state.sync.start_scoped(SyncMode::Incremental, SyncReason::Manual, Some(vec![folder.to_string()])).await {
+        match state
+            .sync
+            .start_scoped(
+                SyncMode::Incremental,
+                SyncReason::Manual,
+                Some(vec![folder.to_string()]),
+            )
+            .await
+        {
             Ok(_) => break,
             Err(StartSyncError::AlreadyRunning { .. }) => state.sync.wait_idle().await,
             Err(StartSyncError::Db(e)) => return Err(e.into()),
@@ -221,11 +288,20 @@ pub async fn restore(state: &AppState, id: &str, user_id: &str) -> Result<String
     trash::remove(pool, id).await?;
 
     sync_folder(state, &folder).await?;
-    let mut snapshot: MetadataBackup = serde_json::from_str(&row.snapshot).map_err(|e| TrashError::Io(e.to_string()))?;
+    let mut snapshot: MetadataBackup =
+        serde_json::from_str(&row.snapshot).map_err(|e| TrashError::Io(e.to_string()))?;
     for p in &mut snapshot.projects {
         p.folder_path = folder.clone();
     }
-    if let Err(e) = lima_db::queries::metadata::restore_metadata(pool, &snapshot, false, &crate::backups::now(), user_id).await {
+    if let Err(e) = lima_db::queries::metadata::restore_metadata(
+        pool,
+        &snapshot,
+        false,
+        &crate::backups::now(),
+        user_id,
+    )
+    .await
+    {
         tracing::warn!("Restored {folder} but couldn't reapply its metadata: {e:?}");
     }
     sqlx::query_scalar::<_, String>("SELECT id FROM projects WHERE folder_path = ?1")
@@ -278,7 +354,11 @@ pub fn spawn_auto_purge(state: AppState, days: u64) {
 async fn remove_thumbnails(state: &AppState, project_id: &str) {
     let thumbs = state.paths.thumbnails();
     let project = project_id.to_string();
-    if let Ok(Err(e)) = tokio::task::spawn_blocking(move || lima_indexer::thumbnails::remove_project(&thumbs, &project)).await {
+    if let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
+        lima_indexer::thumbnails::remove_project(&thumbs, &project)
+    })
+    .await
+    {
         tracing::warn!("Failed to remove thumbnails of project {project_id}: {e}");
     }
 }

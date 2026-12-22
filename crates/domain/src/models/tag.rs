@@ -11,7 +11,8 @@ pub fn normalize_tag_name(raw: &str) -> Option<String> {
 pub fn normalize_tag_color(raw: &str) -> Option<String> {
     let c = raw.trim();
     let hex = c.strip_prefix('#')?;
-    (hex.len() == 6 && hex.chars().all(|ch| ch.is_ascii_hexdigit())).then(|| format!("#{}", hex.to_ascii_uppercase()))
+    (hex.len() == 6 && hex.chars().all(|ch| ch.is_ascii_hexdigit()))
+        .then(|| format!("#{}", hex.to_ascii_uppercase()))
 }
 
 /// Deterministic color derived from the name, used when none is given.
@@ -20,7 +21,12 @@ pub fn default_tag_color(name: &str) -> String {
     for byte in name.bytes() {
         hash = (byte as u32).wrapping_add(hash.wrapping_mul(31));
     }
-    format!("#{:02X}{:02X}{:02X}", (hash >> 16) & 0xFF, (hash >> 8) & 0xFF, hash & 0xFF)
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        (hash >> 16) & 0xFF,
+        (hash >> 8) & 0xFF,
+        hash & 0xFF
+    )
 }
 
 #[cfg(test)]
@@ -46,7 +52,10 @@ mod tests {
 
     #[test]
     fn default_color_is_stable_and_valid() {
-        assert_eq!(default_tag_color("miniatures"), default_tag_color("miniatures"));
+        assert_eq!(
+            default_tag_color("miniatures"),
+            default_tag_color("miniatures")
+        );
         assert!(normalize_tag_color(&default_tag_color("miniatures")).is_some());
     }
 }

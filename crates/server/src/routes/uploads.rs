@@ -32,23 +32,35 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// A bodyless response, with the tus version every response carries.
 fn empty_response(status: StatusCode) -> Response {
     let mut response = status.into_response();
-    response.headers_mut().insert("tus-resumable", HeaderValue::from_static(TUS_VERSION));
+    response
+        .headers_mut()
+        .insert("tus-resumable", HeaderValue::from_static(TUS_VERSION));
     response
 }
 
 /// An error in the API's JSON shape, still a tus response.
 fn error_response(error: ApiErrorResponse) -> Response {
     let mut response = error.into_response();
-    response.headers_mut().insert("tus-resumable", HeaderValue::from_static(TUS_VERSION));
+    response
+        .headers_mut()
+        .insert("tus-resumable", HeaderValue::from_static(TUS_VERSION));
     response
 }
 
 fn upload_not_found() -> Response {
-    error_response(ApiErrorResponse::new(StatusCode::NOT_FOUND, "upload_not_found", "The upload does not exist or has finished."))
+    error_response(ApiErrorResponse::new(
+        StatusCode::NOT_FOUND,
+        "upload_not_found",
+        "The upload does not exist or has finished.",
+    ))
 }
 
 fn missing_tus_version() -> Response {
-    error_response(ApiErrorResponse::new(StatusCode::PRECONDITION_FAILED, "tus_version_required", "Tus-Resumable: 1.0.0 is required."))
+    error_response(ApiErrorResponse::new(
+        StatusCode::PRECONDITION_FAILED,
+        "tus_version_required",
+        "Tus-Resumable: 1.0.0 is required.",
+    ))
 }
 
 /// `key base64value` pairs, comma separated, as tus defines `Upload-Metadata`.
@@ -69,7 +81,9 @@ fn parse_metadata(raw: &str) -> Result<HashMap<String, String>, ()> {
         let value = if encoded.is_empty() {
             String::new()
         } else {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_| ())?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| ())?;
             String::from_utf8(bytes).map_err(|_| ())?
         };
         fields.insert(key.to_ascii_lowercase(), value);
@@ -89,7 +103,10 @@ pub async fn upload_capabilities(State(state): State<AppState>) -> Response {
     let mut response = empty_response(StatusCode::NO_CONTENT);
     let headers = response.headers_mut();
     headers.insert("tus-version", HeaderValue::from_static(TUS_VERSION));
-    headers.insert("tus-extension", HeaderValue::from_static("creation,termination"));
+    headers.insert(
+        "tus-extension",
+        HeaderValue::from_static("creation,termination"),
+    );
     headers.insert("tus-max-size", HeaderValue::from(state.upload_max_bytes));
     response
 }
@@ -120,34 +137,69 @@ pub async fn create_upload(State(state): State<AppState>, headers: HeaderMap) ->
         .and_then(|value| value.trim().parse::<i64>().ok())
         .filter(|length| *length >= 0);
     let Some(length) = length else {
-        return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "upload_length_required", "Upload-Length is required."));
+        return error_response(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "upload_length_required",
+            "Upload-Length is required.",
+        ));
     };
     if length as u64 > state.upload_max_bytes {
         return error_response(
-            ApiErrorResponse::new(StatusCode::PAYLOAD_TOO_LARGE, "upload_too_large", "The upload is larger than this server accepts.")
-                .with_details(serde_json::json!({ "max_bytes": state.upload_max_bytes })),
+            ApiErrorResponse::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "upload_too_large",
+                "The upload is larger than this server accepts.",
+            )
+            .with_details(serde_json::json!({ "max_bytes": state.upload_max_bytes })),
         );
     }
     let metadata = match header_str(&headers, "upload-metadata").map(parse_metadata) {
         Some(Ok(metadata)) => metadata,
         Some(Err(())) => {
-            return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_upload_metadata", "Upload-Metadata is not a list of `key base64value` pairs."));
+            return error_response(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_upload_metadata",
+                "Upload-Metadata is not a list of `key base64value` pairs.",
+            ));
         }
         None => {
-            return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "upload_metadata_required", "Upload-Metadata is required."));
+            return error_response(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "upload_metadata_required",
+                "Upload-Metadata is required.",
+            ));
         }
     };
-    let Some(bundle_id) = metadata.get("bundle_id").filter(|value| !value.is_empty()).cloned() else {
-        return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "bundle_id_required", "Upload-Metadata needs a bundle_id."));
+    let Some(bundle_id) = metadata
+        .get("bundle_id")
+        .filter(|value| !value.is_empty())
+        .cloned()
+    else {
+        return error_response(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "bundle_id_required",
+            "Upload-Metadata needs a bundle_id.",
+        ));
     };
-    let Some(filename) = metadata.get("filename").and_then(|value| crate::bundles::sanitize_filename(value)) else {
-        return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_filename", "Upload-Metadata needs a plain file name."));
+    let Some(filename) = metadata
+        .get("filename")
+        .and_then(|value| crate::bundles::sanitize_filename(value))
+    else {
+        return error_response(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_filename",
+            "Upload-Metadata needs a plain file name.",
+        ));
     };
     let mtime = match metadata.get("mtime") {
         Some(text) => match text.trim().parse::<u64>() {
             Ok(ms) => Some(ms),
             Err(_) => {
-                return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_mtime", "mtime must be milliseconds since the epoch."));
+                return error_response(ApiErrorResponse::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_mtime",
+                    "mtime must be milliseconds since the epoch.",
+                ));
             }
         },
         None => None,
@@ -155,10 +207,18 @@ pub async fn create_upload(State(state): State<AppState>, headers: HeaderMap) ->
 
     // The bundle must still be staged: uploads finish into it.
     let Some(bundle_dir) = state.paths.bundle(&bundle_id) else {
-        return error_response(ApiErrorResponse::new(StatusCode::NOT_FOUND, "bundle_not_found", "The bundle does not exist."));
+        return error_response(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "bundle_not_found",
+            "The bundle does not exist.",
+        ));
     };
     if !matches!(fs::metadata(&bundle_dir).await, Ok(meta) if meta.is_dir()) {
-        return error_response(ApiErrorResponse::new(StatusCode::NOT_FOUND, "bundle_not_found", "The bundle does not exist."));
+        return error_response(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "bundle_not_found",
+            "The bundle does not exist.",
+        ));
     }
 
     match crate::uploads::create(&state.paths, length, bundle_id, filename, mtime).await {
@@ -170,7 +230,12 @@ pub async fn create_upload(State(state): State<AppState>, headers: HeaderMap) ->
             response
         }
         Err(e) => error_response(
-            ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_creation_failed", "Failed creating the upload files.").with_cause(&e.to_string()),
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload_creation_failed",
+                "Failed creating the upload files.",
+            )
+            .with_cause(&e.to_string()),
         ),
     }
 }
@@ -185,14 +250,23 @@ pub async fn create_upload(State(state): State<AppState>, headers: HeaderMap) ->
         (status = 404, description = "Unknown or finished upload", body = ApiErrorBody),
     )
 )]
-pub async fn upload_status(State(state): State<AppState>, AxumPath(upload_id): AxumPath<String>) -> Response {
+pub async fn upload_status(
+    State(state): State<AppState>,
+    AxumPath(upload_id): AxumPath<String>,
+) -> Response {
     let Ok(Some((_, info))) = crate::uploads::find(&state.paths, &upload_id).await else {
         return upload_not_found();
     };
     let mut response = empty_response(StatusCode::OK);
     let headers = response.headers_mut();
-    headers.insert("upload-offset", HeaderValue::from(info.offset.max(0) as u64));
-    headers.insert("upload-length", HeaderValue::from(info.length.max(0) as u64));
+    headers.insert(
+        "upload-offset",
+        HeaderValue::from(info.offset.max(0) as u64),
+    );
+    headers.insert(
+        "upload-length",
+        HeaderValue::from(info.length.max(0) as u64),
+    );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
@@ -240,7 +314,11 @@ pub async fn upload_patch(
         .and_then(|value| value.trim().parse::<i64>().ok())
         .filter(|offset| *offset >= 0);
     let Some(requested) = requested else {
-        return error_response(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "upload_offset_required", "Upload-Offset is required."));
+        return error_response(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "upload_offset_required",
+            "Upload-Offset is required.",
+        ));
     };
     if UploadFiles::of(&state.paths, &upload_id).is_none() {
         return upload_not_found();
@@ -252,7 +330,11 @@ pub async fn upload_patch(
         patches.insert(upload_id.clone())
     };
     if !acquired {
-        return error_response(ApiErrorResponse::new(StatusCode::CONFLICT, "upload_in_progress", "Another PATCH for this upload is in progress."));
+        return error_response(ApiErrorResponse::new(
+            StatusCode::CONFLICT,
+            "upload_in_progress",
+            "Another PATCH for this upload is in progress.",
+        ));
     }
     let response = patch_upload(&state, &upload_id, requested, body).await;
     state.upload_patches.lock().await.remove(&upload_id);
@@ -264,26 +346,51 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
     let Some((files, mut info)) = (match found {
         Ok(found) => found,
         Err(e) => {
-            return error_response(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_read_failed", "Failed reading the upload.").with_cause(&e.to_string()));
+            return error_response(
+                ApiErrorResponse::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "upload_read_failed",
+                    "Failed reading the upload.",
+                )
+                .with_cause(&e.to_string()),
+            );
         }
     }) else {
         return upload_not_found();
     };
     if requested != info.offset {
         return error_response(
-            ApiErrorResponse::new(StatusCode::CONFLICT, "upload_offset_mismatch", "Upload-Offset doesn't match the server's offset.")
-                .with_details(serde_json::json!({ "upload_offset": info.offset })),
+            ApiErrorResponse::new(
+                StatusCode::CONFLICT,
+                "upload_offset_mismatch",
+                "Upload-Offset doesn't match the server's offset.",
+            )
+            .with_details(serde_json::json!({ "upload_offset": info.offset })),
         );
     }
 
     let mut file = match fs::OpenOptions::new().write(true).open(&files.part).await {
         Ok(file) => file,
         Err(e) => {
-            return error_response(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Failed opening the upload file.").with_cause(&e.to_string()));
+            return error_response(
+                ApiErrorResponse::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "upload_write_failed",
+                    "Failed opening the upload file.",
+                )
+                .with_cause(&e.to_string()),
+            );
         }
     };
     if let Err(e) = file.seek(SeekFrom::Start(info.offset as u64)).await {
-        return error_response(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Failed seeking in the upload file.").with_cause(&e.to_string()));
+        return error_response(
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload_write_failed",
+                "Failed seeking in the upload file.",
+            )
+            .with_cause(&e.to_string()),
+        );
     }
 
     // Stream to disk: never buffer the whole chunk, never write past Upload-Length. The
@@ -295,29 +402,61 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
         let chunk = match chunk {
             Ok(chunk) => chunk,
             Err(e) => {
-                failure = Some(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "upload_interrupted", "Reading the upload body failed.").with_cause(&e.to_string()));
+                failure = Some(
+                    ApiErrorResponse::new(
+                        StatusCode::BAD_REQUEST,
+                        "upload_interrupted",
+                        "Reading the upload body failed.",
+                    )
+                    .with_cause(&e.to_string()),
+                );
                 break;
             }
         };
         if offset + chunk.len() as i64 > info.length {
-            failure = Some(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "upload_exceeds_length", "The body is longer than Upload-Length."));
+            failure = Some(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "upload_exceeds_length",
+                "The body is longer than Upload-Length.",
+            ));
             break;
         }
         if let Err(e) = file.write_all(&chunk).await {
-            failure = Some(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Writing the upload failed.").with_cause(&e.to_string()));
+            failure = Some(
+                ApiErrorResponse::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "upload_write_failed",
+                    "Writing the upload failed.",
+                )
+                .with_cause(&e.to_string()),
+            );
             break;
         }
         offset += chunk.len() as i64;
         info.offset = offset;
         if let Err(e) = files.save(&info).await {
-            failure = Some(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Saving the upload offset failed.").with_cause(&e.to_string()));
+            failure = Some(
+                ApiErrorResponse::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "upload_write_failed",
+                    "Saving the upload offset failed.",
+                )
+                .with_cause(&e.to_string()),
+            );
             break;
         }
     }
     if let Err(e) = file.flush().await
         && failure.is_none()
     {
-        failure = Some(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Writing the upload failed.").with_cause(&e.to_string()));
+        failure = Some(
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload_write_failed",
+                "Writing the upload failed.",
+            )
+            .with_cause(&e.to_string()),
+        );
     }
     drop(file);
 
@@ -331,7 +470,9 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
     }
 
     let mut response = empty_response(StatusCode::NO_CONTENT);
-    response.headers_mut().insert("upload-offset", HeaderValue::from(offset as u64));
+    response
+        .headers_mut()
+        .insert("upload-offset", HeaderValue::from(offset as u64));
     response
 }
 
@@ -346,7 +487,11 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
         (status = 412, description = "Tus-Resumable is missing or not 1.0.0", body = ApiErrorBody),
     )
 )]
-pub async fn upload_terminate(State(state): State<AppState>, AxumPath(upload_id): AxumPath<String>, headers: HeaderMap) -> Response {
+pub async fn upload_terminate(
+    State(state): State<AppState>,
+    AxumPath(upload_id): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
     if header_str(&headers, "tus-resumable") != Some(TUS_VERSION) {
         return missing_tus_version();
     }
@@ -356,49 +501,97 @@ pub async fn upload_terminate(State(state): State<AppState>, AxumPath(upload_id)
     match files.remove().await {
         Ok(()) => empty_response(StatusCode::NO_CONTENT),
         Err(e) => error_response(
-            ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_delete_failed", "Failed deleting the upload.").with_cause(&e.to_string()),
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload_delete_failed",
+                "Failed deleting the upload.",
+            )
+            .with_cause(&e.to_string()),
         ),
     }
 }
 
 /// The upload is complete: its bytes join the bundle and its `meta.json`.
-async fn finish_upload(state: &AppState, files: &UploadFiles, info: &UploadInfo) -> Result<(), ApiErrorResponse> {
+async fn finish_upload(
+    state: &AppState,
+    files: &UploadFiles,
+    info: &UploadInfo,
+) -> Result<(), ApiErrorResponse> {
     let Some(bundle_dir) = state.paths.bundle(&info.bundle_id) else {
         let _ = files.remove().await;
-        return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "bundle_not_found", "The bundle this upload was for no longer exists."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "bundle_not_found",
+            "The bundle this upload was for no longer exists.",
+        ));
     };
 
     // Parallel files landing in one bundle: pick a free name and rewrite meta.json one at a time.
     let _guard = state.bundle_meta_lock.lock().await;
     if !matches!(fs::metadata(&bundle_dir).await, Ok(meta) if meta.is_dir()) {
         let _ = files.remove().await;
-        return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "bundle_not_found", "The bundle this upload was for no longer exists."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "bundle_not_found",
+            "The bundle this upload was for no longer exists.",
+        ));
     }
 
-    let name = unique_name(&bundle_dir, &info.filename).await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Failed naming the file in the bundle.").with_cause(&e.to_string())
-    })?;
+    let name = unique_name(&bundle_dir, &info.filename)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload_write_failed",
+                "Failed naming the file in the bundle.",
+            )
+            .with_cause(&e.to_string())
+        })?;
     if let Some(ms) = info.mtime
         && let Ok(mut file) = fs::OpenOptions::new().write(true).open(&files.part).await
     {
         crate::bundles::keep_original_date(&mut file, ms, &name).await;
     }
-    let meta = crate::bundles::file_meta(files.part.clone(), &name).await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Failed reading the uploaded file.").with_cause(&e.to_string())
-    })?;
-    let mut bundle_meta = crate::bundles::read_bundle_meta(&bundle_dir).await.map_err(|e| {
-        ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "meta_creation_failed", "Failed reading the bundle meta file.").with_cause(&e.to_string())
-    })?;
+    let meta = crate::bundles::file_meta(files.part.clone(), &name)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "upload_write_failed",
+                "Failed reading the uploaded file.",
+            )
+            .with_cause(&e.to_string())
+        })?;
+    let mut bundle_meta = crate::bundles::read_bundle_meta(&bundle_dir)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "meta_creation_failed",
+                "Failed reading the bundle meta file.",
+            )
+            .with_cause(&e.to_string())
+        })?;
     bundle_meta.files.push(meta);
 
     let destination = bundle_dir.join(&name);
     if let Err(e) = fs::rename(&files.part, &destination).await {
-        return Err(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "upload_write_failed", "Moving the upload into the bundle failed.").with_cause(&e.to_string()));
+        return Err(ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "upload_write_failed",
+            "Moving the upload into the bundle failed.",
+        )
+        .with_cause(&e.to_string()));
     }
     if let Err(e) = crate::bundles::write_bundle_meta(&bundle_dir, bundle_meta.files).await {
         // Put the bytes back so the client can retry the final PATCH.
         let _ = fs::rename(&destination, &files.part).await;
-        return Err(ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "meta_creation_failed", "Failed writing the bundle meta file.").with_cause(&e.to_string()));
+        return Err(ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "meta_creation_failed",
+            "Failed writing the bundle meta file.",
+        )
+        .with_cause(&e.to_string()));
     }
     let _ = fs::remove_file(&files.info).await;
     Ok(())
@@ -408,7 +601,11 @@ async fn finish_upload(state: &AppState, files: &UploadFiles, info: &UploadInfo)
 async fn unique_name(dir: &Path, name: &str) -> std::io::Result<String> {
     let mut n = 1u64;
     loop {
-        let candidate = if n == 1 { name.to_string() } else { numbered(name, n) };
+        let candidate = if n == 1 {
+            name.to_string()
+        } else {
+            numbered(name, n)
+        };
         if !fs::try_exists(dir.join(&candidate)).await? {
             return Ok(candidate);
         }

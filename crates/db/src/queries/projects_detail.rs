@@ -1,4 +1,4 @@
-use sqlx::{Pool, Sqlite, FromRow};
+use sqlx::{FromRow, Pool, Sqlite};
 
 #[derive(Debug, FromRow)]
 pub struct ProjectDetailRow {
@@ -40,10 +40,12 @@ pub enum GetProjectError {
 }
 
 impl From<sqlx::Error> for GetProjectError {
-    fn from(e: sqlx::Error) -> Self { match e {
-        sqlx::Error::RowNotFound => GetProjectError::NotFound,
-        e => GetProjectError::Db(e)
-    }}
+    fn from(e: sqlx::Error) -> Self {
+        match e {
+            sqlx::Error::RowNotFound => GetProjectError::NotFound,
+            e => GetProjectError::Db(e),
+        }
+    }
 }
 
 impl std::fmt::Display for GetProjectError {

@@ -1,13 +1,12 @@
-
+use crate::queries::projects::{ProjectFilter, filter_sql};
 use lima_domain::models::project::ProjectRow;
 use lima_domain::pagination::Cursor;
-use crate::queries::projects::{ProjectFilter, filter_sql};
-use sqlx::{Pool, Sqlite, FromRow};
+use sqlx::{FromRow, Pool, Sqlite};
 
 #[derive(Debug)]
 pub struct SearchProjectRow {
     pub rank: f64,
-    pub project: ProjectRow
+    pub project: ProjectRow,
 }
 
 #[derive(FromRow)]
@@ -36,7 +35,7 @@ impl From<SearchRow> for SearchProjectRow {
                 created_at: row.created_at,
                 updated_at: row.updated_at,
                 last_scanned_at: row.last_scanned_at,
-            }
+            },
         }
     }
 }
@@ -51,7 +50,11 @@ pub fn to_fts_query(input: &str) -> Option<String> {
         .filter(|w| !w.is_empty())
         .map(|w| format!("\"{w}\"*"))
         .collect();
-    if terms.is_empty() { None } else { Some(terms.join(" ")) }
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" "))
+    }
 }
 
 pub async fn search_projects(
@@ -61,11 +64,13 @@ pub async fn search_projects(
     cursor: Option<Cursor>,
     filter: &ProjectFilter,
 ) -> Result<Vec<SearchProjectRow>, sqlx::Error> {
-    let Some(fts) = to_fts_query(query) else { return Ok(Vec::new()) };
+    let Some(fts) = to_fts_query(query) else {
+        return Ok(Vec::new());
+    };
     let query = fts.as_str();
     match cursor {
-        None => { search_projects_from_start(pool, query, limit, filter).await }
-        Some(cursor) => { search_projects_from_cursor(pool, query, limit, &cursor, filter).await }
+        None => search_projects_from_start(pool, query, limit, filter).await,
+        Some(cursor) => search_projects_from_cursor(pool, query, limit, &cursor, filter).await,
     }
 }
 
@@ -98,11 +103,11 @@ async fn search_projects_from_start(
         filter = filter_sql(3)
     );
     let rows = sqlx::query_as::<_, SearchRow>(&sql)
-    .bind(query)
-    .bind(limit)
-    .bind(&filter_json)
-    .fetch_all(pool)
-    .await?;
+        .bind(query)
+        .bind(limit)
+        .bind(&filter_json)
+        .fetch_all(pool)
+        .await?;
 
     Ok(rows.into_iter().map(Into::into).collect())
 }
@@ -144,14 +149,14 @@ async fn search_projects_from_cursor(
         filter = filter_sql(6)
     );
     let rows = sqlx::query_as::<_, SearchRow>(&sql)
-     .bind(query)
-     .bind(cursor.rank)
-     .bind(cursor.updated_at.clone())
-    .bind(cursor.id.clone())
-    .bind(limit)
-    .bind(&filter_json)
-    .fetch_all(pool)
-    .await?;
+        .bind(query)
+        .bind(cursor.rank)
+        .bind(cursor.updated_at.clone())
+        .bind(cursor.id.clone())
+        .bind(limit)
+        .bind(&filter_json)
+        .fetch_all(pool)
+        .await?;
 
     Ok(rows.into_iter().map(Into::into).collect())
 }
@@ -162,10 +167,19 @@ mod tests {
 
     #[test]
     fn fts_query_quotes_words_as_prefixes() {
-        assert_eq!(to_fts_query("print-in-place").as_deref(), Some(r#""print"* "in"* "place"*"#));
+        assert_eq!(
+            to_fts_query("print-in-place").as_deref(),
+            Some(r#""print"* "in"* "place"*"#)
+        );
         assert_eq!(to_fts_query("  Drag  ").as_deref(), Some(r#""Drag"*"#));
-        assert_eq!(to_fts_query(r#"a "b OR c*"#).as_deref(), Some(r#""a"* "b"* "OR"* "c"*"#));
-        assert_eq!(to_fts_query("ñandú 3mf").as_deref(), Some(r#""ñandú"* "3mf"*"#));
+        assert_eq!(
+            to_fts_query(r#"a "b OR c*"#).as_deref(),
+            Some(r#""a"* "b"* "OR"* "c"*"#)
+        );
+        assert_eq!(
+            to_fts_query("ñandú 3mf").as_deref(),
+            Some(r#""ñandú"* "3mf"*"#)
+        );
         assert_eq!(to_fts_query(" -\"* ").as_deref(), None);
     }
 }

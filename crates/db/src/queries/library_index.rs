@@ -20,12 +20,12 @@ pub struct IndexedAsset {
     pub file_hash: Option<String>,
 }
 
-pub async fn list_indexed_projects(pool: &Pool<Sqlite>) -> Result<Vec<IndexedProject>, sqlx::Error> {
-    sqlx::query_as::<_, IndexedProject>(
-        r#"SELECT id, folder_path, main_image_id FROM projects"#,
-    )
-    .fetch_all(pool)
-    .await
+pub async fn list_indexed_projects(
+    pool: &Pool<Sqlite>,
+) -> Result<Vec<IndexedProject>, sqlx::Error> {
+    sqlx::query_as::<_, IndexedProject>(r#"SELECT id, folder_path, main_image_id FROM projects"#)
+        .fetch_all(pool)
+        .await
 }
 
 pub async fn list_indexed_assets(
@@ -60,7 +60,10 @@ pub async fn insert_discovered_project(
 }
 
 /// Removes the DB row of a project whose folder no longer exists. Assets/tags cascade.
-pub async fn remove_missing_project(pool: &Pool<Sqlite>, project_id: &str) -> Result<(), sqlx::Error> {
+pub async fn remove_missing_project(
+    pool: &Pool<Sqlite>,
+    project_id: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(r#"DELETE FROM projects WHERE id = ?1"#)
         .bind(project_id)
         .execute(pool)
@@ -183,6 +186,10 @@ pub async fn mark_project_scanned(
     } else {
         r#"UPDATE projects SET last_scanned_at = ?1 WHERE id = ?2"#
     };
-    sqlx::query(sql).bind(now).bind(project_id).execute(&mut **tx).await?;
+    sqlx::query(sql)
+        .bind(now)
+        .bind(project_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }

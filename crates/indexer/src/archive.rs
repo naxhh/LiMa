@@ -21,7 +21,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_files: 10_000, max_bytes: 8 * 1024 * 1024 * 1024 }
+        Limits {
+            max_files: 10_000,
+            max_bytes: 8 * 1024 * 1024 * 1024,
+        }
     }
 }
 
@@ -78,7 +81,11 @@ impl From<zip::result::ZipError> for ArchiveError {
         match e {
             zip::result::ZipError::Io(e) => ArchiveError::Io(e),
             zip::result::ZipError::FileNotFound => ArchiveError::NotFound,
-            zip::result::ZipError::UnsupportedArchive(m) if m.contains("assword") || m.contains("ncrypt") => ArchiveError::Encrypted,
+            zip::result::ZipError::UnsupportedArchive(m)
+                if m.contains("assword") || m.contains("ncrypt") =>
+            {
+                ArchiveError::Encrypted
+            }
             zip::result::ZipError::UnsupportedArchive(_) => ArchiveError::Unsupported,
             other => ArchiveError::Invalid(other.to_string()),
         }
@@ -91,7 +98,10 @@ pub fn is_zip(path: &str) -> bool {
 
 /// Clutter archivers add that nobody wants as files.
 fn is_junk(path: &str) -> bool {
-    path.starts_with("__MACOSX/") || path.split('/').any(|p| p == ".DS_Store" || p == "Thumbs.db" || p == "desktop.ini")
+    path.starts_with("__MACOSX/")
+        || path
+            .split('/')
+            .any(|p| p == ".DS_Store" || p == "Thumbs.db" || p == "desktop.ini")
 }
 
 fn open(path: &Path) -> Result<ZipArchive<File>, ArchiveError> {
@@ -109,7 +119,10 @@ fn zip_time(t: zip::DateTime) -> Option<time::OffsetDateTime> {
 /// Compression methods this build decompresses.
 fn decodable(method: zip::CompressionMethod) -> bool {
     use zip::CompressionMethod::*;
-    matches!(method, Stored | Deflated | Deflate64 | Bzip2 | Zstd | Lzma | Xz)
+    matches!(
+        method,
+        Stored | Deflated | Deflate64 | Bzip2 | Zstd | Lzma | Xz
+    )
 }
 
 const SYMLINK: u32 = 0o120000;
@@ -127,7 +140,9 @@ pub fn list(path: &Path) -> Result<Listing, ArchiveError> {
         if file.is_dir() || is_symlink(&file) {
             continue;
         }
-        let Some(name) = file.enclosed_name() else { continue };
+        let Some(name) = file.enclosed_name() else {
+            continue;
+        };
         let path = name.to_string_lossy().replace('\\', "/");
         if is_junk(&path) {
             continue;
@@ -148,14 +163,22 @@ pub fn list(path: &Path) -> Result<Listing, ArchiveError> {
 }
 
 /// Copies one file out of the archive into `out`, stopping after `max_bytes`.
-pub fn read_entry(archive_path: &Path, entry: &str, out: &mut impl Write, max_bytes: u64) -> Result<u64, ArchiveError> {
+pub fn read_entry(
+    archive_path: &Path,
+    entry: &str,
+    out: &mut impl Write,
+    max_bytes: u64,
+) -> Result<u64, ArchiveError> {
     let mut archive = open(archive_path)?;
     let index = (0..archive.len())
         .find(|&i| {
             archive
                 .by_index_raw(i)
                 .ok()
-                .and_then(|f| f.enclosed_name().map(|n| n.to_string_lossy().replace('\\', "/")))
+                .and_then(|f| {
+                    f.enclosed_name()
+                        .map(|n| n.to_string_lossy().replace('\\', "/"))
+                })
                 .is_some_and(|n| n == entry)
         })
         .ok_or(ArchiveError::NotFound)?;
@@ -184,12 +207,18 @@ fn free_name(dest: &Path, wanted: &str, taken: &std::collections::HashSet<String
     if free(wanted) {
         return wanted.to_string();
     }
-    let (dir, file) = wanted.rsplit_once('/').map(|(d, f)| (format!("{d}/"), f)).unwrap_or((String::new(), wanted));
+    let (dir, file) = wanted
+        .rsplit_once('/')
+        .map(|(d, f)| (format!("{d}/"), f))
+        .unwrap_or((String::new(), wanted));
     let (stem, ext) = match file.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (file, String::new()),
     };
-    (2..).map(|n| format!("{dir}{stem} ({n}){ext}")).find(|n| free(n)).expect("some name is free")
+    (2..)
+        .map(|n| format!("{dir}{stem} ({n}){ext}"))
+        .find(|n| free(n))
+        .expect("some name is free")
 }
 
 /// Extracts every file into `dest`, keeping the archive's folders. Never overwrites: a taken
@@ -215,7 +244,9 @@ pub fn extract(
                 if raw.is_dir() || is_symlink(&raw) {
                     continue;
                 }
-                let Some(name) = raw.enclosed_name() else { continue };
+                let Some(name) = raw.enclosed_name() else {
+                    continue;
+                };
                 let name = name.to_string_lossy().replace('\\', "/");
                 if is_junk(&name) {
                     continue;
@@ -277,7 +308,8 @@ mod tests {
         let mut w = zip::ZipWriter::new(File::create(path).unwrap());
         for (name, data) in files {
             if name.ends_with('/') {
-                w.add_directory(*name, SimpleFileOptions::default()).unwrap();
+                w.add_directory(*name, SimpleFileOptions::default())
+                    .unwrap();
             } else {
                 w.start_file(*name, SimpleFileOptions::default()).unwrap();
                 w.write_all(data).unwrap();
@@ -290,17 +322,36 @@ mod tests {
     fn lists_extracts_and_reads() {
         let dir = temp();
         let zip = dir.join("pack.zip");
-        make_zip(&zip, &[("parts/", b""), ("parts/a.stl", b"solid a"), ("b.stl", b"solid b"), ("__MACOSX/._b.stl", b"x"), ("../evil.txt", b"x")]);
+        make_zip(
+            &zip,
+            &[
+                ("parts/", b""),
+                ("parts/a.stl", b"solid a"),
+                ("b.stl", b"solid b"),
+                ("__MACOSX/._b.stl", b"x"),
+                ("../evil.txt", b"x"),
+            ],
+        );
 
         let listing = list(&zip).unwrap();
         let paths: Vec<&str> = listing.entries.iter().map(|e| e.path.as_str()).collect();
-        assert_eq!(paths, vec!["parts/a.stl", "b.stl"], "folders, clutter and ../ paths left out");
+        assert_eq!(
+            paths,
+            vec!["parts/a.stl", "b.stl"],
+            "folders, clutter and ../ paths left out"
+        );
 
         let mut buf = Vec::new();
         assert_eq!(read_entry(&zip, "parts/a.stl", &mut buf, 1000).unwrap(), 7);
         assert_eq!(buf, b"solid a");
-        assert!(matches!(read_entry(&zip, "nope", &mut Vec::new(), 1000), Err(ArchiveError::NotFound)));
-        assert!(matches!(read_entry(&zip, "b.stl", &mut Vec::new(), 3), Err(ArchiveError::TooLarge)));
+        assert!(matches!(
+            read_entry(&zip, "nope", &mut Vec::new(), 1000),
+            Err(ArchiveError::NotFound)
+        ));
+        assert!(matches!(
+            read_entry(&zip, "b.stl", &mut Vec::new(), 3),
+            Err(ArchiveError::TooLarge)
+        ));
 
         let dest = dir.join("out");
         std::fs::create_dir_all(&dest).unwrap();
@@ -308,7 +359,11 @@ mod tests {
         let mut taken = HashSet::new();
         let got = extract(&zip, &dest, Limits::default(), &mut taken).unwrap();
         assert_eq!(got.files, vec!["parts/a.stl", "b (2).stl"]);
-        assert_eq!(std::fs::read_to_string(dest.join("b.stl")).unwrap(), "already here", "never overwrites");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("b.stl")).unwrap(),
+            "already here",
+            "never overwrites"
+        );
         assert!(!dir.join("evil.txt").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -321,10 +376,28 @@ mod tests {
         make_zip(&zip, &[("a.bin", &big), ("b.bin", &big)]);
         let dest = dir.join("out");
         std::fs::create_dir_all(&dest).unwrap();
-        let err = extract(&zip, &dest, Limits { max_files: 10, max_bytes: 15_000 }, &mut HashSet::new()).unwrap_err();
+        let err = extract(
+            &zip,
+            &dest,
+            Limits {
+                max_files: 10,
+                max_bytes: 15_000,
+            },
+            &mut HashSet::new(),
+        )
+        .unwrap_err();
         assert!(matches!(err, ArchiveError::TooLarge));
         assert!(!dest.join("a.bin").exists(), "partial output removed");
-        let err = extract(&zip, &dest, Limits { max_files: 1, max_bytes: u64::MAX }, &mut HashSet::new()).unwrap_err();
+        let err = extract(
+            &zip,
+            &dest,
+            Limits {
+                max_files: 1,
+                max_bytes: u64::MAX,
+            },
+            &mut HashSet::new(),
+        )
+        .unwrap_err();
         assert!(matches!(err, ArchiveError::TooLarge));
         let _ = std::fs::remove_dir_all(dir);
     }
