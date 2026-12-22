@@ -19,6 +19,7 @@ pub async fn create_project(
     description: &str,
     main_image_id: Option<&str>,
     tags: &[String],
+    created_by: Option<&str>,
     now: &str,
 ) -> Result<CreatedProject, sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -33,7 +34,7 @@ pub async fn create_project(
     })?;
 
     sqlx::query(
-        r#"INSERT INTO projects (id, folder_path, name, description, main_image_id, created_at, updated_at, last_scanned_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL)"#,
+        r#"INSERT INTO projects (id, folder_path, name, description, main_image_id, created_at, updated_at, last_scanned_at, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL, ?7)"#,
     )
     .bind(&project_id)
     .bind(folder_path)
@@ -41,6 +42,7 @@ pub async fn create_project(
     .bind(description)
     .bind(main_image_id)
     .bind(now)
+    .bind(created_by)
     .execute(&mut *tx)
     .await?;
 

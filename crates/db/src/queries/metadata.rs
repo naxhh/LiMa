@@ -126,6 +126,7 @@ pub async fn export_metadata(pool: &Pool<Sqlite>, now: &str) -> Result<MetadataB
                 main_image: r.main_image_path,
                 main_image_hash: r.main_image_hash,
                 file_hashes,
+                created_by: None,
                 created_at: r.created_at,
             }
         })
@@ -232,6 +233,16 @@ pub async fn export_project(pool: &Pool<Sqlite>, project_id: &str, now: &str) ->
     };
     let mut backup = export_metadata(pool, now).await?;
     backup.projects.retain(|p| p.folder_path == folder);
+    // Backups never carry who created a project; the trash snapshot does, so a restore keeps it.
+    let created_by: Option<String> = sqlx::query_scalar(
+        "SELECT u.username FROM projects p JOIN users u ON u.id = p.created_by WHERE p.id = ?1",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(p) = backup.projects.first_mut() {
+        p.created_by = created_by;
+    }
     let Some(project) = backup.projects.first() else { return Ok(None) };
     let tags: HashSet<&str> = project.tags.iter().map(String::as_str).collect();
     let collections: HashSet<(&str, &str)> =
@@ -381,7 +392,8 @@ pub async fn restore_metadata(
                 source_author = COALESCE(?6, source_author),
                 source_license = COALESCE(?7, source_license),
                 created_at = MIN(created_at, ?8),
-                updated_at = ?9
+                updated_at = ?9,
+                created_by = COALESCE(created_by, ?10)
             WHERE id = ?1
             "#,
         )
@@ -394,6 +406,7 @@ pub async fn restore_metadata(
         .bind(source.and_then(|s| s.license.as_deref()))
         .bind(&bp.created_at)
         .bind(now)
+        .bind(bp.created_by.as_ref().and_then(|u| users.get(&u.to_lowercase())))
         .execute(&mut *tx)
         .await?;
         report.projects_updated += 1;
@@ -813,12 +826,12 @@ mod tests {
                 BackupProject {
                     folder_path: "original".into(), name: "Original".into(), description: String::new(),
                     main_image: None, main_image_hash: None, tags: vec![], collections: vec![], source: None,
-                    file_hashes: vec!["h1".into(), "h2".into()], created_at: T.into(),
+                    file_hashes: vec!["h1".into(), "h2".into()], created_by: None, created_at: T.into(),
                 },
                 BackupProject {
                     folder_path: "partial".into(), name: "Partial".into(), description: String::new(),
                     main_image: None, main_image_hash: None, tags: vec![], collections: vec![], source: None,
-                    file_hashes: vec!["h5".into(), "h8".into()], created_at: T.into(),
+                    file_hashes: vec!["h5".into(), "h8".into()], created_by: None, created_at: T.into(),
                 },
             ],
         };

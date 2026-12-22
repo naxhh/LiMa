@@ -257,7 +257,7 @@ pub async fn resolve_duplicates(State(state): State<AppState>, user: CurrentUser
         .await
         .map_err(db_error)?
         .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "The project to keep doesn't exist"))?;
-    let out = crate::routes::project_bulk::delete_many(&state, &remove, req.remove == RemoveMode::KeepFiles).await;
+    let out = crate::routes::project_bulk::delete_many(&state, &remove, req.remove == RemoveMode::KeepFiles, &user.id).await;
     Ok(Json(ResolveDuplicatesResponse {
         merged: MergedMetadata { tags: merged.tags, collections: merged.collections, description: merged.description, source: merged.source, cover: merged.cover },
         updated,

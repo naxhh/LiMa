@@ -117,21 +117,21 @@ pub async fn bulk(State(state): State<AppState>, user: CurrentUser, Json(req): J
         }
         BulkAction::Favourite => bulk::add_to_collection(pool, &favourites().await?, &ids, &now).await.map_err(db_error)?.unwrap_or(0),
         BulkAction::Unfavourite => bulk::remove_from_collection(pool, &favourites().await?, &ids, &now).await.map_err(db_error)?.unwrap_or(0),
-        BulkAction::Delete => return Ok(Json(delete_many(&state, &ids, false).await)),
-        BulkAction::RemoveKeepFiles => return Ok(Json(delete_many(&state, &ids, true).await)),
+        BulkAction::Delete => return Ok(Json(delete_many(&state, &ids, false, &user.id).await)),
+        BulkAction::RemoveKeepFiles => return Ok(Json(delete_many(&state, &ids, true, &user.id).await)),
     };
     Ok(Json(BulkResponse { affected, ..Default::default() }))
 }
 
 /// Deletes (or removes from LiMa) one project at a time: each is a folder move plus a transaction.
-pub(crate) async fn delete_many(state: &AppState, ids: &[String], keep_files: bool) -> BulkResponse {
+pub(crate) async fn delete_many(state: &AppState, ids: &[String], keep_files: bool, user_id: &str) -> BulkResponse {
     use lima_db::queries::projects_delete::{delete_project, remove_project_keep_files};
     let mut out = BulkResponse::default();
     for id in ids {
         let ok = if keep_files {
             remove_project_keep_files(state.db.pool(), id, &crate::backups::now()).await.is_ok()
         } else if state.trash_days > 0 {
-            match crate::trash::trash_project(state, id).await {
+            match crate::trash::trash_project(state, id, Some(user_id)).await {
                 Ok(trash_id) => {
                     out.trash_ids.push(trash_id);
                     true

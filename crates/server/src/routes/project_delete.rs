@@ -52,7 +52,7 @@ pub async fn project_delete(
     let not_found = || ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "Project not found");
     let result = match params.files.as_deref() {
         None | Some("delete") if state.trash_days > 0 => {
-            return match crate::trash::trash_project(&state, &project_id).await {
+            return match crate::trash::trash_project(&state, &project_id, Some(&user.id)).await {
                 Ok(id) => Ok(Json(DeleteProjectResponse { trash_id: Some(id) })),
                 Err(TrashError::NotFound) => Err(not_found()),
                 Err(TrashError::Io(msg)) => Err(ApiErrorResponse::new(

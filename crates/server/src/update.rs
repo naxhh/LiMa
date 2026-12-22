@@ -153,7 +153,7 @@ pub async fn update_from_bundle(
 
 async fn replace_asset(state: &AppState, project_id: &str, asset: &ProjectAssetRow, dst: &Path) -> Result<(), MergeError> {
     if state.trash_days > 0 {
-        crate::trash::trash_file(state, project_id, &asset.id)
+        crate::trash::trash_file(state, project_id, &asset.id, None)
             .await
             .map_err(|e| MergeError::Io(format!("could not trash the replaced file: {e:?}")))?;
     } else if let Err(e) = lima_db::queries::assets::delete_asset(state.db.pool(), &state.paths, project_id, &asset.id).await {

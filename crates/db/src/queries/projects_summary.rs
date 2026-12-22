@@ -21,6 +21,8 @@ pub struct ProjectSummary {
     pub is_favourite: bool,
     /// A model to show as the picture when the project has no image (3MF first, then STL, OBJ).
     pub preview_model_id: Option<String>,
+    /// Username of the user who created the project through the API (`None`: found on disk, or older).
+    pub created_by: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +153,22 @@ pub async fn project_summaries(
     for t in tags {
         if let Some(s) = out.get_mut(&t.project_id) {
             s.tags.push(SummaryTag { id: t.id, name: t.name, color: t.color });
+        }
+    }
+
+    let creators = sqlx::query_as::<_, (String, String)>(
+        r#"
+        SELECT p.id, u.username
+        FROM projects p JOIN users u ON u.id = p.created_by
+        WHERE p.id IN (SELECT value FROM json_each(?1))
+        "#,
+    )
+    .bind(&ids_json)
+    .fetch_all(pool)
+    .await?;
+    for (id, username) in creators {
+        if let Some(s) = out.get_mut(&id) {
+            s.created_by = Some(username);
         }
     }
 

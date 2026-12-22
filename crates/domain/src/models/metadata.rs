@@ -124,6 +124,10 @@ pub struct BackupProject {
     /// blake3 hashes of the project's files, sorted. Used to match renamed folders.
     #[serde(default)]
     pub file_hashes: Vec<String>,
+    /// Username of the user who created the project. Only the trash snapshot of a project
+    /// carries it (so a restore keeps it); backups leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
     pub created_at: String,
 }
 

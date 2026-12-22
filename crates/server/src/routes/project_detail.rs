@@ -21,6 +21,8 @@ pub struct ProjectDetailResponse {
     pub source_url: Option<String>,
     pub source_author: Option<String>,
     pub source_license: Option<String>,
+    /// Username of the user who created the project through the API; null for projects found on disk and older ones.
+    pub created_by: Option<String>,
 
     pub assets : Vec<ProjectAssetResponse>,
     pub tags : Vec<ProjectTagResponse>,
@@ -148,6 +150,7 @@ pub async fn project_detail(
             source_url: project.source_url,
             source_author: project.source_author,
             source_license: project.source_license,
+            created_by: project.created_by,
             assets: map_assets(project_assets),
             tags: map_tags(project_tags),
             collections,

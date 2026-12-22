@@ -3,6 +3,7 @@ use serde::{Serialize, Deserialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
 use crate::state::AppState;
 use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 
@@ -31,6 +32,7 @@ pub struct CreateProjectResponse {
 )]
 pub async fn create_project(
     State(state): State<AppState>,
+    user: CurrentUser,
     Json(body): Json<CreateProjectRequest>,
 ) -> Result<(StatusCode, Json<CreateProjectResponse>), ApiErrorResponse> {
     let name = body.name.trim();
@@ -57,6 +59,7 @@ pub async fn create_project(
         &description,
         None,
         &tags,
+        Some(&user.id),
         &now,
     )
     .await {

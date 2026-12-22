@@ -36,7 +36,7 @@ pub async fn asset_delete(
         user.require(Role::Admin)?;
     }
     if _state.trash_days > 0 {
-        return match crate::trash::trash_file(&_state, &project_id, &asset_id).await {
+        return match crate::trash::trash_file(&_state, &project_id, &asset_id, Some(&user.id)).await {
             Ok(trash_id) => Ok(Json(DeleteAssetResponse { trash_id: Some(trash_id) })),
             Err(crate::trash::TrashError::NotFound) => {
                 Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "asset_not_found", "Asset not found in the specified project"))
