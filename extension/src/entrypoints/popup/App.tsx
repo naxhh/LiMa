@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useState } from 'react';
+import { browser } from 'wxt/browser';
+import { storage } from 'wxt/utils/storage';
+import { bambuToken, hasAccess } from '../../lib/browser';
+import { DEFAULT_IMPORT, type ImportDefaults } from '../../lib/files';
+import { LimaError, type LookupItem, type Preview, lima, missingFeatures } from '../../lib/lima';
+import { importDefaults, limaBase } from '../../lib/settings';
+import { Banner, Shell, Spinner, openTab } from '../../ui/components';
+import { JobView } from './JobView';
+import { ModelView } from './ModelView';
+
+/** Import jobs started from a page, so reopening the popup picks the progress back up. */
+const jobs = storage.defineItem<Record<string, string>>('session:jobs', { fallback: {} });
+
+type Boot =
+  | { kind: 'loading' }
+  | { kind: 'setup' }
+  | { kind: 'noaccess'; base: string }
+  | { kind: 'unreachable'; base: string }
+  | { kind: 'outdated'; base: string; missing: string[] }
+  | { kind: 'unsupported'; base: string }
+  | { kind: 'collection'; base: string }
+  | { kind: 'failed'; base: string; error: LimaError; url: string }
+  | { kind: 'job'; base: string; jobId: string; url: string }
+  | { kind: 'model'; base: string; url: string; preview: Preview; existing: LookupItem['project']; defaults: ImportDefaults };
+
+async function boot(pageUrl?: string): Promise<Boot> {
+  const base = await limaBase.getValue();
+  if (!base) return { kind: 'setup' };
+  if (!(await hasAccess(base))) return { kind: 'noaccess', base };
+  try {
+    const health = await lima.health(base);
+    const missing = missingFeatures(health);
+    if (missing.length) return { kind: 'outdated', base, missing };
+  } catch (e) {
+    if (e instanceof LimaError && e.code === 'unreachable') return { kind: 'unreachable', base };
+    return { kind: 'outdated', base, missing: ['health'] };
+  }
+
+  const url = pageUrl ?? (await browser.tabs.query({ active: true, currentWindow: true }))[0]?.url ?? '';
+  const { items } = await lima.lookup(base, [url]);
+  const item = items[0];
+  if (!item || item.kind === 'unsupported') return { kind: 'unsupported', base };
+  if (item.kind === 'collection') return { kind: 'collection', base };
+
+  const saved = (await jobs.getValue())[url];
+  if (saved) {
+    try {
+      await lima.job(base, saved);
+      return { kind: 'job', base, jobId: saved, url };
+    } catch {
+      await forget(url);
+    }
+  }
+
+  try {
+    const token = item.source === 'makerworld' ? await bambuToken() : null;
+    const preview = await lima.preview(base, url, token);
+    return { kind: 'model', base, url, preview, existing: item.project, defaults: await importDefaults.getValue() };
+  } catch (e) {
+    return { kind: 'failed', base, url, error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) };
+  }
+}
+
+async function forget(url: string) {
+  const all = await jobs.getValue();
+  delete all[url];
+  await jobs.setValue(all);
+}
+
+export function App() {
+  const [state, setState] = useState<Boot>({ kind: 'loading' });
+  const [pasted, setPasted] = useState('');
+
+  const load = useCallback((pageUrl?: string) => {
+    setState({ kind: 'loading' });
+    boot(pageUrl).then(setState, (e) =>
+      setState({ kind: 'failed', base: '', url: pageUrl ?? '', error: e instanceof LimaError ? e : new LimaError('unknown', String(e)) }),
+    );
+  }, []);
+  useEffect(() => load(), [load]);
+
+  const host = 'base' in state ? state.base : null;
+  const options = () => void browser.runtime.openOptionsPage();
+
+  switch (state.kind) {
+    case 'loading':
+      return (
+        <Shell>
+          <Spinner />
+        </Shell>
+      );
+    case 'setup':
+      return (
+        <Shell>
+          <Banner title="Connect to your Lima" actions={<button className="btn sm primary" onClick={options}>Open options</button>}>
+            Enter the address you open Lima at. Nothing leaves your network.
+          </Banner>
+        </Shell>
+      );
+    case 'noaccess':
+      return (
+        <Shell host={host} ok={false}>
+          <Banner tone="warn" title="The browser needs your OK" actions={<button className="btn sm primary" onClick={options}>Open options</button>}>
+            Allow this extension to talk to {state.base}.
+          </Banner>
+        </Shell>
+      );
+    case 'unreachable':
+      return (
+        <Shell host={host} ok={false}>
+          <Banner
+            tone="err"
+            title="Lima isn't answering"
+            actions={
+              <>
+                <button className="btn sm primary" onClick={() => load()}>Try again</button>
+                <button className="btn sm" onClick={options}>Open options</button>
+              </>
+            }
+          >
+            Couldn't connect to {state.base}. Is the server running and are you on the same network?
+          </Banner>
+        </Shell>
+      );
+    case 'outdated':
+      return (
+        <Shell host={host} ok={false}>
+          <Banner tone="warn" title="Update your Lima server">
+            This version of the extension needs a newer Lima ({state.missing.join(', ')}).
+          </Banner>
+        </Shell>
+      );
+    case 'unsupported':
+      return (
+        <Shell host={host}>
+          <Banner title="Nothing to import on this page">Open a model on Printables, MakerWorld or Thingiverse.</Banner>
+          <div className="field">
+            <label htmlFor="pasted">Or paste a model link</label>
+            <div className="inline">
+              <input id="pasted" type="text" placeholder="https://www.printables.com/model/…" value={pasted} onChange={(e) => setPasted(e.target.value)} />
+              <button className="btn" disabled={!pasted.trim()} onClick={() => load(pasted.trim())}>Preview</button>
+            </div>
+          </div>
+          <button className="btn block" onClick={() => openTab(state.base)}>Open Lima</button>
+        </Shell>
+      );
+    case 'collection':
+      return (
+        <Shell host={host}>
+          <Banner title="This is a collection">Collection imports are coming to the extension. For now, paste the link into Lima's import dialog.</Banner>
+          <button className="btn block" onClick={() => openTab(state.base)}>Open Lima</button>
+        </Shell>
+      );
+    case 'failed':
+      return (
+        <Shell host={host}>
+          <Banner
+            tone="err"
+            title={failureTitle(state.error)}
+            actions={
+              <>
+                <button className="btn sm primary" onClick={() => load()}>Try again</button>
+                {state.error.code === 'makerworld_captcha' && state.url && <button className="btn sm" onClick={() => openTab(state.url)}>Show the page</button>}
+              </>
+            }
+          >
+            {state.error.message}
+          </Banner>
+        </Shell>
+      );
+    case 'job':
+      return (
+        <JobView
+          base={state.base}
+          jobId={state.jobId}
+          pageUrl={state.url}
+          onClose={async () => {
+            await forget(state.url);
+            window.close();
+          }}
+          onRestart={(jobId) => {
+            void jobs.getValue().then((all) => jobs.setValue({ ...all, [state.url]: jobId }));
+            setState({ ...state, jobId });
+          }}
+        />
+      );
+    case 'model':
+      return (
+        <ModelView
+          base={state.base}
+          url={state.url}
+          preview={state.preview}
+          existing={state.existing ?? null}
+          defaults={state.defaults ?? DEFAULT_IMPORT}
+          onStarted={async (jobId) => {
+            const all = await jobs.getValue();
+            await jobs.setValue({ ...all, [state.url]: jobId });
+            setState({ kind: 'job', base: state.base, jobId, url: state.url });
+          }}
+        />
+      );
+  }
+}
+
+function failureTitle(e: LimaError): string {
+  switch (e.code) {
+    case 'makerworld_captcha':
+      return 'MakerWorld wants a captcha';
+    case 'model_not_found':
+      return 'No model at that link';
+    case 'thingiverse_token_missing':
+    case 'thingiverse_token_rejected':
+      return 'Thingiverse needs a token on your server';
+    default:
+      return "Couldn't read this model";
+  }
+}

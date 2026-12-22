@@ -123,6 +123,7 @@ The compose file mounts `./data/library` and `./data/state`.
 | `crates/domain` | Shared models and configuration. |
 | `crates/importers` | Printables, MakerWorld and Thingiverse imports. |
 | `ui` | React + TypeScript single-page UI. |
+| `extension` | Chrome and Firefox extension that imports the current model page ([README](./extension/README.md)). |
 | `migrations` | SQLx migrations. |
 | `docs` | API, backend and frontend notes. |
 
