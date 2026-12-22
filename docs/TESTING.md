@@ -313,7 +313,8 @@ Branch protection on `main` requires a pull request (no approval count), applies
 the branch to be up to date, and forbids force pushes and deletions. The required checks are:
 
 `backend-static`, `backend-unit`, `backend-integration`, `contract`, `ui-static`, `ui-unit`,
-`docker-build`, `build` (the extension) and `visual`.
+`docker-build`, `build` (the extension), `extension-integration`, `extension-pr-checklist` and
+`visual`.
 
 `publish-nightly` is deliberately not required: it only runs on `main`.
 
