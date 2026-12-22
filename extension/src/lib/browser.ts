@@ -28,3 +28,23 @@ export async function bambuToken(): Promise<string | null> {
 }
 
 export const MAKERWORLD_ORIGINS = MAKERWORLD;
+
+const PRINTABLES = ['*://printables.com/*', '*://*.printables.com/*'];
+export const PRINTABLES_ORIGINS = PRINTABLES;
+
+/** The user's printables.com sign-in (the `auth.access_token` cookie), or null when signed out. */
+export async function printablesToken(): Promise<string | null> {
+  try {
+    if (!(await browser.permissions.contains({ origins: PRINTABLES }))) return null;
+    const cookies = await browser.cookies.getAll({ domain: 'printables.com', name: 'auth.access_token' });
+    return cookies.find((c) => c.value)?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The sites that only give files to signed-in users, and how to read the user's sign-in. */
+export const LOGIN_SITES: Record<string, { name: string; home: string; origins: string[]; token: () => Promise<string | null> }> = {
+  makerworld: { name: 'MakerWorld', home: 'https://makerworld.com/', origins: MAKERWORLD, token: bambuToken },
+  printables: { name: 'Printables', home: 'https://www.printables.com/', origins: PRINTABLES, token: printablesToken },
+};

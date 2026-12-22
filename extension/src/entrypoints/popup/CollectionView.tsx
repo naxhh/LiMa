@@ -35,7 +35,7 @@ export function CollectionView({ base, url, preview, onStarted }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const bambu = needsLogin ? await bambuToken() : null;
+      const bambu = needsLogin ? { source: 'makerworld', token: await bambuToken() } : null;
       const started = await lima.startCollection(base, { url, model_ids: [...selected], keep_in_sync: keepInSync }, bambu);
       await onStarted(started.job_id);
     } catch (e) {

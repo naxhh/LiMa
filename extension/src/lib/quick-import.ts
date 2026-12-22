@@ -1,4 +1,4 @@
-import { bambuToken } from './browser';
+import { LOGIN_SITES } from './browser';
 import { defaultSelection } from './files';
 import { LimaError, lima } from './lima';
 import type { QuickResult } from './messages';
@@ -18,16 +18,17 @@ export async function quickImport(base: string, url: string): Promise<QuickResul
     if (item.project) return { kind: 'exists', project: { id: item.project.id, name: item.project.name } };
 
     const defaults = await importDefaults.getValue();
-    const token = item.source === 'makerworld' ? await bambuToken() : null;
-    const preview = await lima.preview(base, url, token);
+    const site = LOGIN_SITES[item.source ?? ''];
+    const login = site ? { source: item.source ?? '', token: await site.token() } : null;
+    const preview = await lima.preview(base, url, login);
     const fileIds = defaultSelection(preview.files, defaults);
-    if (preview.login_required && fileIds.length > 0 && !token) {
-      return { kind: 'error', code: 'bambu_login_required', message: 'Log in to makerworld.com in this browser to download from MakerWorld.' };
+    if (site && preview.login_required && fileIds.length > 0 && !login?.token) {
+      return { kind: 'error', code: preview.source === 'makerworld' ? 'bambu_login_required' : `${preview.source}_login_required`, message: `Log in to ${site.name} in this browser to download its files.` };
     }
     const started = await lima.startImport(
       base,
       { url, file_ids: fileIds, include_images: defaults.images, extract_zips: defaults.extractZips },
-      fileIds.length > 0 ? token : null,
+      fileIds.length > 0 ? login : null,
     );
     return { kind: 'started', jobId: started.job_id, name: preview.name };
   } catch (e) {
