@@ -22,10 +22,16 @@ pub async fn create_project(
     created_by: Option<&str>,
     now: &str,
 ) -> Result<CreatedProject, sqlx::Error> {
+    // An empty or traversal-like folder would map the project onto the library itself.
+    let project_dir = paths.checked_project_dir(folder_path).ok_or_else(|| {
+        sqlx::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Invalid project folder: {folder_path:?}"),
+        ))
+    })?;
     let mut tx = pool.begin().await?;
     let project_id = Uuid::new_v4().to_string();
 
-    let project_dir = paths.project_dir(folder_path);
     create_dir_all(&project_dir).await.map_err(|e| {
         sqlx::Error::Io(std::io::Error::other(format!(
             "Failed to create project directory: {}",
@@ -57,4 +63,61 @@ pub async fn create_project(
         id: project_id,
         folder_path: folder_path.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Db;
+
+    #[tokio::test]
+    async fn rejects_a_folder_that_is_not_a_single_plain_name() {
+        let dir = std::env::temp_dir().join(format!("lima-db-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("library")).unwrap();
+        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display()))
+            .await
+            .unwrap();
+        db.migrate().await.unwrap();
+        let library = dir.join("library").display().to_string();
+        let paths = Paths::from_lookup(|k| (k == "LIMA_LIBRARY_DIR").then(|| library.clone()));
+
+        for folder in ["", ".", "..", "/", "/tmp/x", "a/b", "../x"] {
+            let res = create_project(
+                db.pool(),
+                &paths,
+                "n",
+                folder,
+                "",
+                None,
+                &[],
+                None,
+                "2026-12-22T00:00:00Z",
+            )
+            .await;
+            assert!(res.is_err(), "{folder:?} should be rejected");
+        }
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+        assert!(!dir.join("x").exists() && !dir.join("library/x").exists());
+
+        let ok = create_project(
+            db.pool(),
+            &paths,
+            "Benchy",
+            "benchy",
+            "",
+            None,
+            &[],
+            None,
+            "2026-12-22T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok.folder_path, "benchy");
+        assert!(dir.join("library/benchy").is_dir());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

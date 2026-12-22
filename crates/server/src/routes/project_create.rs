@@ -60,6 +60,14 @@ pub async fn create_project(
         })?;
     let now = now();
     let folder_path = slugify_string(name);
+    // Names like ".." or "-" slugify to nothing, which would map the project to the library root.
+    if !lima_domain::config::is_folder_name(&folder_path) {
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_name",
+            "Project name needs at least one letter or number",
+        ));
+    }
 
     match lima_db::queries::projects_create::create_project(
         state.db.pool(),

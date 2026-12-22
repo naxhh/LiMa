@@ -66,7 +66,16 @@ pub async fn trash_project(
     let id = uuid::Uuid::new_v4().to_string();
     let library = &state.paths.library;
 
-    let from = state.paths.project_dir(&candidate.folder_path);
+    // Never move the library root (or anything outside it) into the trash.
+    let from = state
+        .paths
+        .checked_project_dir(&candidate.folder_path)
+        .ok_or_else(|| {
+            TrashError::Io(format!(
+                "Project folder {:?} is not a folder inside the library",
+                candidate.folder_path
+            ))
+        })?;
     let to = trash_dir(library, &id).join(&candidate.folder_path);
     if let Some(parent) = to.parent() {
         tokio::fs::create_dir_all(parent)

@@ -107,10 +107,27 @@ impl Paths {
         self.library.join(folder_path)
     }
 
+    /// Like `project_dir`, but only for a real project folder: a single plain name directly under
+    /// the library. Empty, `.`, `..`, absolute and nested paths give `None`, since those resolve to
+    /// the library itself or to somewhere outside it. Use it before creating or deleting a folder.
+    pub fn checked_project_dir(&self, folder_path: &str) -> Option<PathBuf> {
+        is_folder_name(folder_path).then(|| self.project_dir(folder_path))
+    }
+
     /// Directories that must exist before the server starts.
     pub fn required_dirs(&self) -> [&Path; 3] {
         [&self.library, &self.state, &self.backups]
     }
+}
+
+/// True when `name` is one plain path component: not empty, not `.` or `..`, and with no
+/// separator or NUL in it.
+pub fn is_folder_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(part)), None) if part == std::ffi::OsStr::new(name)
+    ) && !name.contains('\0')
 }
 
 #[cfg(test)]
@@ -197,5 +214,21 @@ mod tests {
         assert_eq!(p.state, PathBuf::from("/srv/lima/state"));
         assert_eq!(p.database_url, "sqlite:/db/lima.db");
         assert_eq!(p.ui, PathBuf::from("ui/dist"));
+    }
+
+    #[test]
+    fn only_a_single_plain_name_is_a_project_folder() {
+        for ok in ["benchy", "my-model", ".hidden", "a b", "..x", "x.."] {
+            assert!(is_folder_name(ok), "{ok:?} should be accepted");
+        }
+        for bad in [
+            "", ".", "..", "/", "/etc", "a/b", "a/", "./a", "../a", "a\0b",
+        ] {
+            assert!(!is_folder_name(bad), "{bad:?} should be rejected");
+        }
+        let p = paths(&[("LIMA_LIBRARY_DIR", "/lib")]);
+        assert_eq!(p.checked_project_dir("x"), Some(PathBuf::from("/lib/x")));
+        assert_eq!(p.checked_project_dir(""), None);
+        assert_eq!(p.checked_project_dir(".."), None);
     }
 }
