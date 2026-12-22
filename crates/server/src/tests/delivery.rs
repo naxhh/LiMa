@@ -6,7 +6,7 @@ use axum::{
 };
 use serde_json::json;
 
-use super::TestApp;
+use super::{TestApp, zip};
 
 /// GET like a browser: accepts gzip, plus the given extra headers.
 async fn get(app: &TestApp, uri: &str, extra: &[(&str, &str)]) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -120,4 +120,160 @@ async fn library_files_and_downloads_are_sent_as_they_are() {
         body.len() > 1024 && !headers.contains_key("content-encoding"),
         "{headers:?}"
     );
+}
+
+/// What a member uploads is served from the app's own origin, so it must never render there.
+fn assert_sandboxed(headers: &HeaderMap, what: &str) {
+    assert_eq!(headers["x-content-type-options"], "nosniff", "{what}");
+    assert_eq!(
+        headers["content-security-policy"], "sandbox; default-src 'none'",
+        "{what}"
+    );
+}
+
+fn is_download(headers: &HeaderMap) -> bool {
+    headers
+        .get("content-disposition")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("attachment"))
+}
+
+#[tokio::test]
+async fn library_files_that_could_run_script_are_downloads() {
+    let app = TestApp::new().await;
+    let member = app.user_cookie("mia", "member").await;
+    for name in [
+        "evil.html",
+        "evil.htm",
+        "evil.svg",
+        "evil.xml",
+        "evil.xhtml",
+        "evil.js",
+        "evil.unknown",
+        "model.stl",
+    ] {
+        app.write(&format!("lamp/{name}"), b"<script>alert(1)</script>");
+    }
+    for (name, mime) in [
+        ("a.png", "image/png"),
+        ("b.jpg", "image/jpeg"),
+        ("c.webp", "image/webp"),
+    ] {
+        app.write(&format!("lamp/{name}"), b"image bytes");
+        let uri = format!("/media/library/lamp/{name}");
+        let (status, headers, _) = app
+            .send_response(
+                Request::get(&uri)
+                    .header("cookie", &member)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(headers["content-type"], mime, "{uri}");
+        assert!(
+            !headers.contains_key("content-disposition"),
+            "{uri} stays inline"
+        );
+        assert_sandboxed(&headers, &uri);
+    }
+    for name in [
+        "evil.html",
+        "evil.htm",
+        "evil.svg",
+        "evil.xml",
+        "evil.xhtml",
+        "evil.js",
+        "evil.unknown",
+        "model.stl",
+    ] {
+        let uri = format!("/media/library/lamp/{name}");
+        let (status, headers, _) = app
+            .send_response(
+                Request::get(&uri)
+                    .header("cookie", &member)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(is_download(&headers), "{uri}: {headers:?}");
+        assert_sandboxed(&headers, &uri);
+    }
+}
+
+#[tokio::test]
+async fn thumbnails_are_sandboxed_images() {
+    let app = TestApp::new().await;
+    let dir = app.state.paths.thumbnails().join("p");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.jpg"), b"jpeg bytes").unwrap();
+    let (status, headers, _) = get(&app, "/media/thumbs/p/a.jpg", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/jpeg");
+    assert!(!headers.contains_key("content-disposition"));
+    assert_sandboxed(&headers, "thumbnail");
+}
+
+#[tokio::test]
+async fn zip_entries_that_could_run_script_are_downloads() {
+    let app = TestApp::new().await;
+    app.write(
+        "pack/pack.zip",
+        &zip(&[
+            ("evil.html", b"<script>alert(1)</script>"),
+            ("evil.svg", b"<svg onload=alert(1)/>"),
+            ("part.stl", b"solid"),
+            ("pic.png", b"image bytes"),
+        ]),
+    );
+    app.sync("incremental").await;
+    let project = app.project_in("pack").await;
+    let detail = app.get(&format!("/api/projects/{project}")).await;
+    let asset = detail["assets"][0]["id"].as_str().unwrap().to_string();
+
+    for path in ["evil.html", "evil.svg", "part.stl"] {
+        for download in ["", "&download=true"] {
+            let uri =
+                format!("/api/projects/{project}/assets/{asset}/zip/entry?path={path}{download}");
+            let (status, headers, _) = get(&app, &uri, &[]).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert!(is_download(&headers), "{uri}: {headers:?}");
+            assert!(
+                headers["content-disposition"]
+                    .to_str()
+                    .unwrap()
+                    .contains(path),
+                "{uri}"
+            );
+            assert_sandboxed(&headers, &uri);
+        }
+    }
+
+    let uri = format!("/api/projects/{project}/assets/{asset}/zip/entry?path=pic.png");
+    let (status, headers, _) = get(&app, &uri, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/png");
+    assert!(
+        !headers.contains_key("content-disposition"),
+        "an image stays inline"
+    );
+    assert_sandboxed(&headers, "zip image");
+}
+
+#[tokio::test]
+async fn every_response_has_the_basic_security_headers() {
+    let app = app_with_ui().await;
+    for uri in ["/", "/api/health", "/api/tags", "/assets/index-abc123.js"] {
+        let (_, headers, _) = get(&app, uri, &[]).await;
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{uri}");
+        assert_eq!(headers["x-frame-options"], "DENY", "{uri}");
+        assert_eq!(headers["referrer-policy"], "no-referrer", "{uri}");
+    }
+    // Also an error and an unauthenticated response.
+    let (status, headers, _) = app
+        .anonymous(Request::get("/api/tags").body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers["x-frame-options"], "DENY");
 }

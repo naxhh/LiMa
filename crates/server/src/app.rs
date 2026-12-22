@@ -5,7 +5,10 @@ use axum::{
     extract::{DefaultBodyLimit, Request},
     http::{
         Extensions, HeaderMap, HeaderValue, StatusCode, Version,
-        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
+        header::{
+            CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
+            REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+        },
     },
     middleware::{self, Next},
     response::Response,
@@ -331,17 +334,66 @@ pub fn router(state: AppState) -> Router {
         // Added after the compression layer, so library files and thumbnails are sent as they are.
         .nest_service(
             "/media/library",
-            get_service(library_dir).handle_error(|_| async { StatusCode::NOT_FOUND }),
+            get_service(library_dir)
+                .handle_error(|_| async { StatusCode::NOT_FOUND })
+                .layer(middleware::from_fn(restrict_user_files)),
         )
         .nest_service(
             "/media/thumbs",
-            get_service(thumbs_dir).handle_error(|_| async { StatusCode::NOT_FOUND }),
+            get_service(thumbs_dir)
+                .handle_error(|_| async { StatusCode::NOT_FOUND })
+                .layer(middleware::from_fn(restrict_user_files)),
         )
         .layer(middleware::from_fn_with_state(
             state_for_auth,
             auth::middleware::guard,
         ))
         .layer(middleware::from_fn(cache_rules))
+        .layer(middleware::from_fn(security_headers))
+}
+
+/// Set on every response. There is no CSP for the SPA itself: it is not needed for the
+/// uploaded files (see `restrict_user_files`) and one that breaks the UI is worse than none.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    response
+}
+
+/// Files the browser may show in the page or in a tab. Anything else a member uploads (html,
+/// svg, xml, js...) could run script as this site, so it is only ever a download.
+const INLINE_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+
+pub fn is_inline_safe(content_type: &str) -> bool {
+    let essence = content_type.split(';').next().unwrap_or("").trim();
+    INLINE_TYPES.iter().any(|t| essence.eq_ignore_ascii_case(t))
+}
+
+/// Makes a response that carries a member's file harmless: no sniffing, a sandbox with
+/// nothing allowed, and a download unless it is a plain image.
+pub fn restrict_user_file(headers: &mut HeaderMap) {
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    let inline = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(is_inline_safe);
+    if !inline && !headers.contains_key(CONTENT_DISPOSITION) {
+        headers.insert(CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+    }
+}
+
+/// `/media/library` and `/media/thumbs` serve member uploads from the app's own origin.
+async fn restrict_user_files(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    restrict_user_file(response.headers_mut());
+    response
 }
 
 /// UI files and API JSON. Downloads stay as they are, so they keep their Content-Length.
