@@ -75,6 +75,8 @@ pub struct ProjectFilter {
     pub authors: Vec<String>,
     /// A file path contains each of these (`file:benchy`).
     pub files: Vec<String>,
+    /// Who is searching: collection filters and `is:fav` only see what they can see.
+    pub viewer: crate::queries::collections::Viewer,
 }
 
 impl ProjectFilter {
@@ -86,6 +88,7 @@ impl ProjectFilter {
 
 /// `AND …` clause over a `projects p` row; every filter comes from one JSON bind parameter `?{j}`.
 pub(crate) fn filter_sql(j: usize) -> String {
+    let visible = crate::queries::collections::visible_sql("c", &format!("json_extract(?{j}, '$.viewer.id')"), &format!("json_extract(?{j}, '$.viewer.admin')"));
     format!(
         r#"
         AND (json_array_length(?{j}, '$.tag_ids') = 0 OR (
@@ -108,13 +111,13 @@ pub(crate) fn filter_sql(j: usize) -> String {
         AND NOT EXISTS (
             SELECT 1 FROM json_each(?{j}, '$.collections') n WHERE NOT EXISTS (
                 SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id
-                WHERE cp.project_id = p.id AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites')))))
+                WHERE cp.project_id = p.id AND {visible} AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites')))))
         AND NOT EXISTS (
             SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id, json_each(?{j}, '$.not_collections') n
-            WHERE cp.project_id = p.id AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites'))))
+            WHERE cp.project_id = p.id AND {visible} AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites'))))
         AND (json_extract(?{j}, '$.favourite') IS NULL OR json_extract(?{j}, '$.favourite') = EXISTS (
             SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id
-            WHERE cp.project_id = p.id AND c.system_key = 'favourites'))
+            WHERE cp.project_id = p.id AND c.system_key = 'favourites' AND c.owner_id = json_extract(?{j}, '$.viewer.id')))
         AND (json_array_length(?{j}, '$.sources') = 0 OR EXISTS (
             SELECT 1 FROM json_each(?{j}, '$.sources') s WHERE instr(lower(COALESCE(p.source_url, '')), s.value) > 0))
         AND NOT EXISTS (
@@ -272,17 +275,21 @@ mod tests {
         project(pool, "duct", "2026-01-03T00:00:00Z", &[("duct.step", "model")], &[]).await;
         sqlx::query("UPDATE projects SET source_url = 'https://www.printables.com/model/1-dragon', source_author = 'Prusa Research' WHERE id = ?1")
             .bind(&dragon).execute(pool).await.unwrap();
-        let desk = crate::queries::collections::create_collection(pool, "Living Room", "", T).await.unwrap();
+        let me: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'").fetch_one(pool).await.unwrap();
+        let viewer = crate::queries::collections::Viewer { id: me.clone(), admin: false };
+        let desk = crate::queries::collections::create_collection(pool, &me, "Living Room", "", "shared", T).await.unwrap();
         crate::queries::collections::add_project(pool, &desk.id, &bins, T).await.unwrap();
-        let fav = crate::queries::collections::ensure_favourites(pool, T).await.unwrap();
+        let fav = crate::queries::collections::ensure_favourites(pool, &me, T).await.unwrap();
         crate::queries::collections::add_project(pool, &fav, &dragon, T).await.unwrap();
 
-        let q = |query: &'static str| async move {
-            let mut f = ProjectFilter::default();
+        let q = |query: &'static str| {
+            let viewer = viewer.clone();
+            async move {
+            let mut f = ProjectFilter { viewer, ..Default::default() };
             let text = crate::queries::search_syntax::parse_into(query, &mut f).text;
             assert!(text.is_empty(), "{query} left words: {text}");
             names(list_projects(pool, 50, None, ProjectSort::Updated, true, &f).await.unwrap().into_iter().map(|(p, _)| p).collect())
-        };
+        }};
         assert_eq!(q(r##"#"silk pla""##).await, vec!["dragon", "bins"]);
         assert_eq!(q(r##"#"silk pla" -#gift"##).await, vec!["bins"]);
         assert_eq!(q(r#"in:"living room""#).await, vec!["bins"]);
@@ -297,6 +304,21 @@ mod tests {
         assert_eq!(q("file:head").await, vec!["dragon"], "file paths, ignoring case");
         assert_eq!(q("format:step").await, vec!["duct"]);
         assert_eq!(q("#nope").await, Vec::<String>::new());
+
+        // Someone else sees neither my private collection nor my favourites.
+        sqlx::query("UPDATE collections SET visibility = 'private' WHERE id = ?1").bind(&desk.id).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO users (id, username, role, created_at, updated_at) VALUES ('u2', 'other', 'member', ?1, ?1)").bind(T).execute(pool).await.unwrap();
+        let other = |query: &'static str, admin: bool| async move {
+            let mut f = ProjectFilter { viewer: crate::queries::collections::Viewer { id: "u2".into(), admin }, ..Default::default() };
+            crate::queries::search_syntax::parse_into(query, &mut f);
+            names(list_projects(pool, 50, None, ProjectSort::Updated, true, &f).await.unwrap().into_iter().map(|(p, _)| p).collect())
+        };
+        assert_eq!(other(r#"in:"living room""#, false).await, Vec::<String>::new());
+        assert_eq!(other(r#"-in:"living room""#, false).await.len(), 3, "a collection they can't see excludes nothing");
+        assert_eq!(other("in:favourites", false).await, Vec::<String>::new());
+        assert_eq!(other("is:fav", false).await, Vec::<String>::new());
+        assert_eq!(other("is:fav", true).await, Vec::<String>::new(), "admins have their own favourites");
+        assert_eq!(other(r#"in:"living room""#, true).await, vec!["bins"], "admins see every collection");
         let _ = std::fs::remove_dir_all(dir);
     }
 

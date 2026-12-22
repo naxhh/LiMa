@@ -7,7 +7,8 @@ use lima_domain::models::project::ProjectRow;
 use lima_domain::pagination::{Cursor, decode_cursor, encode_cursor};
 use lima_db::queries::projects::ProjectSort;
 
-use crate::{models::http_error::ApiErrorBody, state::AppState};
+use crate::{auth::CurrentUser, models::http_error::ApiErrorBody, state::AppState};
+use lima_db::queries::collections::Viewer;
 use crate::models::http_error::ApiErrorResponse;
 use crate::routes::project_detail::{ProjectCollectionResponse, ProjectTagResponse};
 
@@ -31,7 +32,7 @@ pub struct ListProjectsParams {
 impl ListProjectsParams {
     /// The filters (from the parameters and from filter words in `query`, like `#pla` or
     /// `in:desk`) and the words left for the full-text search.
-    fn filter(&self) -> (lima_db::queries::projects::ProjectFilter, String) {
+    fn filter(&self, viewer: Viewer) -> (lima_db::queries::projects::ProjectFilter, String) {
         let split = |v: &Option<String>| -> Vec<String> {
             v.as_deref()
                 .unwrap_or("")
@@ -49,7 +50,7 @@ impl ListProjectsParams {
         formats.dedup();
         let mut tag_ids = split(&self.tags);
         tag_ids.truncate(20);
-        let mut filter = lima_db::queries::projects::ProjectFilter { tag_ids, formats, no_image: self.no_image.unwrap_or(false), ..Default::default() };
+        let mut filter = lima_db::queries::projects::ProjectFilter { tag_ids, formats, no_image: self.no_image.unwrap_or(false), viewer, ..Default::default() };
         let text = lima_db::queries::search_syntax::parse_into(self.query.as_deref().unwrap_or(""), &mut filter).text;
         (filter, text)
     }
@@ -101,16 +102,18 @@ pub struct ProjectListItem {
     /// Upper-case extensions of the model files, e.g. `["3MF", "STL"]`.
     pub model_formats: Vec<String>,
     pub tags: Vec<ProjectTagResponse>,
-    /// The user's collections containing the project (Favourites is reported as `is_favourite`).
+    /// The collections containing the project that the caller can see (their Favourites is `is_favourite`).
     pub collections: Vec<ProjectCollectionResponse>,
     pub is_favourite: bool,
     /// Asset whose thumbnail stands in for the cover when there's no image (a model preview).
     pub preview_id: Option<String>,
+    /// Username of the user who created the project through the API; null for projects found on disk and older ones.
+    pub created_by: Option<String>,
 }
 
-pub(crate) async fn with_summaries(state: &AppState, projects: Vec<ProjectRow>) -> Result<Vec<ProjectListItem>, ApiErrorResponse> {
+pub(crate) async fn with_summaries(state: &AppState, viewer: &Viewer, projects: Vec<ProjectRow>) -> Result<Vec<ProjectListItem>, ApiErrorResponse> {
     let ids: Vec<String> = projects.iter().map(|p| p.id.clone()).collect();
-    let mut summaries = lima_db::queries::projects_summary::project_summaries(state.db.pool(), &ids)
+    let mut summaries = lima_db::queries::projects_summary::project_summaries(state.db.pool(), &ids, viewer)
         .await
         .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed loading project summaries").with_cause(&e.to_string()))?;
     Ok(projects
@@ -128,6 +131,7 @@ pub(crate) async fn with_summaries(state: &AppState, projects: Vec<ProjectRow>) 
                 collections: s.collections.into_iter().map(|c| ProjectCollectionResponse { id: c.id, name: c.name }).collect(),
                 is_favourite: s.is_favourite,
                 preview_id: s.preview_model_id,
+                created_by: s.created_by,
             }
         })
         .collect())
@@ -156,8 +160,8 @@ pub struct ProjectIdsResponse {
     ),
     responses((status = 200, description = "Ids of every project matching the search and filters (up to 2,000), for \"select all\"", body = ProjectIdsResponse))
 )]
-pub async fn list_project_ids(State(state): State<AppState>, Query(params): Query<ListProjectsParams>) -> Result<Json<ProjectIdsResponse>, ApiErrorResponse> {
-    let (filter, text) = params.filter();
+pub async fn list_project_ids(State(state): State<AppState>, user: CurrentUser, Query(params): Query<ListProjectsParams>) -> Result<Json<ProjectIdsResponse>, ApiErrorResponse> {
+    let (filter, text) = params.filter(user.viewer());
     let db = |e: sqlx::Error| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed listing projects").with_cause(&e.to_string());
     let mut ids: Vec<String> = match Some(text.as_str()).filter(|q| !q.trim().is_empty()) {
         Some(query) => lima_db::queries::projects_search::search_projects(state.db.pool(), query, MAX_IDS + 1, None, &filter)
@@ -199,10 +203,11 @@ pub async fn list_project_ids(State(state): State<AppState>, Query(params): Quer
 )]
 pub async fn list_projects(
     State(state): State<AppState>,
+    user: CurrentUser,
     Query(params): Query<ListProjectsParams>,
 ) -> Result<Json<ListProjectsResponse>, ApiErrorResponse> {
     let limit = params.limit.unwrap_or(50).clamp(1, 200);
-    let (filter, text) = params.filter();
+    let (filter, text) = params.filter(user.viewer());
     let cursor = match params.cursor {
         Some(ref c) => Some(decode_cursor(c).map_err(|e| bad_cursor(&e))?),
         None => None,
@@ -236,7 +241,7 @@ async fn search_page(
     let next_cursor = rows.last().map(|row| {
         encode_cursor(&Cursor { updated_at: row.project.updated_at.clone(), id: row.project.id.clone(), rank: Some(row.rank), sort: None, sort_value: None })
     });
-    let items = with_summaries(state, rows.into_iter().map(|row| row.project).collect()).await?;
+    let items = with_summaries(state, &filter.viewer, rows.into_iter().map(|row| row.project).collect()).await?;
     Ok(Json(ListProjectsResponse { items, next_cursor }))
 }
 
@@ -272,6 +277,6 @@ async fn list_page(
             sort_value: Some(sort_value.clone()),
         })
     });
-    let items = with_summaries(state, rows.into_iter().map(|(project, _)| project).collect()).await?;
+    let items = with_summaries(state, &filter.viewer, rows.into_iter().map(|(project, _)| project).collect()).await?;
     Ok(Json(ListProjectsResponse { items, next_cursor }))
 }

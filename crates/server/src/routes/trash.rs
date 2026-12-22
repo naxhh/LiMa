@@ -4,6 +4,7 @@ use axum::{Json, extract::{Path, State}, http::StatusCode};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 use crate::trash::TrashError;
@@ -21,6 +22,8 @@ pub struct TrashItem {
     pub expires_at: String,
     /// Set when this is one file (relative to `folder_path`) rather than a whole project.
     pub file_path: Option<String>,
+    /// Username of the user who moved it to the trash; null when unknown (older items).
+    pub deleted_by: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -75,6 +78,7 @@ pub async fn list_trash(State(state): State<AppState>) -> Result<Json<ListTrashR
                 size_bytes: r.size_bytes,
                 trashed_at: r.trashed_at,
                 file_path: r.file_path,
+                deleted_by: r.deleted_by_name,
             })
             .collect(),
     }))
@@ -86,13 +90,13 @@ pub async fn list_trash(State(state): State<AppState>) -> Result<Json<ListTrashR
     tag = "Trash",
     params(("trash_id" = String, Path, description = "Trash item id")),
     responses(
-        (status = 200, description = "Restored with its tags, collections and description. If its folder name was taken, it comes back as `<name>-restored`.", body = RestoreTrashResponse),
+        (status = 200, description = "Restored with its tags, collections (each back in its owner's collection, private ones included) and description. If its folder name was taken, it comes back as `<name>-restored`.", body = RestoreTrashResponse),
         (status = 404, description = "Not in the trash", body = ApiErrorBody),
         (status = 500, description = "Moving the folder back failed", body = ApiErrorBody),
     )
 )]
-pub async fn restore_trash(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<RestoreTrashResponse>, ApiErrorResponse> {
-    let project_id = crate::trash::restore(&state, &id).await.map_err(error)?;
+pub async fn restore_trash(State(state): State<AppState>, user: CurrentUser, Path(id): Path<String>) -> Result<Json<RestoreTrashResponse>, ApiErrorResponse> {
+    let project_id = crate::trash::restore(&state, &id, &user.id).await.map_err(error)?;
     Ok(Json(RestoreTrashResponse { project_id }))
 }
 

@@ -4,6 +4,70 @@
  */
 
 export interface paths {
+    "/api/auth/change-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bundles": {
         parameters: {
             query?: never;
@@ -1034,6 +1098,54 @@ export interface paths {
         patch: operations["upload_patch"];
         trace?: never;
     };
+    "/api/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_users"];
+        put?: never;
+        post: operations["create_user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_user"];
+        trace?: never;
+    };
+    "/api/users/{user_id}/revoke-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["revoke_sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1054,14 +1166,23 @@ export interface components {
             created_at: string;
             description?: string;
             name: string;
+            /**
+             * @description Username of the owner. Users themselves are never in a backup: an owner this server
+             *     doesn't know (or none, in older backups) becomes whoever restores it.
+             */
+            owner?: string | null;
             /** @description `favourites` for the built-in Favourites collection. */
             system_key?: string | null;
+            /** @description `shared` or `private`. Missing (older backups) means shared. */
+            visibility?: string | null;
         };
         BackupCollectionSource: {
             /** @description Name of the LiMa collection it fills. */
             collection: string;
             items?: components["schemas"]["BackupSourceItem"][];
             keep_in_sync?: boolean;
+            /** @description Username of that collection's owner. */
+            owner?: string | null;
             /** @description `printables`, `makerworld` or `thingiverse`. */
             source: string;
             source_id: string;
@@ -1083,12 +1204,19 @@ export interface components {
             added_at: string;
             /** @description Collection name, or `None` when `system_key` identifies it. */
             name?: string | null;
+            /** @description Username of the collection's owner (of whose Favourites it is, for `system_key`). */
+            owner?: string | null;
             system_key?: string | null;
         };
         BackupProject: {
             /** @description Collection names (the built-in Favourites is listed by its key, see `BackupCollection`). */
             collections?: components["schemas"]["BackupMembership"][];
             created_at: string;
+            /**
+             * @description Username of the user who created the project. Only the trash snapshot of a project
+             *     carries it (so a restore keeps it); backups leave it out.
+             */
+            created_by?: string | null;
             description?: string;
             /** @description blake3 hashes of the project's files, sorted. Used to match renamed folders. */
             file_hashes?: string[];
@@ -1205,7 +1333,14 @@ export interface components {
             /** @description Trash items created by `delete`, to restore from. */
             trash_ids: string[];
         };
+        ChangePasswordRequest: {
+            current_password: string;
+            /** @description At least 10 characters. */
+            new_password: string;
+        };
         Collection: {
+            /** @description The caller can rename, delete and change the projects of this collection: the owner and admins. */
+            can_edit: boolean;
             /** @description Main images of up to 4 of the most recently added projects, for previews. */
             covers: components["schemas"]["CollectionCover"][];
             created_at: string;
@@ -1214,9 +1349,14 @@ export interface components {
             /** @description The built-in Favourites collection: always exists, can't be renamed or deleted. */
             is_favourites: boolean;
             name: string;
+            /** @description Username of the owner. */
+            owner: string;
+            owner_id: string;
             /** Format: int64 */
             project_count: number;
             updated_at: string;
+            /** @description `shared`: everyone can see it. `private`: only the owner (and admins) can. Favourites are always private. */
+            visibility: components["schemas"]["Visibility"];
         };
         CollectionCover: {
             asset_id: string;
@@ -1262,7 +1402,7 @@ export interface components {
         };
         CollectionPreviewResponse: {
             author?: string | null;
-            /** @description Already imported: the LiMa collection it went to. */
+            /** @description Already imported: the LiMa collection it went to (only when the caller can see it). */
             collection_id?: string | null;
             description: string;
             logged_in: boolean;
@@ -1352,8 +1492,9 @@ export interface components {
         CreateCollectionRequest: {
             /** @description Up to 2000 characters. */
             description?: string | null;
-            /** @description Trimmed, 1 to 100 characters. Unique ignoring case. */
+            /** @description Trimmed, 1 to 100 characters. Unique ignoring case among the caller's collections. */
             name: string;
+            visibility?: null | components["schemas"]["Visibility"];
         };
         CreateProjectRequest: {
             description?: string | null;
@@ -1369,6 +1510,16 @@ export interface components {
             color?: string | null;
             /** @description Trimmed, 1 to 64 characters. Unique ignoring case. */
             name: string;
+        };
+        CreateUserRequest: {
+            role: components["schemas"]["Role"];
+            /** @description 3 to 32 characters from `a-z 0-9 . _ -`; capitals are lowercased. Case-insensitive unique. */
+            username: string;
+        };
+        CreateUserResponse: {
+            /** @description Shown this once and never stored in the clear: the user must change it at first sign in. */
+            temporary_password: string;
+            user: components["schemas"]["UserSummaryResponse"];
         };
         DeleteAssetResponse: {
             /** @description The trash item to restore the file from; none when the trash is off. */
@@ -1625,6 +1776,13 @@ export interface components {
              */
             retention_days: number;
         };
+        ListUsersResponse: {
+            items: components["schemas"]["UserSummaryResponse"][];
+        };
+        LoginRequest: {
+            password: string;
+            username: string;
+        };
         LookupCollection: {
             id: string;
             name: string;
@@ -1703,6 +1861,7 @@ export interface components {
         PatchCollectionRequest: {
             description?: string | null;
             name?: string | null;
+            visibility?: null | components["schemas"]["Visibility"];
         };
         PatchProjectRequest: {
             description?: string | null;
@@ -1731,9 +1890,11 @@ export interface components {
         };
         ProjectDetailResponse: {
             assets: components["schemas"]["ProjectAssetResponse"][];
-            /** @description The user's collections containing the project, by name (Favourites is `is_favourite`). */
+            /** @description The collections containing the project that the caller can see, by name (their Favourites is `is_favourite`). */
             collections: components["schemas"]["ProjectCollectionResponse"][];
             created_at: string;
+            /** @description Username of the user who created the project through the API; null for projects found on disk and older ones. */
+            created_by?: string | null;
             description: string;
             folder_path: string;
             id: string;
@@ -1757,8 +1918,10 @@ export interface components {
         ProjectListItem: components["schemas"]["ProjectRow"] & {
             /** Format: int64 */
             asset_count: number;
-            /** @description The user's collections containing the project (Favourites is reported as `is_favourite`). */
+            /** @description The collections containing the project that the caller can see (their Favourites is `is_favourite`). */
             collections: components["schemas"]["ProjectCollectionResponse"][];
+            /** @description Username of the user who created the project through the API; null for projects found on disk and older ones. */
+            created_by?: string | null;
             /** Format: int64 */
             image_count: number;
             is_favourite: boolean;
@@ -1842,6 +2005,15 @@ export interface components {
             /** @description The restored project. */
             project_id: string;
         };
+        RevokeSessionsResponse: {
+            /**
+             * Format: int64
+             * @description Sessions removed.
+             */
+            revoked: number;
+        };
+        /** @enum {string} */
+        Role: "admin" | "member" | "viewer";
         SharedFileCopy: {
             asset_id: string;
             /** @description Relative to the project folder. */
@@ -2036,6 +2208,8 @@ export interface components {
             updated_at: string;
         };
         TrashItem: {
+            /** @description Username of the user who moved it to the trash; null when unknown (older items). */
+            deleted_by?: string | null;
             /** @description When it will be deleted for good (RFC 3339). */
             expires_at: string;
             /** Format: int64 */
@@ -2053,6 +2227,10 @@ export interface components {
         UpdateCollectionSourceRequest: {
             keep_in_sync: boolean;
         };
+        UpdateUserRequest: {
+            disabled?: boolean | null;
+            role?: null | components["schemas"]["Role"];
+        };
         UpdatedFiles: {
             /** Format: int64 */
             added: number;
@@ -2061,6 +2239,33 @@ export interface components {
             /** Format: int64 */
             unchanged: number;
         };
+        UserResponse: {
+            email?: string | null;
+            id: string;
+            /** @description The user must change their password before using anything else. */
+            must_change_password: boolean;
+            role: components["schemas"]["Role"];
+            username: string;
+        };
+        UserSummaryResponse: {
+            /**
+             * Format: int64
+             * @description Sessions that haven't expired.
+             */
+            active_sessions: number;
+            created_at: string;
+            /** @description A disabled user can't sign in, and their sessions are gone. */
+            disabled: boolean;
+            email?: string | null;
+            id: string;
+            /** @description The last time one of them was used. */
+            last_seen_at?: string | null;
+            must_change_password: boolean;
+            role: components["schemas"]["Role"];
+            username: string;
+        };
+        /** @enum {string} */
+        Visibility: "shared" | "private";
         /** @description State of the filesystem watcher that triggers syncs automatically. */
         WatcherStatus: {
             /** @description Currently receiving filesystem events. */
@@ -2109,6 +2314,135 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Password changed; the user's other sessions are signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The current password is wrong, or the new one is too short or the same */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in: the session cookie is set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Wrong username or password, or the account is disabled */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Too many failed attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out (also when there was no session) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     create_bundle: {
         parameters: {
             query?: never;
@@ -2280,7 +2614,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every collection, sorted by name */
+            /** @description Your collections and the shared ones of other users (admins: every collection, but only their own Favourites), Favourites first then by name */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2331,7 +2665,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description A collection with that name already exists */
+            /** @description You already have a collection with that name */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2388,7 +2722,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Collection not found */
+            /** @description Collection not found, or someone else's private one */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2426,6 +2760,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Only the owner or an admin can delete a collection */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
             };
             /** @description Collection not found */
             404: {
@@ -2490,6 +2833,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Only the owner or an admin can change a collection */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection not found */
             404: {
                 headers: {
@@ -2499,7 +2851,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Name taken, or renaming Favourites */
+            /** @description Name taken, or renaming Favourites or making them shared */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2542,6 +2894,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Only the owner or an admin can change a collection's projects */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection or project not found */
             404: {
                 headers: {
@@ -2583,6 +2944,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Only the owner or an admin can change a collection's projects */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Collection or project not found */
             404: {
                 headers: {
@@ -2623,7 +2993,16 @@ export interface operations {
                     "application/json": components["schemas"]["CollectionSourceResponse"];
                 };
             };
-            /** @description Not imported from a site */
+            /** @description Only the collection's owner or an admin can use its source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or not imported from a site */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2667,7 +3046,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Not imported from a site */
+            /** @description Only the collection's owner or an admin can use its source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or not imported from a site */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2698,8 +3086,26 @@ export interface operations {
                     "application/json": components["schemas"]["StartSyncResponse"];
                 };
             };
-            /** @description Not imported from a site */
+            /** @description Only the collection's owner or an admin can use its source */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or not imported from a site */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Another user's sync of this collection is running (code sync_running) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2800,7 +3206,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The others' tags, collections, favourite, and (where missing) description, source and cover were merged into the kept project, then the others were removed */
+            /** @description The others' tags, collections (every user's, Favourites included), and (where missing) description, source and cover were merged into the kept project, then the others were removed */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2811,6 +3217,15 @@ export interface operations {
             };
             /** @description Nothing to remove, too many, or the kept project is also in the list */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Removing for good (the trash is off, or `keep_files`) needs the admin role */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3115,7 +3530,7 @@ export interface operations {
                     "application/json": components["schemas"]["CollectionJob"];
                 };
             };
-            /** @description Unknown job (or finished more than an hour ago) */
+            /** @description Unknown job, finished more than an hour ago, or started by another user (admins see every job) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3231,7 +3646,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportJobResponse"];
                 };
             };
-            /** @description Unknown job (or finished more than an hour ago) */
+            /** @description Unknown job, finished more than an hour ago, or started by another user (admins see every job) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3261,7 +3676,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unknown job */
+            /** @description Unknown job, or started by another user (admins can discard every job) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3680,7 +4095,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every tag, collection and project's metadata as a JSON file */
+            /** @description Every tag, collection (with its owner's username and visibility) and project's metadata as a JSON file. Users and passwords are never included. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3873,7 +4288,16 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
-            /** @description Collection not found */
+            /** @description Everything but favourite and unfavourite needs the member role; `delete` with the trash off, and `remove_keep_files`, need the admin role; changing a collection needs its owner or an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Collection not found, or someone else's private one */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4041,6 +4465,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Deleting for good (the trash is off) or `files=keep` needs the admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
             /** @description Project not found */
             404: {
                 headers: {
@@ -4134,6 +4567,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteAssetResponse"];
+                };
+            };
+            /** @description Deleting for good (the trash is off) needs the admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
             /** @description Asset not found in the specified project */
@@ -5145,7 +5587,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Restored with its tags, collections and description. If its folder name was taken, it comes back as `<name>-restored`. */
+            /** @description Restored with its tags, collections (each back in its owner's collection, private ones included) and description. If its folder name was taken, it comes back as `<name>-restored`. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5409,6 +5851,181 @@ export interface operations {
             };
             /** @description Failed writing the chunk */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    list_users: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every user, admins first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListUsersResponse"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    create_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Created with a random temporary password, returned only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateUserResponse"];
+                };
+            };
+            /** @description Invalid username (code invalid_username) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The username is taken (code username_taken) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    update_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated. Disabling a user signs them out everywhere. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSummaryResponse"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description No such user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The change would leave no active admin (code last_admin), or an admin is disabling or demoting themselves (code cannot_change_self) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user is signed out everywhere (for yourself: everywhere but here) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeSessionsResponse"];
+                };
+            };
+            /** @description Admins only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description No such user */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

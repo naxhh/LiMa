@@ -1,7 +1,8 @@
 import * as React from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, Star } from "lucide-react";
+import { Lock, Plus, Star } from "lucide-react";
 
+import { useAuthUser, useCan } from "@/lib/auth";
 import { useCollections } from "@/lib/collections";
 import { timeAgo } from "@/lib/format";
 import { apiErrorMessage } from "@/lib/tags";
@@ -13,6 +14,8 @@ import { CollectionFormDialog } from "@/components/collection-form-dialog";
 export function CollectionsPage() {
   const collectionsQ = useCollections();
   const navigate = useNavigate();
+  const canEdit = useCan()("edit");
+  const me = useAuthUser();
   const [creating, setCreating] = React.useState(false);
   const collections = collectionsQ.data ?? [];
 
@@ -36,10 +39,12 @@ export function CollectionsPage() {
             <p className="mt-2 text-sm text-muted-foreground">
               Group projects however you like: a gift list, printer upgrades, things to print next.
             </p>
-            <Button className="mt-5" onClick={() => setCreating(true)}>
-              <Plus strokeWidth={2.4} />
-              Create your first collection
-            </Button>
+            {canEdit ? (
+              <Button className="mt-5" onClick={() => setCreating(true)}>
+                <Plus strokeWidth={2.4} />
+                Create your first collection
+              </Button>
+            ) : null}
           </div>
         ) : null}
 
@@ -64,13 +69,16 @@ export function CollectionsPage() {
                     <h2 className="font-display line-clamp-2 flex items-center gap-1.5 text-[17px] leading-tight font-semibold tracking-tight">
                       {c.is_favourites ? <Star className="size-4 shrink-0 fill-warn text-warn" aria-hidden /> : null}
                       {c.name}
+                      {c.visibility === "private" && !c.is_favourites ? <Lock className="size-3.5 shrink-0 text-dim" aria-label="Private" /> : null}
                     </h2>
                     {c.description || c.is_favourites ? (
                       <p className="line-clamp-2 text-sm text-muted-foreground">
                         {c.description || "Projects you starred"}
                       </p>
                     ) : null}
-                    <span className="mt-auto pt-2 font-mono text-[11px] text-dim">updated {timeAgo(c.updated_at)}</span>
+                    <span className="mt-auto pt-2 font-mono text-[11px] text-dim">
+                      {c.owner_id === me.id ? "" : `by ${c.owner} · `}updated {timeAgo(c.updated_at)}
+                    </span>
                   </div>
                 </Link>
               ))}

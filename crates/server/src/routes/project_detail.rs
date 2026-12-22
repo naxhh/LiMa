@@ -3,6 +3,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use lima_db::queries::projects_detail::{ProjectTagRow, ProjectAssetRow, GetProjectError};
 
+use crate::auth::CurrentUser;
 use crate::state::AppState;
 use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 
@@ -20,10 +21,12 @@ pub struct ProjectDetailResponse {
     pub source_url: Option<String>,
     pub source_author: Option<String>,
     pub source_license: Option<String>,
+    /// Username of the user who created the project through the API; null for projects found on disk and older ones.
+    pub created_by: Option<String>,
 
     pub assets : Vec<ProjectAssetResponse>,
     pub tags : Vec<ProjectTagResponse>,
-    /// The user's collections containing the project, by name (Favourites is `is_favourite`).
+    /// The collections containing the project that the caller can see, by name (their Favourites is `is_favourite`).
     pub collections: Vec<ProjectCollectionResponse>,
     pub is_favourite: bool,
 }
@@ -66,6 +69,7 @@ pub struct ProjectTagResponse {
 )]
 pub async fn project_detail(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(project_id): Path<String>,
 ) -> Result<(StatusCode, Json<ProjectDetailResponse>), ApiErrorResponse> {
 
@@ -118,7 +122,7 @@ pub async fn project_detail(
         }
     };
 
-    let collections = lima_db::queries::collections::collections_for_project(state.db.pool(), &project_id)
+    let collections = lima_db::queries::collections::collections_for_project(state.db.pool(), &project_id, &user.viewer())
         .await
         .map_err(|e| {
             ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "An internal server error occurred")
@@ -127,7 +131,7 @@ pub async fn project_detail(
         .into_iter()
         .map(|c| ProjectCollectionResponse { id: c.id, name: c.name })
         .collect();
-    let is_favourite = lima_db::queries::collections::is_favourite(state.db.pool(), &project_id).await.map_err(|e| {
+    let is_favourite = lima_db::queries::collections::is_favourite(state.db.pool(), &project_id, &user.id).await.map_err(|e| {
         ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "An internal server error occurred")
             .with_cause(&e.to_string())
     })?;
@@ -146,6 +150,7 @@ pub async fn project_detail(
             source_url: project.source_url,
             source_author: project.source_author,
             source_license: project.source_license,
+            created_by: project.created_by,
             assets: map_assets(project_assets),
             tags: map_tags(project_tags),
             collections,

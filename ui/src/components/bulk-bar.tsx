@@ -1,6 +1,7 @@
 import * as React from "react";
 import { CheckCheck, Download, EyeOff, Layers, Star, Tag as TagIcon, Trash2, X } from "lucide-react";
 
+import { useCan } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -19,6 +20,7 @@ const plural = (n: number) => `${n} project${n === 1 ? "" : "s"}`;
  * loaded or not (defaults to the loaded cards).
  */
 export function BulkBar({ selection, total, onSelectAll }: { selection: Selection; total: number | null; onSelectAll?: () => void }) {
+  const canEdit = useCan()("edit");
   const [dialog, setDialog] = React.useState<"tags" | "collections" | "delete" | null>(null);
   const bulk = useBulkAction(selection.exit);
   const n = selection.ids.length;
@@ -51,14 +53,18 @@ export function BulkBar({ selection, total, onSelectAll }: { selection: Selectio
           <span className="hidden sm:inline">{n > 0 && n === total ? "None" : `All${total ? ` ${total}` : ""}`}</span>
         </Button>
         <div className="mx-1 hidden h-6 w-px bg-border sm:block" />
-        <Button variant="ghost" size="sm" className={action} disabled={!n} aria-label="Tags" onClick={() => setDialog("tags")}>
-          <TagIcon />
-          <span className="hidden sm:inline">Tags</span>
-        </Button>
-        <Button variant="ghost" size="sm" className={action} disabled={!n} aria-label="Collection" onClick={() => setDialog("collections")}>
-          <Layers />
-          <span className="hidden sm:inline">Collection</span>
-        </Button>
+        {canEdit ? (
+          <>
+            <Button variant="ghost" size="sm" className={action} disabled={!n} aria-label="Tags" onClick={() => setDialog("tags")}>
+              <TagIcon />
+              <span className="hidden sm:inline">Tags</span>
+            </Button>
+            <Button variant="ghost" size="sm" className={action} disabled={!n} aria-label="Collection" onClick={() => setDialog("collections")}>
+              <Layers />
+              <span className="hidden sm:inline">Collection</span>
+            </Button>
+          </>
+        ) : null}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" className={action} disabled={!n} aria-label="Favourite">
@@ -75,10 +81,12 @@ export function BulkBar({ selection, total, onSelectAll }: { selection: Selectio
           <Download />
           <span className="hidden sm:inline">Download</span>
         </Button>
-        <Button variant="ghost" size="sm" className={`${action} text-destructive hover:text-destructive`} disabled={!n} aria-label="Delete" onClick={() => setDialog("delete")}>
-          <Trash2 />
-          <span className="hidden sm:inline">Delete</span>
-        </Button>
+        {canEdit ? (
+          <Button variant="ghost" size="sm" className={`${action} text-destructive hover:text-destructive`} disabled={!n} aria-label="Delete" onClick={() => setDialog("delete")}>
+            <Trash2 />
+            <span className="hidden sm:inline">Delete</span>
+          </Button>
+        ) : null}
         <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Done selecting" title="Done (Esc)" onClick={selection.exit}>
           <X />
         </Button>
@@ -146,7 +154,7 @@ export function BulkTagsDialog({ open, count, onClose, onRun }: BulkDialogProps)
 export function BulkCollectionsDialog({ open, count, onClose, onRun }: BulkDialogProps) {
   const all = useCollections().data ?? [];
   const favourites = all.find((c) => c.is_favourites);
-  const collections = all.filter((c) => !c.is_favourites);
+  const collections = all.filter((c) => !c.is_favourites && c.can_edit);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
@@ -192,7 +200,11 @@ export function BulkCollectionsDialog({ open, count, onClose, onRun }: BulkDialo
 }
 
 export function BulkDeleteDialog({ open, count, onClose, onRun }: BulkDialogProps) {
+  const isAdmin = useCan()("admin");
   const days = useTrash().data?.retention_days ?? 0;
+  // Members can only move things to the trash; anything final is for admins.
+  const canRemove = isAdmin;
+  const canDelete = isAdmin || days > 0;
   const choice = "group rounded-xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -202,13 +214,16 @@ export function BulkDeleteDialog({ open, count, onClose, onRun }: BulkDialogProp
           <DialogDescription>Choose what happens to their folders.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-2.5">
-          <button type="button" className={`${choice} hover:border-line-strong hover:bg-secondary/60`} onClick={() => onRun({ action: "remove_keep_files" })}>
-            <div className="flex items-center gap-2 font-medium">
-              <EyeOff className="size-4 text-muted-foreground" />
-              Remove from LiMa
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">Files stay on disk and sync stops picking the folders up. Tags, collections and descriptions are dropped.</p>
-          </button>
+          {canRemove ? (
+            <button type="button" className={`${choice} hover:border-line-strong hover:bg-secondary/60`} onClick={() => onRun({ action: "remove_keep_files" })}>
+              <div className="flex items-center gap-2 font-medium">
+                <EyeOff className="size-4 text-muted-foreground" />
+                Remove from LiMa
+              </div>
+              <p className="mt-1 text-sm text-muted-foreground">Files stay on disk and sync stops picking the folders up. Tags, collections and descriptions are dropped.</p>
+            </button>
+          ) : null}
+          {canDelete ? (
           <button type="button" className={`${choice} border-destructive/40 hover:bg-destructive/10`} onClick={() => onRun({ action: "delete" })}>
             <div className="flex items-center gap-2 font-medium text-destructive">
               <Trash2 className="size-4" />
@@ -220,6 +235,7 @@ export function BulkDeleteDialog({ open, count, onClose, onRun }: BulkDialogProp
                 : "The folders are deleted from disk. This can’t be undone."}
             </p>
           </button>
+          ) : null}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

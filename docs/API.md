@@ -2,7 +2,7 @@
 
 Base URL: `/api`  
 All endpoints use JSON unless stated otherwise.  
-No authentication required.
+Every route needs a session cookie, except the ones under `/api/auth` that say otherwise and `GET /health`. See [Authentication](#authentication).
 
 ---
 ## Conventions
@@ -38,13 +38,68 @@ Paginated response envelope:
 
 ### Authentication
 
-Nothing. We may add API tokens in the future from a hard-coded list.
+Auth is always on. Sign in with `POST /auth/login` and send the `lima_session` cookie it sets
+(HttpOnly, `SameSite=Lax`, `Secure` when `X-Forwarded-Proto` is `https`) on every request. Sessions
+are stored server-side and last 30 days after their last use.
+
+- No session: `401` with code `unauthenticated` (plain `401` for `/media/*`).
+- Password change pending: `403` with code `password_change_required` on everything except
+  `/auth/me`, `/auth/logout` and `/auth/change-password`.
+- Requests other than GET, HEAD and OPTIONS must come from this site: an `Origin` header has to
+  match the `Host` (or `X-Forwarded-Host`), else `403` `origin_mismatch`. Without `Origin`
+  they are accepted only when they carry no session cookie. Scripts that use the cookie must
+  send `Origin: <the server's own origin>`.
+- `/media/*` needs a session. `/docs` and `/openapi.json` need an admin session. The web UI
+  shell and its assets need none.
+
+The first `admin` password is printed in the server log on first start (or taken from
+`LIMA_ADMIN_PASSWORD`); `lima-server reset-password <username>` sets a new one.
+
+### Roles
+
+Users have one role: `viewer` < `member` < `admin`. The role is read from the database on every
+request. A request that needs a higher role gets `403` with code `insufficient_role`.
+
+| Role needed | Routes |
+|-------------|--------|
+| any signed-in user | `GET /health`, `/auth/*`, `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`. `POST /projects/bulk` with `favourite` or `unfavourite` |
+| member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `/integrations/bambu/*` (they only set or clear the caller's own browser cookie), `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
+| admin | `/users*`, `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/docs`, `/openapi.json` |
+
+A delete that can't be undone needs an admin even on a member route: `DELETE /projects/{id}`
+and `DELETE /projects/{id}/assets/{asset_id}` when the trash is off (`LIMA_TRASH_DAYS=0`),
+`DELETE /projects/{id}?files=keep`, `POST /duplicates/resolve` with `remove: "keep_files"` (or
+with the trash off), and the bulk actions `delete` (trash off) and `remove_keep_files`.
+
+Background jobs (`/imports/{job_id}`, `/imports/collections/{job_id}`) belong to the user who
+started them. Anyone else, admins excepted, gets `404 job_not_found`. A scheduled sync belongs to
+the owner of its collection.
+
+### Auth
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/auth/login` | `{ username, password }`: sets the session cookie, returns the user. Usernames are case-insensitive. `401` `invalid_credentials`; `429` `too_many_attempts` (with `Retry-After`) after 5 failures from the same username and address |
+| POST | `/auth/logout` | Ends the session and clears the cookie (`204`) |
+| GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password }`, or `401` |
+| POST | `/auth/change-password` | `{ current_password, new_password }` (10+ characters): clears `must_change_password` and signs out the user's other sessions (`204`) |
+
+### Users
+
+Admins only (see [Roles](#roles)). Users are never deleted, only disabled.
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/users` | `{ items: [{ id, username, email, role, disabled, must_change_password, created_at, active_sessions, last_seen_at }] }`, admins first |
+| POST | `/users` | `{ username, role }`. Usernames are 3 to 32 characters from `a-z 0-9 . _ -` (capitals are lowercased), case-insensitive unique (`400` `invalid_username`, `409` `username_taken`). Answers `201` with `{ user, temporary_password }`: a random password that is **only in this response**, and `must_change_password` is true until the user picks their own |
+| PATCH | `/users/{user_id}` | `{ role?, disabled? }`. Disabling signs the user out everywhere. `409` `last_admin` if no active admin would be left; `409` `cannot_change_self` when an admin disables or demotes themselves |
+| POST | `/users/{user_id}/revoke-sessions` | Signs the user out everywhere: `{ revoked }`. For your own user it keeps the session making the request |
 
 ---
 
 ## API Endpoints
 
-The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at `/docs` (Swagger UI), both outside `/api`. This file is a summary.
+The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at `/docs` (Swagger UI), both outside `/api` and for admins. This file is a summary.
 
 ### Health
 
@@ -59,6 +114,11 @@ The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at
 | GET | `/stats` | Library totals (projects, files, bytes) |
 
 ### Projects
+
+Project list items and details carry a read-only `created_by`: the username of the user who created
+the project through the API (create, URL import, collection import; a synced collection acts as the
+user who started the run, else the collection's owner). It is `null` for projects found by the scanner
+and for projects that existed before it was recorded.
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -97,13 +157,28 @@ The authoritative OpenAPI spec is served at `GET /openapi.json` and browsable at
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/collections` | List collections (Favourites first) with project count and up to 4 cover images. Favourites is built in: it always exists and can't be renamed or deleted |
-| POST | `/collections` | Create collection (`name`, optional `description`; names unique ignoring case) |
+| GET | `/collections` | The caller's collections and other users' shared ones (admins: every collection), Favourites first, with project count and up to 4 cover images |
+| POST | `/collections` | Create collection owned by the caller (`name`, optional `description`, optional `visibility`: `shared` (default) or `private`; names unique ignoring case per owner) |
 | GET | `/collections/{collection_id}` | Collection with its projects. `sort` = `added` (default, when added to the collection) or any project sort, plus `order` |
-| PATCH | `/collections/{collection_id}` | Update name and/or description |
+| PATCH | `/collections/{collection_id}` | Update name, description and/or `visibility` |
 | DELETE | `/collections/{collection_id}` | Delete collection (projects are kept) |
 | POST | `/collections/{collection_id}/projects` | Add project (`{project_id}`; adding twice is a no-op) |
 | DELETE | `/collections/{collection_id}/projects/{project_id}` | Remove project from collection |
+
+A collection has an `owner_id` and `owner` (username), a `visibility` (`shared` or `private`) and
+`can_edit` (whether the caller is the owner or an admin). Collection names are unique per owner.
+
+- **Visibility.** A user sees their own collections and other users' `shared` ones. Another user's
+  private collection answers `404 collection_not_found` and never appears in the list, project
+  `collections`, search (`in:` / `collection:` filters) or counts. Admins see every collection,
+  with its owner, but not other users' Favourites.
+- **Edit rights.** Only the owner and admins can rename, delete, change the visibility or
+  projects of a collection (including `add_to_collection` / `remove_from_collection` in bulk) and use its
+  `/source` routes: other users get `403 collection_forbidden`. Viewers can't create collections.
+- **Favourites.** Every user has their own built-in Favourites collection (`is_favourites`),
+  always private. It can't be renamed, deleted or made shared. `is_favourite` on a project, the
+  favourite routes, `is:fav` and `in:favourites` always mean the caller's own.
+- **Imports.** A collection created by an import is owned by the user who started it, and shared.
 
 ### Bundles
 
@@ -164,8 +239,8 @@ Deleted projects move to `<library>/.lima-trash/<id>/` with their metadata kept,
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/trash` | Trashed projects (newest first) and the retention in days |
-| POST | `/trash/{trash_id}/restore` | Move the folder back, re-index it and reapply tags, collections, description and cover. A taken folder name comes back as `<name>-restored` |
+| GET | `/trash` | Trashed projects (newest first) and the retention in days. Each item has a read-only `deleted_by`, the username of the user who trashed it (`null` for older items and for files replaced by an update) |
+| POST | `/trash/{trash_id}/restore` | Move the folder back, re-index it and reapply tags, collections, description, cover and `created_by`. Each collection membership goes back to its own owner's collection (private ones included); one the snapshot has no owner for goes to the user restoring. A taken folder name comes back as `<name>-restored` |
 | DELETE | `/trash/{trash_id}` | Delete one item for good |
 | DELETE | `/trash` | Empty the trash |
 
@@ -187,9 +262,9 @@ with `collection_removed: true`.
 | POST | `/imports/collections/preview` | `{url}`: the collection and its models |
 | POST | `/imports/collections` | `{url, model_ids, keep_in_sync, name?}`: create the collection and start importing |
 | GET | `/imports/collections/{job_id}` | Progress of an import or sync |
-| GET | `/collections/{collection_id}/source` | Where it came from and its sync state |
-| PATCH | `/collections/{collection_id}/source` | `{keep_in_sync}` |
-| POST | `/collections/{collection_id}/source/sync` | Sync now |
+| GET | `/collections/{collection_id}/source` | Where it came from and its sync state (owner or admin) |
+| PATCH | `/collections/{collection_id}/source` | `{keep_in_sync}` (owner or admin) |
+| POST | `/collections/{collection_id}/source/sync` | Sync now (owner or admin) |
 | GET | `/collection-syncs` | Imported collections, the next to sync first, with when they're due |
 | GET | `/collection-syncs/runs/{run_id}` | One collection import or sync (kept after the collection is deleted) |
 | GET | `/sync/history` | Library and collection runs together, newest first |
@@ -204,19 +279,23 @@ deduplicated on disk.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/duplicates` | Project groups (suggested keeper first) and shared files, biggest first, with reclaimable bytes |
-| POST | `/duplicates/resolve` | `{keep_id, remove_ids, remove: "trash" \| "keep_files"}`: merge the others' tags, collections and favourite into the kept project (and description, source and cover where it has none), then trash them or remove them from LiMa |
+| POST | `/duplicates/resolve` | `{keep_id, remove_ids, remove: "trash" \| "keep_files"}`: merge the others' tags, collections (every user's) and favourites into the kept project (and description, source and cover where it has none), then trash them or remove them from LiMa |
 | POST | `/duplicates/dismiss` | `{key}`: hide a group as "not duplicates" until it changes |
 | DELETE | `/duplicates/dismissed` | Show every hidden group again |
 
 ### Metadata backup
 
-Backups are JSON (`format: "lima-metadata"`, `version: 1`) keyed by project folder, with file
+Backups are JSON (`format: "lima-metadata"`, `version: 2`) keyed by project folder, with file
 hashes so renamed folders can be matched. Restores replace names, descriptions, covers and
-sources, and add tags, collections and favourites (nothing is removed). Ignored folders in the
+sources, and add tags, collections and favourites (nothing is removed). Collections, their
+memberships and their sources carry the owner's `owner` (a username) and collections a
+`visibility`; Favourites are listed per owner. Users and passwords are never in a backup. On
+restore, a collection whose owner this server doesn't have goes to the admin doing the restore,
+and so does every collection of a version 1 backup (shared). Version 1 files still restore. Ignored folders in the
 backup are ignored again, and dropped from the index if a sync had brought them back.
 Imported collections come back with their sync settings and what sync knew about each model,
 and duplicate groups marked "not duplicates" stay hidden (both are stored by folder, so they
-survive a rebuilt database).
+survive a rebuilt database). `created_by` and `deleted_by` are not part of backups.
 
 | Method | Path | Purpose |
 |--------|------|---------|

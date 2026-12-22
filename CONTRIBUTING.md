@@ -77,16 +77,23 @@ pnpm build
 
 ## API types and OpenAPI
 
-The UI's API types are generated from the running server:
+The UI's API types are generated from the running server. The document needs a session, so
+sign in with curl as an admin, save it, and point the generator at the file:
 
 ```bash
+curl -c /tmp/lima.jar -H 'Origin: http://localhost:6767' -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"..."}' http://localhost:6767/api/auth/login
+curl -b /tmp/lima.jar -o /tmp/lima-openapi.json http://localhost:6767/openapi.json
 cd ui
-pnpm exec openapi-typescript http://localhost:6767/api/openapi.json -o src/gen/openapi.ts
-# or
-pnpm gen:api
+pnpm gen:api   # reads /tmp/lima-openapi.json, or $OPENAPI_JSON
 ```
 
-The OpenAPI document is also served at `/openapi.json` and browsable at `/docs`.
+A new data folder prints the admin password in the log (or set `LIMA_ADMIN_PASSWORD` for local
+runs); it must be changed before the API answers, so sign in once in the UI first.
+
+The OpenAPI document is also served at `/openapi.json` and browsable at `/docs` (signed in as an admin).
+
+Every API route needs a role. Add a new route to one of the three groups in `crates/server/src/app.rs` (anyone signed in, members, admins) and to the table in `crates/server/src/tests/roles.rs`; the test fails for a route that is missing there.
 
 ## Database
 
@@ -117,7 +124,7 @@ The compose file mounts `./data/library` and `./data/state`.
 
 | Path | What lives there |
 |------|------------------|
-| `crates/server` | Axum HTTP API, routes, auth-free endpoints, static media. |
+| `crates/server` | Axum HTTP API, routes, sessions and sign-in, static media. |
 | `crates/db` | SQL queries and database models. |
 | `crates/indexer` | Filesystem sync, hashing, thumbnails and preview meshes. |
 | `crates/domain` | Shared models and configuration. |

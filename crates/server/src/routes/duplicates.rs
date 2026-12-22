@@ -6,6 +6,7 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::auth::{CurrentUser, Role};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::project::{ProjectListItem, with_summaries};
 use crate::state::AppState;
@@ -141,7 +142,7 @@ fn curation(p: &ProjectListItem) -> usize {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<DuplicatesResponse>, ApiErrorResponse> {
+pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -> Result<Json<DuplicatesResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
     let report = lima_db::queries::duplicates::find(pool).await.map_err(db_error)?;
 
@@ -168,7 +169,7 @@ pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<Dupli
     let sources: HashMap<String, Option<String>> = rows.iter().map(|(p, s)| (p.id.clone(), s.clone())).collect();
     let names: HashMap<String, String> = rows.iter().map(|(p, _)| (p.id.clone(), p.name.clone())).collect();
     let mut items: HashMap<String, ProjectListItem> =
-        with_summaries(&state, rows.into_iter().map(|(p, _)| p).collect()).await?.into_iter().map(|i| (i.project.id.clone(), i)).collect();
+        with_summaries(&state, &user.viewer(), rows.into_iter().map(|(p, _)| p).collect()).await?.into_iter().map(|i| (i.project.id.clone(), i)).collect();
 
     let mut project_groups: Vec<DuplicateProjectGroup> = report
         .project_groups
@@ -219,13 +220,18 @@ pub async fn list_duplicates(State(state): State<AppState>) -> Result<Json<Dupli
     tag = "Duplicates",
     request_body = ResolveDuplicatesRequest,
     responses(
-        (status = 200, description = "The others' tags, collections, favourite, and (where missing) description, source and cover were merged into the kept project, then the others were removed", body = ResolveDuplicatesResponse),
+        (status = 200, description = "The others' tags, collections (every user's, Favourites included), and (where missing) description, source and cover were merged into the kept project, then the others were removed", body = ResolveDuplicatesResponse),
         (status = 400, description = "Nothing to remove, too many, or the kept project is also in the list", body = ApiErrorBody),
+        (status = 403, description = "Removing for good (the trash is off, or `keep_files`) needs the admin role", body = ApiErrorBody),
         (status = 404, description = "The project to keep doesn't exist", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn resolve_duplicates(State(state): State<AppState>, Json(req): Json<ResolveDuplicatesRequest>) -> Result<Json<ResolveDuplicatesResponse>, ApiErrorResponse> {
+pub async fn resolve_duplicates(State(state): State<AppState>, user: CurrentUser, Json(req): Json<ResolveDuplicatesRequest>) -> Result<Json<ResolveDuplicatesResponse>, ApiErrorResponse> {
+    // Only a move to the trash can be undone; anything else is for admins.
+    if req.remove == RemoveMode::KeepFiles || state.trash_days == 0 {
+        user.require(Role::Admin)?;
+    }
     let mut remove = req.remove_ids;
     remove.sort();
     remove.dedup();
@@ -251,7 +257,7 @@ pub async fn resolve_duplicates(State(state): State<AppState>, Json(req): Json<R
         .await
         .map_err(db_error)?
         .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "The project to keep doesn't exist"))?;
-    let out = crate::routes::project_bulk::delete_many(&state, &remove, req.remove == RemoveMode::KeepFiles).await;
+    let out = crate::routes::project_bulk::delete_many(&state, &remove, req.remove == RemoveMode::KeepFiles, &user.id).await;
     Ok(Json(ResolveDuplicatesResponse {
         merged: MergedMetadata { tags: merged.tags, collections: merged.collections, description: merged.description, source: merged.source, cover: merged.cover },
         updated,

@@ -13,6 +13,8 @@ pub struct ProjectDetailRow {
     pub source_url: Option<String>,
     pub source_author: Option<String>,
     pub source_license: Option<String>,
+    /// Username of the user who created the project through the API.
+    pub created_by: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -70,7 +72,8 @@ pub async fn get_project(
             last_scanned_at,
             source_url,
             source_author,
-            source_license
+            source_license,
+            (SELECT username FROM users WHERE users.id = projects.created_by) AS created_by
         FROM projects
         WHERE id = ?1
         "#,

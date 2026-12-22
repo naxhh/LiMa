@@ -494,7 +494,8 @@ mod tests {
         assert_eq!(report.shared_files[0].entries.len(), 3);
 
         crate::queries::bulk::add_tags(pool, std::slice::from_ref(&copy), &["boat".into()], "t").await.unwrap();
-        let fav = crate::queries::collections::ensure_favourites(pool, "t").await.unwrap();
+        let me: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'").fetch_one(pool).await.unwrap();
+        let fav = crate::queries::collections::ensure_favourites(pool, &me, "t").await.unwrap();
         crate::queries::collections::add_project(pool, &fav, &copy, "t").await.unwrap();
 
         let merged = merge_into(pool, &keep, std::slice::from_ref(&copy), "t2").await.unwrap().unwrap();
@@ -504,7 +505,7 @@ mod tests {
         assert_eq!(description, "A tiny boat");
         assert_eq!(cover.as_deref(), Some(my_photo.as_str()), "the kept project's own copy of the cover");
         assert_eq!(source.as_deref(), Some("https://example.com/b"));
-        assert!(crate::queries::collections::is_favourite(pool, &keep).await.unwrap());
+        assert!(crate::queries::collections::is_favourite(pool, &keep, &me).await.unwrap());
         assert_eq!(merge_into(pool, &keep, std::slice::from_ref(&copy), "t3").await.unwrap().unwrap(), Merged::default(), "nothing new the second time");
         assert_eq!(merge_into(pool, "missing", std::slice::from_ref(&copy), "t").await.unwrap(), None);
 

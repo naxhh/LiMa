@@ -5,6 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use sqlx::{FromRow, Pool, Sqlite};
 
+use crate::queries::collections::{FAVOURITES_KEY, Viewer, visible_sql};
+
 #[derive(Debug, Default, Clone)]
 pub struct ProjectSummary {
     pub asset_count: i64,
@@ -19,6 +21,8 @@ pub struct ProjectSummary {
     pub is_favourite: bool,
     /// A model to show as the picture when the project has no image (3MF first, then STL, OBJ).
     pub preview_model_id: Option<String>,
+    /// Username of the user who created the project through the API (`None`: found on disk, or older).
+    pub created_by: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,6 +66,7 @@ struct TagLinkRow {
 pub async fn project_summaries(
     pool: &Pool<Sqlite>,
     project_ids: &[String],
+    viewer: &Viewer,
 ) -> Result<HashMap<String, ProjectSummary>, sqlx::Error> {
     let mut out: HashMap<String, ProjectSummary> =
         project_ids.iter().map(|id| (id.clone(), ProjectSummary::default())).collect();
@@ -151,6 +156,22 @@ pub async fn project_summaries(
         }
     }
 
+    let creators = sqlx::query_as::<_, (String, String)>(
+        r#"
+        SELECT p.id, u.username
+        FROM projects p JOIN users u ON u.id = p.created_by
+        WHERE p.id IN (SELECT value FROM json_each(?1))
+        "#,
+    )
+    .bind(&ids_json)
+    .fetch_all(pool)
+    .await?;
+    for (id, username) in creators {
+        if let Some(s) = out.get_mut(&id) {
+            s.created_by = Some(username);
+        }
+    }
+
     #[derive(FromRow)]
     struct MembershipRow {
         project_id: String,
@@ -158,22 +179,25 @@ pub async fn project_summaries(
         name: String,
         system_key: Option<String>,
     }
-    let memberships = sqlx::query_as::<_, MembershipRow>(
+    let memberships = sqlx::query_as::<_, MembershipRow>(&format!(
         r#"
         SELECT cp.project_id, c.id, c.name, c.system_key
         FROM collection_projects cp
         JOIN collections c ON c.id = cp.collection_id
-        WHERE cp.project_id IN (SELECT value FROM json_each(?1))
+        WHERE cp.project_id IN (SELECT value FROM json_each(?1)) AND {}
         ORDER BY c.name COLLATE NOCASE
         "#,
-    )
+        visible_sql("c", "?2", "?3")
+    ))
     .bind(&ids_json)
+    .bind(&viewer.id)
+    .bind(viewer.admin)
     .fetch_all(pool)
     .await?;
     for m in memberships {
         if let Some(s) = out.get_mut(&m.project_id) {
             match m.system_key.as_deref() {
-                Some(crate::queries::collections::FAVOURITES_KEY) => s.is_favourite = true,
+                Some(FAVOURITES_KEY) => s.is_favourite = true,
                 Some(_) => {}
                 None => s.collections.push(SummaryCollection { id: m.id, name: m.name }),
             }
@@ -233,7 +257,8 @@ mod tests {
         crate::queries::tags::set_project_tags(&mut tx, &a, &ids).await.unwrap();
         tx.commit().await.unwrap();
 
-        let s = project_summaries(pool, &[a.clone(), b.clone()]).await.unwrap();
+        let viewer = Viewer::default();
+        let s = project_summaries(pool, &[a.clone(), b.clone()], &viewer).await.unwrap();
         let sa = &s[&a];
         assert_eq!((sa.asset_count, sa.model_count, sa.image_count, sa.total_bytes), (4, 3, 1, 42));
         assert_eq!(sa.model_formats, vec!["3MF", "STL"]);

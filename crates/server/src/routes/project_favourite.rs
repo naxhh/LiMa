@@ -1,8 +1,9 @@
-//! Star / unstar a project: membership of the built-in Favourites collection.
+//! Star / unstar a project: membership of the caller's own Favourites collection.
 
 use axum::{extract::{Path, State}, http::StatusCode};
 use lima_db::queries::collections::{MembershipError, add_project, ensure_favourites, remove_project};
 
+use crate::auth::CurrentUser;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::collections::{db_error, now};
 use crate::state::AppState;
@@ -27,9 +28,9 @@ fn map_err(e: MembershipError) -> ApiErrorResponse {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn add_favourite(State(state): State<AppState>, Path(project_id): Path<String>) -> Result<StatusCode, ApiErrorResponse> {
+pub async fn add_favourite(State(state): State<AppState>, user: CurrentUser, Path(project_id): Path<String>) -> Result<StatusCode, ApiErrorResponse> {
     let pool = state.db.pool();
-    let fav = ensure_favourites(pool, &now()).await.map_err(db_error)?;
+    let fav = ensure_favourites(pool, &user.id, &now()).await.map_err(db_error)?;
     add_project(pool, &fav, &project_id, &now()).await.map_err(map_err)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -47,10 +48,11 @@ pub async fn add_favourite(State(state): State<AppState>, Path(project_id): Path
 )]
 pub async fn remove_favourite(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(project_id): Path<String>,
 ) -> Result<StatusCode, ApiErrorResponse> {
     let pool = state.db.pool();
-    let fav = ensure_favourites(pool, &now()).await.map_err(db_error)?;
+    let fav = ensure_favourites(pool, &user.id, &now()).await.map_err(db_error)?;
     remove_project(pool, &fav, &project_id, &now()).await.map_err(map_err)?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -1,11 +1,12 @@
 import * as React from "react";
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { FolderPlus, Layers, LayoutGrid, Link as LinkIcon, Plus, Search, Settings2, Tag as TagIcon } from "lucide-react";
+import { FolderPlus, Layers, LayoutGrid, Link as LinkIcon, Plus, Search, Settings2, Tag as TagIcon, Wrench } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { useCan } from "@/lib/auth";
 import { CreateActionsContext, useCreateActions, type CreateActions } from "@/lib/create-menu";
 import { useShortcuts, useShortcutsContext } from "@/lib/shortcuts";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { UserMenu } from "@/components/user-menu";
 import { CreateProjectDialog } from "@/components/create-project-dialog";
 import { ImportUrlDialog } from "@/components/import-url-dialog";
 import { CollectionFormDialog } from "@/components/collection-form-dialog";
@@ -29,12 +30,21 @@ type NavItem = {
   isActive?: (pathname: string) => boolean;
 };
 
-const NAV: NavItem[] = [
+const BASE_NAV: NavItem[] = [
   { to: "/", label: "Library", icon: LayoutGrid, end: true },
   { to: "/tags", label: "Tags", icon: TagIcon },
   { to: "/collections", label: "Collections", icon: Layers },
-  { to: "/admin/sync", label: "Admin", icon: Settings2, isActive: (pathname) => pathname.startsWith("/admin") },
 ];
+
+const inAdminArea = (pathname: string) => pathname.startsWith("/admin");
+
+/** Admins get the whole Admin area; members get its trash and duplicates tools; viewers get neither. */
+function useNav(): NavItem[] {
+  const can = useCan();
+  if (can("admin")) return [...BASE_NAV, { to: "/admin/sync", label: "Admin", icon: Settings2, isActive: inAdminArea }];
+  if (can("edit")) return [...BASE_NAV, { to: "/admin/trash", label: "Tools", icon: Wrench, isActive: inAdminArea }];
+  return BASE_NAV;
+}
 
 /** The LiMa mark: a lime slice drawn as a circuit trace. Uses the theme's accent colors. */
 export function LogoMark({ className }: { className?: string }) {
@@ -112,7 +122,10 @@ function NewButton() {
   const actions = useCreateActions();
   const order = createOrder(location.pathname);
   const [open, setOpen] = React.useState(false);
-  useShortcuts({ n: () => setOpen(true) }, { global: true });
+  const canEdit = useCan()("edit");
+  useShortcuts({ n: () => (canEdit ? setOpen(true) : false) }, { global: true });
+  // Viewers can't create anything.
+  if (!canEdit) return null;
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -169,12 +182,13 @@ function ShortcutsButton() {
 
 export function AppHeader() {
   const location = useLocation();
+  const nav = useNav();
   return (
     <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1320px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-8">
         <Logo />
         <nav aria-label="Main" className="hidden gap-1 md:flex">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -198,7 +212,7 @@ export function AppHeader() {
         <div className="ml-auto flex items-center gap-2 md:ml-0">
           <NewButton />
           <ShortcutsButton />
-          <ThemeToggle />
+          <UserMenu />
         </div>
       </div>
     </header>
@@ -208,12 +222,13 @@ export function AppHeader() {
 /** Bottom tab bar on small screens. */
 export function MobileNav() {
   const location = useLocation();
+  const nav = useNav();
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t bg-card/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden"
+      className={cn("fixed inset-x-0 bottom-0 z-30 grid border-t bg-card/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden", nav.length === 3 ? "grid-cols-3" : "grid-cols-4")}
     >
-      {NAV.map((item) => {
+      {nav.map((item) => {
         const Icon = item.icon;
         return (
           <NavLink

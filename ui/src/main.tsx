@@ -7,6 +7,7 @@ import { BrowserRouter } from "react-router-dom";
 
 import './index.css'
 import App from './App.tsx'
+import { AuthGate } from './components/auth-gate'
 
 const queryClient = new QueryClient();
 
@@ -15,7 +16,9 @@ createRoot(document.getElementById('root')!).render(
     <ThemeProvider attribute="data-theme" enableSystem>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          <AuthGate>
+            <App />
+          </AuthGate>
         </BrowserRouter>
       </QueryClientProvider>
     </ThemeProvider>

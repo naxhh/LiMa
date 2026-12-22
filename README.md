@@ -35,6 +35,8 @@ feed of Printables, Thingiverse or MakerWorld.
   drop the ones removed upstream, on a schedule or with the Sync button.
 - **Duplicate detection.** Find projects that contain the same models and merge the one you
   want to keep.
+- **Users and roles.** Every request needs a session. Admins add users and give each the role
+  `viewer`, `member` or `admin`. See [Signing in](#signing-in) and [Users and roles](#users-and-roles).
 - **Trash and backups.** Deleted projects go to a trash folder first. Metadata can be backed up
   and restored from the Sync page.
 - **API first.** A typed HTTP API with Swagger UI at `/docs` and the OpenAPI document at
@@ -132,6 +134,79 @@ All settings are environment variables. The defaults are fine for a first run.
 | `LIMA_TRASH_DAYS` | `30` | Days deleted projects stay in `<library>/.lima-trash/`. `0` makes deletes final. |
 | `LIMA_COLLECTION_SYNC_HOURS` | `12` | Hours between checks of imported collections. `0` only syncs when you press Sync. |
 | `LIMA_THINGIVERSE_TOKEN` | empty | Thingiverse app token, needed for Thingiverse imports. |
+| `LIMA_ADMIN_PASSWORD` | empty | First password of the `admin` user, at least 10 characters. Read only the first time the password is set, never logged. |
+
+## Signing in
+
+LiMa always asks for a login. The first start creates the `admin` user and prints a random
+password **once** in the server log:
+
+```
+LiMa created the account "admin".
+
+  password: ...
+```
+
+Find it with `docker compose logs lima`. You are asked to choose a new password when you sign
+in. To pick the first password yourself, set `LIMA_ADMIN_PASSWORD` (at least 10 characters)
+before the first start; it is used only to set that first password, and is ignored once a
+password exists. You still change it at first sign in.
+
+Lost a password? Run this next to the running server and sign in with the one it prints:
+
+```bash
+docker compose exec lima lima-server reset-password admin
+```
+
+It sets a new random password, signs that user out everywhere and asks for another change at
+the next sign in. Sessions last 30 days after their last use.
+
+**Behind a reverse proxy**, terminate HTTPS there and send `X-Forwarded-Proto` (so the session
+cookie is marked `Secure`) and the original `Host` (or `X-Forwarded-Host`). Requests that
+change data must carry an `Origin` that matches that host, which browsers do on their own.
+Sign-in attempts are throttled per username and address; behind a proxy the address is the last
+`X-Forwarded-For` entry, so make sure the proxy sets it.
+
+## Users and roles
+
+Everyone has an account menu next to the **+ New** button (profile, light and dark theme, sign out); the **Profile** page also changes your password. Admins manage people on the **Users** tab of the Admin area (`/admin/users`, also in the account menu). A new user gets a random
+temporary password, shown to the admin once; they choose their own at first sign in. Users are
+never deleted, only disabled, which signs them out at once. The last active admin can't be
+disabled or demoted, and an admin can't disable or demote themselves.
+
+| | viewer | member | admin |
+|---|:---:|:---:|:---:|
+| Browse, search, stats, download, preview | yes | yes | yes |
+| Favourites (each user has their own) | yes | yes | yes |
+| Create collections; edit projects and tags; import from URLs (including the Bambu login for MakerWorld); upload | no | yes | yes |
+| Edit or delete a collection and its projects | no | own | any |
+| Delete a project or file **to the trash**; restore; resolve duplicates | no | yes | yes |
+| Empty the trash, delete for good (also any delete while `LIMA_TRASH_DAYS=0`), remove a project from LiMa but keep its files | no | no | yes |
+| Merge or delete tags | no | no | yes |
+| Sync, ignored folders, collection sync history | no | no | yes |
+| Metadata backups and restore | no | no | yes |
+| Users, `/docs` and `/openapi.json` | no | no | yes |
+
+Roles are checked on the server for every request, and read from the database each time: a role
+change or a disabled account applies to sessions that are already open. The web UI hides what a
+role can't do: viewers have no **+ New** menu, and members get a **Tools** entry (trash and duplicates) where admins have **Admin**. Imports and syncs started in the UI can only be followed by the user who started
+them (and admins).
+
+### Collections and favourites
+
+A collection belongs to the user who created it (or imported it) and is **shared** (everyone can
+see it) or **private** (only the owner and admins can). Choose when you create or edit it.
+Collection names are unique per owner, so two users can both have a "Printed". Only the owner and
+admins can rename or delete a collection, change its projects, or use its import source; other
+users see shared collections read-only, with the owner's name. A private collection never
+shows up for anyone else: not in the collection list, on project cards, or in searches.
+
+Favourites are each user's own and always private; the star on a card and `is:fav` mean yours.
+Admins see every collection (for management) except other people's Favourites. A scheduled sync
+runs as the collection's owner.
+
+When upgrading, existing collections and favourites go to the `admin` user: collections stay
+shared, Favourites become admin's private ones.
 
 ## Metadata backup and restore
 
@@ -143,6 +218,11 @@ The **Sync → Backups** page can back up now, download an export and restore. T
 losing the database: start LiMa, run a sync so the projects exist again, then restore the latest
 backup. Projects are matched by folder; a folder renamed since the backup is matched by its
 files' hashes.
+
+Backups keep who owns each collection (by username) and whether it is private. They never contain
+users or passwords: restore onto a server where a collection's owner doesn't exist, or from a
+backup made before collections had owners, and those collections go to the admin who restores
+them (shared, unless the backup says private).
 
 Put the backup folder on a different disk than the database when possible.
 

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::bambu;
 use crate::state::AppState;
@@ -136,6 +137,9 @@ pub struct ImportJobResponse {
     pub error_code: Option<String>,
     /// Set when the import stopped because the library already has the same files.
     pub duplicate: Option<DuplicateImport>,
+    /// The user who started it: only they and admins can see or discard it.
+    #[serde(skip)]
+    owner_id: String,
     #[serde(skip)]
     finished_at: Option<i64>,
     /// Files kept for a forced retry after a duplicate.
@@ -261,8 +265,8 @@ pub(crate) fn source_name(m: &RemoteModel) -> &'static str {
         (status = 502, description = "The site answered unexpectedly", body = ApiErrorBody),
     )
 )]
-pub async fn start_import(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<StartImportRequest>) -> Response {
-    match start_inner(state, headers, body).await {
+pub async fn start_import(State(state): State<AppState>, user: CurrentUser, headers: HeaderMap, Json(body): Json<StartImportRequest>) -> Response {
+    match start_inner(state, user, headers, body).await {
         Ok(res) => (StatusCode::ACCEPTED, Json(res)).into_response(),
         Err(res) => res,
     }
@@ -270,9 +274,9 @@ pub async fn start_import(State(state): State<AppState>, headers: HeaderMap, Jso
 
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportRequest) -> Result<StartImportResponse, Response> {
+async fn start_inner(state: AppState, user: CurrentUser, headers: HeaderMap, body: StartImportRequest) -> Result<StartImportResponse, Response> {
     if let Some(job_id) = body.resume_job_id.clone() {
-        return resume_import(state, body, &job_id).await;
+        return resume_import(state, &user, body, &job_id).await;
     }
 
     let model = fetch(&state, &body.url).await.map_err(IntoResponse::into_response)?;
@@ -329,10 +333,10 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
 
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
-        None => (create_import_project(&state, &model, &body).await?.id, true),
+        None => (create_import_project(&state, &model, &body, &user.id).await?.id, true),
     };
     let cover_name = chosen_cover(&images, body.cover_index);
-    let job_id = start_job(&state, &project_id, images.len() + files.len());
+    let job_id = start_job(&state, &user.id, &project_id, images.len() + files.len());
 
     tracing::info!("Importing {} into project {} ({} images, {} files)", model.url, project_id, images.len(), files.len());
     let update_description = requested_description(&body, &model);
@@ -363,10 +367,10 @@ async fn start_inner(state: AppState, headers: HeaderMap, body: StartImportReque
 /// **Import anyway** after a duplicate: imports from the job's already downloaded bundle.
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn resume_import(state: AppState, body: StartImportRequest, job_id: &str) -> Result<StartImportResponse, Response> {
+async fn resume_import(state: AppState, user: &CurrentUser, body: StartImportRequest, job_id: &str) -> Result<StartImportResponse, Response> {
     let pending = {
         let mut jobs = state.imports.lock().unwrap();
-        let job = jobs.get_mut(job_id).ok_or_else(|| {
+        let job = jobs.get_mut(job_id).filter(|j| user.owns_job(Some(&j.owner_id))).ok_or_else(|| {
             ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Import job not found.").into_response()
         })?;
         if job.status != "duplicate" {
@@ -386,7 +390,7 @@ async fn resume_import(state: AppState, body: StartImportRequest, job_id: &str) 
     };
     let (project_id, created_project) = match updating {
         Some(project) => (project.id, false),
-        None => (create_import_project(&state, &model, &body).await?.id, true),
+        None => (create_import_project(&state, &model, &body, &user.id).await?.id, true),
     };
     let update_description = requested_description(&body, &model);
     let update_tags = requested_tags(&body, &model);
@@ -472,6 +476,7 @@ async fn create_import_project(
     state: &AppState,
     model: &RemoteModel,
     body: &StartImportRequest,
+    created_by: &str,
 ) -> Result<lima_db::queries::projects_create::CreatedProject, Response> {
     let name = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&model.name).to_string();
     if name.is_empty() {
@@ -492,6 +497,7 @@ async fn create_import_project(
         &description,
         None,
         &tags,
+        Some(created_by),
         &now,
     )
     .await
@@ -520,7 +526,7 @@ async fn create_import_project(
     Ok(project)
 }
 
-fn start_job(state: &AppState, project_id: &str, total: usize) -> String {
+pub(crate) fn start_job(state: &AppState, owner_id: &str, project_id: &str, total: usize) -> String {
     let job_id = uuid::Uuid::new_v4().to_string();
     let job = ImportJobResponse {
         id: job_id.clone(),
@@ -533,6 +539,7 @@ fn start_job(state: &AppState, project_id: &str, total: usize) -> String {
         error: None,
         error_code: None,
         duplicate: None,
+        owner_id: owner_id.to_string(),
         finished_at: None,
         pending: None,
     };
@@ -549,15 +556,16 @@ fn start_job(state: &AppState, project_id: &str, total: usize) -> String {
     params(("job_id" = String, Path, description = "Import job id")),
     responses(
         (status = 200, description = "Import progress", body = ImportJobResponse),
-        (status = 404, description = "Unknown job (or finished more than an hour ago)", body = ApiErrorBody),
+        (status = 404, description = "Unknown job, finished more than an hour ago, or started by another user (admins see every job)", body = ApiErrorBody),
     )
 )]
-pub async fn import_status(State(state): State<AppState>, UrlPath(job_id): UrlPath<String>) -> Result<Json<ImportJobResponse>, ApiErrorResponse> {
+pub async fn import_status(State(state): State<AppState>, user: CurrentUser, UrlPath(job_id): UrlPath<String>) -> Result<Json<ImportJobResponse>, ApiErrorResponse> {
     state
         .imports
         .lock()
         .unwrap()
         .get(&job_id)
+        .filter(|j| user.owns_job(Some(&j.owner_id)))
         .cloned()
         .map(Json)
         .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Import job not found."))
@@ -570,14 +578,14 @@ pub async fn import_status(State(state): State<AppState>, UrlPath(job_id): UrlPa
     params(("job_id" = String, Path, description = "Import job id")),
     responses(
         (status = 204, description = "Job and its downloaded files removed"),
-        (status = 404, description = "Unknown job", body = ApiErrorBody),
+        (status = 404, description = "Unknown job, or started by another user (admins can discard every job)", body = ApiErrorBody),
         (status = 409, description = "The import is running", body = ApiErrorBody),
     )
 )]
-pub async fn discard_import(State(state): State<AppState>, UrlPath(job_id): UrlPath<String>) -> Result<StatusCode, ApiErrorResponse> {
+pub async fn discard_import(State(state): State<AppState>, user: CurrentUser, UrlPath(job_id): UrlPath<String>) -> Result<StatusCode, ApiErrorResponse> {
     let job = {
         let mut jobs = state.imports.lock().unwrap();
-        let Some(job) = jobs.get(&job_id) else {
+        let Some(job) = jobs.get(&job_id).filter(|j| user.owns_job(Some(&j.owner_id))) else {
             return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "job_not_found", "Import job not found."));
         };
         if job.status == "downloading" || job.status == "importing" {
@@ -631,13 +639,15 @@ enum ImportOutcome {
 
 /// Imports one model into a new project right away (no job): creates the project under a
 /// free name, downloads `files` and the images, and imports them. Used by collection
-/// imports. On failure nothing is left behind. Returns the project id.
+/// imports; `created_by` is the user the sync runs for. On failure nothing is left behind.
+/// Returns the project id.
 pub(crate) async fn import_model_now(
     state: &AppState,
     model: RemoteModel,
     files: Vec<RemoteFile>,
     bambu_token: Option<String>,
     printables_token: Option<String>,
+    created_by: Option<&str>,
 ) -> Result<String, ModelImportError> {
     let now = now_rfc3339();
     let tags: Vec<String> = model.tags.iter().filter_map(|t| lima_domain::models::tag::normalize_tag_name(t)).collect();
@@ -649,7 +659,7 @@ pub(crate) async fn import_model_now(
         if folder.is_empty() || state.paths.project_dir(&folder).exists() {
             continue;
         }
-        match lima_db::queries::projects_create::create_project(state.db.pool(), &state.paths, &name, &folder, &model.description, None, &tags, &now).await {
+        match lima_db::queries::projects_create::create_project(state.db.pool(), &state.paths, &name, &folder, &model.description, None, &tags, created_by, &now).await {
             Ok(p) => {
                 project = Some(p);
                 break;

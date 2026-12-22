@@ -32,8 +32,14 @@ export type MockOptions = Partial<
     | "ignoredFolders"
     | "backups"
     | "bambuStatus"
+    | "me"
+    | "users"
+    | "createdUser"
   >
->;
+> & {
+  /** `/api/auth/me` answers 401, so the app shows the login screen. */
+  signedOut?: boolean;
+};
 
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
@@ -46,6 +52,8 @@ function json(route: Route, body: unknown, status = 200) {
 
 function resolve(pathname: string, f: Fixtures): unknown {
   // Exact paths first: a project id could otherwise look like `/projects/ids`.
+  if (pathname === "/api/auth/me") return f.me;
+  if (pathname === "/api/users") return { items: f.users };
   if (pathname === "/api/stats") return f.stats;
   if (pathname === "/api/projects/ids") return { ids: f.projects.map((p) => p.id), truncated: false };
   if (pathname === "/api/projects") return { items: f.projects, next_cursor: null };
@@ -68,7 +76,8 @@ function resolve(pathname: string, f: Fixtures): unknown {
 
 /** Installs the fixtures on `page`. Call before `page.goto`. */
 export async function mockApi(page: Page, overrides: MockOptions = {}) {
-  const data: Fixtures = { ...fixtures, ...overrides };
+  const { signedOut, ...fixtureOverrides } = overrides;
+  const data: Fixtures = { ...fixtures, ...fixtureOverrides };
 
   await page.route("**/*", async (route) => {
     const { pathname } = new URL(route.request().url());
@@ -82,6 +91,13 @@ export async function mockApi(page: Page, overrides: MockOptions = {}) {
     }
 
     if (!pathname.startsWith("/api/")) return route.continue();
+
+    if (signedOut && pathname === "/api/auth/me") {
+      return json(route, { error: { code: "unauthenticated", message: "Sign in to continue" } }, 401);
+    }
+
+    // The one write the visual tests exercise: creating a user answers with a fixed one.
+    if (route.request().method() === "POST" && pathname === "/api/users") return json(route, data.createdUser, 201);
 
     // Reads only: a mutation in a visual test would be a bug, not a snapshot.
     if (route.request().method() !== "GET") return route.fulfill({ status: 204, body: "" });

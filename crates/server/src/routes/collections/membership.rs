@@ -3,7 +3,8 @@ use lima_db::queries::collections::MembershipError;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{db_error, not_found, now};
+use super::{db_error, editable, not_found, now};
+use crate::auth::CurrentUser;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
@@ -30,15 +31,18 @@ fn map_err(e: MembershipError) -> ApiErrorResponse {
     request_body = AddCollectionProjectRequest,
     responses(
         (status = 204, description = "Project is in the collection (adding it again is a no-op)"),
+        (status = 403, description = "Only the owner or an admin can change a collection's projects", body = ApiErrorBody),
         (status = 404, description = "Collection or project not found", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
 pub async fn add_project(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(collection_id): Path<String>,
     Json(payload): Json<AddCollectionProjectRequest>,
 ) -> Result<StatusCode, ApiErrorResponse> {
+    editable(state.db.pool(), &user.viewer(), &collection_id).await?;
     lima_db::queries::collections::add_project(state.db.pool(), &collection_id, &payload.project_id, &now())
         .await
         .map_err(map_err)?;
@@ -55,14 +59,17 @@ pub async fn add_project(
     ),
     responses(
         (status = 204, description = "Project is not in the collection any more"),
+        (status = 403, description = "Only the owner or an admin can change a collection's projects", body = ApiErrorBody),
         (status = 404, description = "Collection or project not found", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
 pub async fn remove_project(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path((collection_id, project_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiErrorResponse> {
+    editable(state.db.pool(), &user.viewer(), &collection_id).await?;
     lima_db::queries::collections::remove_project(state.db.pool(), &collection_id, &project_id, &now())
         .await
         .map_err(map_err)?;

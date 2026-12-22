@@ -9,6 +9,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Fired when an API call finds the session gone (401) or the password must change first (403). */
+export const AUTH_INVALID_EVENT = "lima:auth-invalid";
+
+/** Turns a failed response into an `ApiError`, telling the auth gate when it is about auth. */
+async function fail(res: Response): Promise<never> {
+  const body = await parseBody(res);
+  const code = (body as { error?: { code?: string } } | null)?.error?.code;
+  // The auth calls themselves (a wrong password, `me` while signed out) are not news.
+  const isAuthCall = new URL(res.url).pathname.startsWith("/api/auth/");
+  if (!isAuthCall && (res.status === 401 || code === "password_change_required")) {
+    window.dispatchEvent(new Event(AUTH_INVALID_EVENT));
+  }
+  throw new ApiError(res.status, body);
+}
+
 async function parseBody(res: Response) {
   const ct = res.headers.get("content-type") || "";
   if (ct.includes("application/json")) {
@@ -27,7 +42,7 @@ async function parseBody(res: Response) {
 
 export async function apiGet<T>(path: string): Promise<T> {
   const res = await fetch(`/api${path}`, { headers: { accept: "application/json" } });
-  if (!res.ok) throw new ApiError(res.status, await parseBody(res));
+  if (!res.ok) return fail(res);
   return (await res.json()) as T;
 }
 
@@ -38,7 +53,7 @@ export async function apiJson<T>(method: "POST" | "PATCH" | "PUT" | "DELETE", pa
     body: JSON.stringify(body),
   });
 
-  if (!res.ok) throw new ApiError(res.status, await parseBody(res));
+  if (!res.ok) return fail(res);
 
   const ct = res.headers.get("content-type") || "";
   if (!ct.includes("application/json")) return undefined as T;
@@ -58,7 +73,7 @@ export async function apiNoBody(method: "DELETE" | "POST" | "PUT", path: string,
       ? { method }
       : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
   );
-  if (!res.ok) throw new ApiError(res.status, await parseBody(res));
+  if (!res.ok) return fail(res);
 }
 
 /** Upload form for `POST /bundles`. Each file is preceded by its original date (`mtime`, ms) so it's kept. */
@@ -77,7 +92,7 @@ export async function apiMultipart<T>(path: string, form: FormData): Promise<T> 
     body: form,
   });
 
-  if (!res.ok) throw new ApiError(res.status, await parseBody(res));
+  if (!res.ok) return fail(res);
   return (await res.json()) as T;
 }
 
@@ -88,5 +103,5 @@ export async function apiJsonNoResponse(method: "POST" | "PATCH" | "PUT", path: 
     body: JSON.stringify(body),
   });
 
-  if (!res.ok) throw new ApiError(res.status, await parseBody(res));
+  if (!res.ok) return fail(res);
 }

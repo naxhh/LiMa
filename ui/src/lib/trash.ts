@@ -1,4 +1,5 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useCan } from "@/lib/auth";
 import { toast } from "sonner";
 
 import type { components } from "@/gen/openapi";
@@ -11,8 +12,10 @@ export type TrashItem = components["schemas"]["TrashItem"];
 
 export const TRASH_KEY = ["trash"] as const;
 
+/** The trash (members and admins; for viewers it isn't fetched and reads as off). */
 export function useTrash() {
-  return useQuery({ queryKey: TRASH_KEY, queryFn: () => apiGet<TrashList>("/trash") });
+  const canEdit = useCan()("edit");
+  return useQuery({ queryKey: TRASH_KEY, queryFn: () => apiGet<TrashList>("/trash"), enabled: canEdit });
 }
 
 /** Everything a restore or purge can change. */

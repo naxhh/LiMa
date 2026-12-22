@@ -46,8 +46,8 @@ fn trashed_folder(library: &Path, row: &TrashRow) -> PathBuf {
     trash_dir(library, &row.id).join(&row.folder_path)
 }
 
-/// Moves a project to the trash. Returns the trash item id.
-pub async fn trash_project(state: &AppState, project_id: &str) -> Result<String, TrashError> {
+/// Moves a project to the trash for `user_id` (none for a change nobody asked for). Returns the trash item id.
+pub async fn trash_project(state: &AppState, project_id: &str, user_id: Option<&str>) -> Result<String, TrashError> {
     let pool = state.db.pool();
     let now = crate::backups::now();
     let candidate = trash::candidate(pool, project_id).await?.ok_or(TrashError::NotFound)?;
@@ -71,6 +71,8 @@ pub async fn trash_project(state: &AppState, project_id: &str) -> Result<String,
         snapshot: serde_json::to_string(&snapshot).expect("serialize snapshot"),
         trashed_at: now,
         file_path: None,
+        deleted_by: user_id.map(str::to_string),
+        deleted_by_name: None,
     };
     if let Err(e) = trash::trash_project(pool, project_id, &row).await {
         // Put the folder back so nothing is lost.
@@ -89,8 +91,8 @@ struct FileSnapshot {
     cover: bool,
 }
 
-/// Moves one file of a project to the trash. Returns the trash item id.
-pub async fn trash_file(state: &AppState, project_id: &str, asset_id: &str) -> Result<String, TrashError> {
+/// Moves one file of a project to the trash for `user_id`. Returns the trash item id.
+pub async fn trash_file(state: &AppState, project_id: &str, asset_id: &str, user_id: Option<&str>) -> Result<String, TrashError> {
     let pool = state.db.pool();
     let c = trash::file_candidate(pool, project_id, asset_id).await?.ok_or(TrashError::NotFound)?;
     let id = uuid::Uuid::new_v4().to_string();
@@ -115,6 +117,8 @@ pub async fn trash_file(state: &AppState, project_id: &str, asset_id: &str) -> R
         snapshot: serde_json::to_string(&FileSnapshot { cover: c.is_cover }).expect("serialize snapshot"),
         trashed_at: crate::backups::now(),
         file_path: Some(c.file_path),
+        deleted_by: user_id.map(str::to_string),
+        deleted_by_name: None,
     };
     if let Err(e) = trash::trash_file(pool, project_id, asset_id, &row).await {
         let _ = tokio::fs::rename(&to, &from).await;
@@ -200,7 +204,9 @@ async fn sync_folder(state: &AppState, folder: &str) -> Result<(), TrashError> {
 }
 
 /// Moves the folder back, indexes it and reapplies its metadata. Returns the project id.
-pub async fn restore(state: &AppState, id: &str) -> Result<String, TrashError> {
+/// Collections the snapshot has no owner for (trashed before collections had owners) go to
+/// `user_id`, the user restoring it.
+pub async fn restore(state: &AppState, id: &str, user_id: &str) -> Result<String, TrashError> {
     let pool = state.db.pool();
     let row = trash::get(pool, id).await?.ok_or(TrashError::NotFound)?;
     if let Some(file_path) = row.file_path.clone() {
@@ -219,7 +225,7 @@ pub async fn restore(state: &AppState, id: &str) -> Result<String, TrashError> {
     for p in &mut snapshot.projects {
         p.folder_path = folder.clone();
     }
-    if let Err(e) = lima_db::queries::metadata::restore_metadata(pool, &snapshot, false, &crate::backups::now()).await {
+    if let Err(e) = lima_db::queries::metadata::restore_metadata(pool, &snapshot, false, &crate::backups::now(), user_id).await {
         tracing::warn!("Restored {folder} but couldn't reapply its metadata: {e:?}");
     }
     sqlx::query_scalar::<_, String>("SELECT id FROM projects WHERE folder_path = ?1")

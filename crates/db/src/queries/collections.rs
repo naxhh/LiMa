@@ -6,6 +6,17 @@ use lima_domain::models::project::ProjectRow;
 use sqlx::{FromRow, Pool, Sqlite};
 use uuid::Uuid;
 
+pub const SHARED: &str = "shared";
+pub const PRIVATE: &str = "private";
+
+/// Who is asking, for the queries that only show what they may see.
+/// The default sees nothing but shared collections.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Viewer {
+    pub id: String,
+    pub admin: bool,
+}
+
 #[derive(Debug, Clone, FromRow)]
 pub struct CollectionRow {
     pub id: String,
@@ -13,13 +24,40 @@ pub struct CollectionRow {
     pub description: String,
     /// Set for built-in collections (`favourites`), `None` for the user's own.
     pub system_key: Option<String>,
+    pub owner_id: String,
+    /// Username of the owner.
+    pub owner: String,
+    /// `shared` or `private`. Favourites are always private.
+    pub visibility: String,
     pub created_at: String,
     pub updated_at: String,
     pub project_count: i64,
 }
 
+impl CollectionRow {
+    /// The owner sees their own (Favourites included). Others see shared ones, and admins
+    /// see every collection but other people's Favourites. Keep in step with [`visible_sql`].
+    pub fn visible_to(&self, viewer: &Viewer) -> bool {
+        self.owner_id == viewer.id || (self.system_key.is_none() && (self.visibility == SHARED || viewer.admin))
+    }
+
+    /// The owner and admins can edit a collection and its projects. Nobody edits someone
+    /// else's Favourites.
+    pub fn editable_by(&self, viewer: &Viewer) -> bool {
+        self.owner_id == viewer.id || (viewer.admin && self.system_key.is_none())
+    }
+}
+
+/// SQL condition: the collection `alias` is visible to the user whose id and admin flag are
+/// the SQL expressions `user` and `admin`. Keep in step with [`CollectionRow::visible_to`].
+pub(crate) fn visible_sql(alias: &str, user: &str, admin: &str) -> String {
+    format!(
+        "({alias}.owner_id = {user} OR ({alias}.system_key IS NULL AND ({alias}.visibility = 'shared' OR {admin} = 1)))"
+    )
+}
+
 const COLUMNS: &str = r#"
-    c.id, c.name, c.description, c.system_key, c.created_at, c.updated_at,
+    c.id, c.name, c.description, c.system_key, c.owner_id, u.username AS owner, c.visibility, c.created_at, c.updated_at,
     (SELECT COUNT(*) FROM collection_projects cp WHERE cp.collection_id = c.id) AS project_count
 "#;
 
@@ -36,24 +74,30 @@ pub struct CollectionRef {
     pub name: String,
 }
 
-pub async fn list_collections(pool: &Pool<Sqlite>) -> Result<Vec<CollectionRow>, sqlx::Error> {
+/// The collections the viewer can see: Favourites first, then by name.
+pub async fn list_collections(pool: &Pool<Sqlite>, viewer: &Viewer) -> Result<Vec<CollectionRow>, sqlx::Error> {
     sqlx::query_as::<_, CollectionRow>(&format!(
-        "SELECT {COLUMNS} FROM collections c ORDER BY c.system_key IS NULL, c.name COLLATE NOCASE, c.id"
+        "SELECT {COLUMNS} FROM collections c JOIN users u ON u.id = c.owner_id WHERE {} ORDER BY c.system_key IS NULL, c.name COLLATE NOCASE, u.username, c.id",
+        visible_sql("c", "?1", "?2")
     ))
+    .bind(&viewer.id)
+    .bind(viewer.admin)
     .fetch_all(pool)
     .await
 }
 
+/// Any collection, whoever owns it: check [`CollectionRow::visible_to`] before showing it.
 pub async fn get_collection(pool: &Pool<Sqlite>, id: &str) -> Result<Option<CollectionRow>, sqlx::Error> {
-    sqlx::query_as::<_, CollectionRow>(&format!("SELECT {COLUMNS} FROM collections c WHERE c.id = ?1"))
+    sqlx::query_as::<_, CollectionRow>(&format!("SELECT {COLUMNS} FROM collections c JOIN users u ON u.id = c.owner_id WHERE c.id = ?1"))
         .bind(id)
         .fetch_optional(pool)
         .await
 }
 
-/// Id of the collection with this name, ignoring case.
-pub async fn find_collection_id_by_name(pool: &Pool<Sqlite>, name: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>("SELECT id FROM collections WHERE name = ?1 COLLATE NOCASE LIMIT 1")
+/// Id of the owner's collection with this name, ignoring case.
+pub async fn find_collection_id_by_name(pool: &Pool<Sqlite>, owner_id: &str, name: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>("SELECT id FROM collections WHERE owner_id = ?1 AND name = ?2 COLLATE NOCASE LIMIT 1")
+        .bind(owner_id)
         .bind(name)
         .fetch_optional(pool)
         .await
@@ -125,45 +169,46 @@ pub async fn collection_projects(
     .await
 }
 
-/// Collections a project belongs to, by name.
-pub async fn collections_for_project(pool: &Pool<Sqlite>, project_id: &str) -> Result<Vec<CollectionRef>, sqlx::Error> {
-    sqlx::query_as::<_, CollectionRef>(
+/// Regular collections the viewer can see that contain the project, by name.
+pub async fn collections_for_project(pool: &Pool<Sqlite>, project_id: &str, viewer: &Viewer) -> Result<Vec<CollectionRef>, sqlx::Error> {
+    sqlx::query_as::<_, CollectionRef>(&format!(
         r#"
         SELECT c.id, c.name
         FROM collection_projects cp
         JOIN collections c ON c.id = cp.collection_id
-        WHERE cp.project_id = ?1 AND c.system_key IS NULL
+        WHERE cp.project_id = ?1 AND c.system_key IS NULL AND {}
         ORDER BY c.name COLLATE NOCASE
         "#,
-    )
+        visible_sql("c", "?2", "?3")
+    ))
     .bind(project_id)
+    .bind(&viewer.id)
+    .bind(viewer.admin)
     .fetch_all(pool)
     .await
 }
 
 pub async fn create_collection(
     pool: &Pool<Sqlite>,
+    owner_id: &str,
     name: &str,
     description: &str,
+    visibility: &str,
     now: &str,
 ) -> Result<CollectionRow, sqlx::Error> {
     let id = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO collections (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)")
-        .bind(&id)
-        .bind(name)
-        .bind(description)
-        .bind(now)
-        .execute(pool)
-        .await?;
-    Ok(CollectionRow {
-        id,
-        name: name.to_string(),
-        description: description.to_string(),
-        system_key: None,
-        created_at: now.to_string(),
-        updated_at: now.to_string(),
-        project_count: 0,
-    })
+    sqlx::query(
+        "INSERT INTO collections (id, name, description, owner_id, visibility, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(description)
+    .bind(owner_id)
+    .bind(visibility)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(get_collection(pool, &id).await?.expect("the collection was just inserted"))
 }
 
 /// Updates the given fields. Returns false when the collection doesn't exist.
@@ -172,18 +217,20 @@ pub async fn update_collection(
     id: &str,
     name: Option<&str>,
     description: Option<&str>,
+    visibility: Option<&str>,
     now: &str,
 ) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         r#"
         UPDATE collections
-        SET name = COALESCE(?2, name), description = COALESCE(?3, description), updated_at = ?4
+        SET name = COALESCE(?2, name), description = COALESCE(?3, description), visibility = COALESCE(?4, visibility), updated_at = ?5
         WHERE id = ?1
         "#,
     )
     .bind(id)
     .bind(name)
     .bind(description)
+    .bind(visibility)
     .bind(now)
     .execute(pool)
     .await?;
@@ -203,47 +250,65 @@ pub async fn delete_collection(pool: &Pool<Sqlite>, id: &str) -> Result<bool, sq
 pub const FAVOURITES_KEY: &str = "favourites";
 const FAVOURITES_NAME: &str = "Favourites";
 
-/// Id of the Favourites collection, creating it when missing. Safe to call on every startup.
-pub async fn ensure_favourites(pool: &Pool<Sqlite>, now: &str) -> Result<String, sqlx::Error> {
-    if let Some(id) = favourites_id(pool).await? {
+/// Id of the user's Favourites collection, creating it when missing. Safe to call any time.
+pub async fn ensure_favourites(pool: &Pool<Sqlite>, user_id: &str, now: &str) -> Result<String, sqlx::Error> {
+    if let Some(id) = favourites_id(pool, user_id).await? {
         return Ok(id);
     }
-    // A user collection with that name becomes the built-in one instead of clashing.
-    if let Some(id) = find_collection_id_by_name(pool, FAVOURITES_NAME).await? {
-        sqlx::query("UPDATE collections SET system_key = ?2 WHERE id = ?1").bind(&id).bind(FAVOURITES_KEY).execute(pool).await?;
+    // One of their own collections with that name becomes the built-in one instead of clashing.
+    if let Some(id) = find_collection_id_by_name(pool, user_id, FAVOURITES_NAME).await? {
+        sqlx::query("UPDATE collections SET system_key = ?2, visibility = ?3 WHERE id = ?1")
+            .bind(&id)
+            .bind(FAVOURITES_KEY)
+            .bind(PRIVATE)
+            .execute(pool)
+            .await?;
         return Ok(id);
     }
     let id = Uuid::new_v4().to_string();
     sqlx::query(
-        "INSERT INTO collections (id, name, description, system_key, created_at, updated_at) VALUES (?1, ?2, '', ?3, ?4, ?4)",
+        "INSERT INTO collections (id, name, description, system_key, owner_id, visibility, created_at, updated_at) VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, ?6)",
     )
     .bind(&id)
     .bind(FAVOURITES_NAME)
     .bind(FAVOURITES_KEY)
+    .bind(user_id)
+    .bind(PRIVATE)
     .bind(now)
     .execute(pool)
     .await?;
     Ok(id)
 }
 
-pub async fn is_favourite(pool: &Pool<Sqlite>, project_id: &str) -> Result<bool, sqlx::Error> {
+/// Gives every user a Favourites collection. Run on startup, so users that came from
+/// elsewhere (the seeded admin, an older database) have one.
+pub async fn ensure_all_favourites(pool: &Pool<Sqlite>, now: &str) -> Result<(), sqlx::Error> {
+    for id in sqlx::query_scalar::<_, String>("SELECT id FROM users").fetch_all(pool).await? {
+        ensure_favourites(pool, &id, now).await?;
+    }
+    Ok(())
+}
+
+pub async fn is_favourite(pool: &Pool<Sqlite>, project_id: &str, user_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
         r#"
         SELECT EXISTS(
             SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id
-            WHERE cp.project_id = ?1 AND c.system_key = ?2
+            WHERE cp.project_id = ?1 AND c.system_key = ?2 AND c.owner_id = ?3
         )
         "#,
     )
     .bind(project_id)
     .bind(FAVOURITES_KEY)
+    .bind(user_id)
     .fetch_one(pool)
     .await
 }
 
-pub async fn favourites_id(pool: &Pool<Sqlite>) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>("SELECT id FROM collections WHERE system_key = ?1")
+pub async fn favourites_id(pool: &Pool<Sqlite>, user_id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>("SELECT id FROM collections WHERE system_key = ?1 AND owner_id = ?2")
         .bind(FAVOURITES_KEY)
+        .bind(user_id)
         .fetch_optional(pool)
         .await
 }
@@ -343,6 +408,13 @@ mod tests {
         (db, dir)
     }
 
+    async fn user(pool: &Pool<Sqlite>, name: &str, role: &str) -> Viewer {
+        let id = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO users (id, username, role, created_at, updated_at) VALUES (?1, ?2, ?3, 't', 't')")
+            .bind(&id).bind(name).bind(role).execute(pool).await.unwrap();
+        Viewer { id, admin: role == "admin" }
+    }
+
     async fn project(pool: &Pool<Sqlite>, name: &str, with_image: bool) -> String {
         let id = Uuid::new_v4().to_string();
         sqlx::query("INSERT INTO projects (id, folder_path, name, created_at, updated_at) VALUES (?1, ?2, ?2, ?3, ?3)")
@@ -360,15 +432,16 @@ mod tests {
     async fn favourites_is_created_once_and_listed_first() {
         let (db, dir) = db().await;
         let pool = db.pool();
-        create_collection(pool, "Aardvarks", "", "t").await.unwrap();
-        let fav = ensure_favourites(pool, "t").await.unwrap();
-        assert_eq!(ensure_favourites(pool, "t").await.unwrap(), fav, "idempotent");
-        let list = list_collections(pool).await.unwrap();
+        let me = user(pool, "me", "member").await;
+        create_collection(pool, &me.id, "Aardvarks", "", SHARED, "t").await.unwrap();
+        let fav = ensure_favourites(pool, &me.id, "t").await.unwrap();
+        assert_eq!(ensure_favourites(pool, &me.id, "t").await.unwrap(), fav, "idempotent");
+        let list = list_collections(pool, &me).await.unwrap();
         assert_eq!(list[0].id, fav);
         assert_eq!(list[0].system_key.as_deref(), Some(FAVOURITES_KEY));
         let p = project(pool, "p", false).await;
         add_project(pool, &fav, &p, "t").await.unwrap();
-        assert!(collections_for_project(pool, &p).await.unwrap().is_empty(), "favourites isn't listed as a regular membership");
+        assert!(collections_for_project(pool, &p, &me).await.unwrap().is_empty(), "favourites isn't listed as a regular membership");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -376,8 +449,10 @@ mod tests {
     async fn existing_favourites_collection_is_adopted() {
         let (db, dir) = db().await;
         let pool = db.pool();
-        let mine = create_collection(pool, "favourites", "", "t").await.unwrap();
-        assert_eq!(ensure_favourites(pool, "t").await.unwrap(), mine.id);
+        let me = user(pool, "me", "member").await;
+        let mine = create_collection(pool, &me.id, "favourites", "", SHARED, "t").await.unwrap();
+        assert_eq!(ensure_favourites(pool, &me.id, "t").await.unwrap(), mine.id);
+        assert_eq!(get_collection(pool, &mine.id).await.unwrap().unwrap().visibility, PRIVATE, "Favourites are always private");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -385,7 +460,8 @@ mod tests {
     async fn membership_counts_covers_and_cleanup() {
         let (db, dir) = db().await;
         let pool = db.pool();
-        let c = create_collection(pool, "Desk toys", "", "2026-01-01T00:00:00Z").await.unwrap();
+        let me = user(pool, "me", "member").await;
+        let c = create_collection(pool, &me.id, "Desk toys", "", SHARED, "2026-01-01T00:00:00Z").await.unwrap();
         let (a, b, x) = (project(pool, "a", true).await, project(pool, "b", false).await, project(pool, "x", true).await);
 
         assert!(add_project(pool, &c.id, &a, "2026-01-02T00:00:00Z").await.unwrap());
@@ -414,9 +490,9 @@ mod tests {
         assert_eq!(covers[&c.id].len(), 1);
         assert_eq!(covers[&c.id][0].project_id, a);
 
-        assert_eq!(collections_for_project(pool, &a).await.unwrap().len(), 1);
-        assert!(collections_for_project(pool, &x).await.unwrap().is_empty());
-        assert_eq!(find_collection_id_by_name(pool, "DESK TOYS").await.unwrap(), Some(c.id.clone()));
+        assert_eq!(collections_for_project(pool, &a, &me).await.unwrap().len(), 1);
+        assert!(collections_for_project(pool, &x, &me).await.unwrap().is_empty());
+        assert_eq!(find_collection_id_by_name(pool, &me.id, "DESK TOYS").await.unwrap(), Some(c.id.clone()));
 
         assert!(remove_project(pool, &c.id, &a, "2026-01-05T00:00:00Z").await.unwrap());
         assert!(!remove_project(pool, &c.id, &a, "2026-01-06T00:00:00Z").await.unwrap());
@@ -429,6 +505,63 @@ mod tests {
         assert!(get_collection(pool, &c.id).await.unwrap().is_none());
         let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects").fetch_one(pool).await.unwrap();
         assert_eq!(left, 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn names_are_unique_per_owner_and_visibility_follows_the_rules() {
+        let (db, dir) = db().await;
+        let pool = db.pool();
+        let (ana, ben, root) = (user(pool, "ana", "member").await, user(pool, "ben", "member").await, user(pool, "root", "admin").await);
+        let ana_printed = create_collection(pool, &ana.id, "Printed", "", SHARED, "t").await.unwrap();
+        let ben_printed = create_collection(pool, &ben.id, "Printed", "", PRIVATE, "t").await.unwrap();
+        assert!(create_collection(pool, &ana.id, "Printed", "", SHARED, "t").await.is_err(), "unique per owner");
+        let ana_secret = create_collection(pool, &ana.id, "Secret", "", PRIVATE, "t").await.unwrap();
+        let ana_fav = ensure_favourites(pool, &ana.id, "t").await.unwrap();
+        let ben_fav = ensure_favourites(pool, &ben.id, "t").await.unwrap();
+        let root_fav = ensure_favourites(pool, &root.id, "t").await.unwrap();
+
+        let ids = |rows: Vec<CollectionRow>| rows.into_iter().map(|r| r.id).collect::<std::collections::HashSet<_>>();
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<std::collections::HashSet<_>>();
+        assert_eq!(ids(list_collections(pool, &ana).await.unwrap()), set(&[&ana_printed.id, &ana_secret.id, &ana_fav]));
+        assert_eq!(ids(list_collections(pool, &ben).await.unwrap()), set(&[&ana_printed.id, &ben_printed.id, &ben_fav]));
+        assert_eq!(
+            ids(list_collections(pool, &root).await.unwrap()),
+            set(&[&ana_printed.id, &ben_printed.id, &ana_secret.id, &root_fav]),
+            "admins see every collection but other people's Favourites"
+        );
+
+        for who in [&ana, &ben, &root] {
+            for c in list_collections(pool, who).await.unwrap() {
+                assert!(c.visible_to(who));
+            }
+            for id in [&ana_printed.id, &ben_printed.id, &ana_secret.id, &ana_fav, &ben_fav, &root_fav] {
+                let row = get_collection(pool, id).await.unwrap().unwrap();
+                let listed = list_collections(pool, who).await.unwrap().iter().any(|c| c.id == *id);
+                assert_eq!(row.visible_to(who), listed, "{} / {}", who.id, row.name);
+            }
+        }
+        let ana_printed = get_collection(pool, &ana_printed.id).await.unwrap().unwrap();
+        assert!(ana_printed.editable_by(&root), "admins edit any collection");
+        assert!(!ana_printed.editable_by(&ben));
+        assert!(!get_collection(pool, &ben_fav).await.unwrap().unwrap().editable_by(&root), "but not other people's Favourites");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn favourites_are_per_user() {
+        let (db, dir) = db().await;
+        let pool = db.pool();
+        let (ana, ben) = (user(pool, "ana", "member").await, user(pool, "ben", "viewer").await);
+        let p = project(pool, "p", false).await;
+        let fav = ensure_favourites(pool, &ana.id, "t").await.unwrap();
+        add_project(pool, &fav, &p, "t").await.unwrap();
+        assert!(is_favourite(pool, &p, &ana.id).await.unwrap());
+        assert!(!is_favourite(pool, &p, &ben.id).await.unwrap());
+        assert_ne!(ensure_favourites(pool, &ben.id, "t").await.unwrap(), fav);
+        ensure_all_favourites(pool, "t").await.unwrap();
+        let favs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collections WHERE system_key = 'favourites'").fetch_one(pool).await.unwrap();
+        assert_eq!(favs, 3, "the seeded admin, ana and ben");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

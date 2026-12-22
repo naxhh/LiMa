@@ -11,7 +11,7 @@ use lima_domain::models::metadata::{
 use sqlx::{FromRow, Pool, Sqlite, Transaction};
 use uuid::Uuid;
 
-use crate::queries::collections::FAVOURITES_KEY;
+use crate::queries::collections::{FAVOURITES_KEY, PRIVATE, SHARED};
 
 /// A renamed folder is only matched when this share of files (by hash) is the same.
 const RENAME_MATCH_MIN_SIMILARITY: f64 = 0.8;
@@ -39,13 +39,22 @@ pub async fn export_metadata(pool: &Pool<Sqlite>, now: &str) -> Result<MetadataB
         .collect();
 
     let collections =
-        sqlx::query_as::<_, (String, String, Option<String>, String)>(
-            "SELECT name, description, system_key, created_at FROM collections ORDER BY system_key IS NULL, name COLLATE NOCASE",
+        sqlx::query_as::<_, (String, String, Option<String>, String, String, String)>(
+            "SELECT c.name, c.description, c.system_key, u.username, c.visibility, c.created_at
+             FROM collections c JOIN users u ON u.id = c.owner_id
+             ORDER BY c.system_key IS NULL, c.name COLLATE NOCASE, u.username",
         )
         .fetch_all(pool)
         .await?
         .into_iter()
-        .map(|(name, description, system_key, created_at)| BackupCollection { name, description, system_key, created_at })
+        .map(|(name, description, system_key, owner, visibility, created_at)| BackupCollection {
+            name,
+            description,
+            system_key,
+            owner: Some(owner),
+            visibility: Some(visibility),
+            created_at,
+        })
         .collect();
 
     let rows = sqlx::query_as::<_, ProjectExportRow>(
@@ -72,19 +81,22 @@ pub async fn export_metadata(pool: &Pool<Sqlite>, now: &str) -> Result<MetadataB
     }
 
     let mut collections_by_project: HashMap<String, Vec<BackupMembership>> = HashMap::new();
-    for (pid, name, system_key, added_at) in sqlx::query_as::<_, (String, String, Option<String>, String)>(
+    for (pid, name, system_key, owner, added_at) in sqlx::query_as::<_, (String, String, Option<String>, String, String)>(
         r#"
-        SELECT cp.project_id, c.name, c.system_key, cp.created_at
-        FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id
-        ORDER BY c.system_key IS NULL, c.name COLLATE NOCASE
+        SELECT cp.project_id, c.name, c.system_key, u.username, cp.created_at
+        FROM collection_projects cp
+        JOIN collections c ON c.id = cp.collection_id
+        JOIN users u ON u.id = c.owner_id
+        ORDER BY c.system_key IS NULL, c.name COLLATE NOCASE, u.username
         "#,
     )
     .fetch_all(pool)
     .await?
     {
+        let owner = Some(owner);
         let m = match system_key {
-            Some(key) => BackupMembership { name: None, system_key: Some(key), added_at },
-            None => BackupMembership { name: Some(name), system_key: None, added_at },
+            Some(key) => BackupMembership { name: None, system_key: Some(key), owner, added_at },
+            None => BackupMembership { name: Some(name), system_key: None, owner, added_at },
         };
         collections_by_project.entry(pid).or_default().push(m);
     }
@@ -114,6 +126,7 @@ pub async fn export_metadata(pool: &Pool<Sqlite>, now: &str) -> Result<MetadataB
                 main_image: r.main_image_path,
                 main_image_hash: r.main_image_hash,
                 file_hashes,
+                created_by: None,
                 created_at: r.created_at,
             }
         })
@@ -129,8 +142,9 @@ pub async fn export_metadata(pool: &Pool<Sqlite>, now: &str) -> Result<MetadataB
         sqlx::query_as::<_, (String, String)>("SELECT id, folder_path FROM projects").fetch_all(pool).await?.into_iter().collect();
 
     let mut collection_sources = Vec::new();
-    for (id, collection, source, source_id, url, keep_in_sync) in sqlx::query_as::<_, (String, String, String, String, String, bool)>(
-        "SELECT s.id, c.name, s.source, s.source_id, s.url, s.keep_in_sync FROM collection_sources s JOIN collections c ON c.id = s.collection_id ORDER BY c.name",
+    for (id, collection, owner, source, source_id, url, keep_in_sync) in sqlx::query_as::<_, (String, String, String, String, String, String, bool)>(
+        "SELECT s.id, c.name, u.username, s.source, s.source_id, s.url, s.keep_in_sync
+         FROM collection_sources s JOIN collections c ON c.id = s.collection_id JOIN users u ON u.id = c.owner_id ORDER BY c.name, u.username",
     )
     .fetch_all(pool)
     .await?
@@ -147,7 +161,7 @@ pub async fn export_metadata(pool: &Pool<Sqlite>, now: &str) -> Result<MetadataB
                 excluded: i.excluded,
             })
             .collect();
-        collection_sources.push(BackupCollectionSource { collection, source, source_id, url, keep_in_sync, items });
+        collection_sources.push(BackupCollectionSource { collection, owner: Some(owner), source, source_id, url, keep_in_sync, items });
     }
 
     // Dismissed groups name projects by id, which a rebuilt database doesn't keep.
@@ -219,14 +233,25 @@ pub async fn export_project(pool: &Pool<Sqlite>, project_id: &str, now: &str) ->
     };
     let mut backup = export_metadata(pool, now).await?;
     backup.projects.retain(|p| p.folder_path == folder);
+    // Backups never carry who created a project; the trash snapshot does, so a restore keeps it.
+    let created_by: Option<String> = sqlx::query_scalar(
+        "SELECT u.username FROM projects p JOIN users u ON u.id = p.created_by WHERE p.id = ?1",
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(p) = backup.projects.first_mut() {
+        p.created_by = created_by;
+    }
     let Some(project) = backup.projects.first() else { return Ok(None) };
     let tags: HashSet<&str> = project.tags.iter().map(String::as_str).collect();
-    let collections: HashSet<&str> = project.collections.iter().filter_map(|m| m.name.as_deref()).collect();
+    let collections: HashSet<(&str, &str)> =
+        project.collections.iter().filter_map(|m| Some((m.owner.as_deref()?, m.name.as_deref()?))).collect();
     let tags_keep: Vec<BackupTag> = backup.tags.iter().filter(|t| tags.contains(t.name.as_str())).cloned().collect();
     let collections_keep: Vec<BackupCollection> = backup
         .collections
         .iter()
-        .filter(|c| c.system_key.is_some() || collections.contains(c.name.as_str()))
+        .filter(|c| c.system_key.is_some() || collections.contains(&(c.owner.as_deref().unwrap_or(""), c.name.as_str())))
         .cloned()
         .collect();
     backup.tags = tags_keep;
@@ -238,11 +263,16 @@ pub async fn export_project(pool: &Pool<Sqlite>, project_id: &str, now: &str) ->
 }
 
 /// With `dry_run` nothing is written and the report says what would change.
+///
+/// Collections go back to their owner by username. A collection whose owner this server
+/// doesn't know, or that has none (backups before version 2), goes to the user
+/// `fallback_owner`, the one doing the restore.
 pub async fn restore_metadata(
     pool: &Pool<Sqlite>,
     backup: &MetadataBackup,
     dry_run: bool,
     now: &str,
+    fallback_owner: &str,
 ) -> Result<RestoreReport, RestoreError> {
     if backup.format != METADATA_FORMAT {
         return Err(RestoreError::UnsupportedFormat(format!("not a LiMa metadata backup (format {:?})", backup.format)));
@@ -301,20 +331,38 @@ pub async fn restore_metadata(
     }
     let colors: HashMap<String, &str> = backup.tags.iter().map(|t| (t.name.to_lowercase(), t.color.as_str())).collect();
 
-    // Collections, by lowercase name; Favourites by key.
-    let mut collection_ids: HashMap<String, String> = HashMap::new();
-    let mut favourites_id: Option<String> = None;
-    for (id, name, key) in sqlx::query_as::<_, (String, String, Option<String>)>("SELECT id, name, system_key FROM collections")
+    let users: HashMap<String, String> = sqlx::query_as::<_, (String, String)>("SELECT lower(username), id FROM users")
         .fetch_all(&mut *tx)
         .await?
+        .into_iter()
+        .collect();
+    let owner_of = |username: Option<&str>| -> String {
+        username.and_then(|u| users.get(&u.to_lowercase())).cloned().unwrap_or_else(|| fallback_owner.to_string())
+    };
+
+    // Collections by (owner id, lowercase name); Favourites by owner id.
+    let mut collection_ids: HashMap<(String, String), String> = HashMap::new();
+    let mut favourites_ids: HashMap<String, String> = HashMap::new();
+    for (id, name, key, owner) in sqlx::query_as::<_, (String, String, Option<String>, String)>(
+        "SELECT id, name, system_key, owner_id FROM collections",
+    )
+    .fetch_all(&mut *tx)
+    .await?
     {
         if key.as_deref() == Some(FAVOURITES_KEY) {
-            favourites_id = Some(id.clone());
+            favourites_ids.insert(owner.clone(), id.clone());
         }
-        collection_ids.insert(name.to_lowercase(), id);
+        collection_ids.insert((owner, name.to_lowercase()), id);
     }
-    let collection_meta: HashMap<String, &BackupCollection> =
-        backup.collections.iter().filter(|c| c.system_key.is_none()).map(|c| (c.name.to_lowercase(), c)).collect();
+    let collection_meta: HashMap<(String, String), &BackupCollection> = backup
+        .collections
+        .iter()
+        .filter(|c| c.system_key.is_none())
+        .map(|c| ((owner_of(c.owner.as_deref()), c.name.to_lowercase()), c))
+        .collect();
+    let visibility_of = |c: Option<&&BackupCollection>| -> &'static str {
+        if c.and_then(|c| c.visibility.as_deref()) == Some(PRIVATE) { PRIVATE } else { SHARED }
+    };
 
     // Backup folder -> project id, for the parts of the backup that point at projects.
     let mut project_ids: HashMap<String, String> = library.iter().map(|p| (p.folder_path.clone(), p.id.clone())).collect();
@@ -344,7 +392,8 @@ pub async fn restore_metadata(
                 source_author = COALESCE(?6, source_author),
                 source_license = COALESCE(?7, source_license),
                 created_at = MIN(created_at, ?8),
-                updated_at = ?9
+                updated_at = ?9,
+                created_by = COALESCE(created_by, ?10)
             WHERE id = ?1
             "#,
         )
@@ -357,6 +406,7 @@ pub async fn restore_metadata(
         .bind(source.and_then(|s| s.license.as_deref()))
         .bind(&bp.created_at)
         .bind(now)
+        .bind(bp.created_by.as_ref().and_then(|u| users.get(&u.to_lowercase())))
         .execute(&mut *tx)
         .await?;
         report.projects_updated += 1;
@@ -382,23 +432,25 @@ pub async fn restore_metadata(
         }
 
         for m in &bp.collections {
+            let owner = owner_of(m.owner.as_deref());
             let collection_id = if m.system_key.as_deref() == Some(FAVOURITES_KEY) {
-                match &favourites_id {
+                match favourites_ids.get(&owner) {
                     Some(id) => id.clone(),
                     None => {
-                        let id = create_collection_tx(&mut tx, "Favourites", "", Some(FAVOURITES_KEY), now).await?;
+                        let id = create_collection_tx(&mut tx, &owner, "Favourites", "", Some(FAVOURITES_KEY), PRIVATE, now).await?;
                         report.collections_created += 1;
-                        favourites_id = Some(id.clone());
+                        favourites_ids.insert(owner, id.clone());
                         id
                     }
                 }
             } else if let Some(name) = &m.name {
-                let key = name.to_lowercase();
+                let key = (owner, name.to_lowercase());
                 match collection_ids.get(&key) {
                     Some(id) => id.clone(),
                     None => {
-                        let description = collection_meta.get(&key).map(|c| c.description.as_str()).unwrap_or("");
-                        let id = create_collection_tx(&mut tx, name, description, None, now).await?;
+                        let meta = collection_meta.get(&key);
+                        let description = meta.map(|c| c.description.as_str()).unwrap_or("");
+                        let id = create_collection_tx(&mut tx, &key.0, name, description, None, visibility_of(meta), now).await?;
                         report.collections_created += 1;
                         collection_ids.insert(key, id.clone());
                         id
@@ -422,7 +474,7 @@ pub async fn restore_metadata(
     // Empty collections from the backup are restored too.
     for (key, c) in &collection_meta {
         if !collection_ids.contains_key(key) {
-            let id = create_collection_tx(&mut tx, &c.name, &c.description, None, now).await?;
+            let id = create_collection_tx(&mut tx, &key.0, &c.name, &c.description, None, visibility_of(Some(c)), now).await?;
             collection_ids.insert(key.clone(), id);
             report.collections_created += 1;
         }
@@ -450,11 +502,11 @@ pub async fn restore_metadata(
         if exists > 0 {
             continue;
         }
-        let key = cs.collection.to_lowercase();
+        let key = (owner_of(cs.owner.as_deref()), cs.collection.to_lowercase());
         let collection_id = match collection_ids.get(&key) {
             Some(id) => id.clone(),
             None => {
-                let id = create_collection_tx(&mut tx, &cs.collection, "", None, now).await?;
+                let id = create_collection_tx(&mut tx, &key.0, &cs.collection, "", None, SHARED, now).await?;
                 report.collections_created += 1;
                 collection_ids.insert(key, id.clone());
                 id
@@ -521,19 +573,23 @@ pub async fn restore_metadata(
 
 async fn create_collection_tx(
     tx: &mut Transaction<'_, Sqlite>,
+    owner_id: &str,
     name: &str,
     description: &str,
     system_key: Option<&str>,
+    visibility: &str,
     now: &str,
 ) -> Result<String, sqlx::Error> {
     let id = Uuid::new_v4().to_string();
     sqlx::query(
-        "INSERT INTO collections (id, name, description, system_key, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO collections (id, name, description, system_key, owner_id, visibility, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
     )
     .bind(&id)
     .bind(name)
     .bind(description)
     .bind(system_key)
+    .bind(owner_id)
+    .bind(visibility)
     .bind(now)
     .execute(&mut **tx)
     .await?;
@@ -617,6 +673,17 @@ mod tests {
         (db, dir)
     }
 
+    async fn admin(pool: &Pool<Sqlite>) -> String {
+        sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'").fetch_one(pool).await.unwrap()
+    }
+
+    async fn user(pool: &Pool<Sqlite>, name: &str) -> String {
+        let id = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO users (id, username, role, created_at, updated_at) VALUES (?1, ?2, 'member', ?3, ?3)")
+            .bind(&id).bind(name).bind(T).execute(pool).await.unwrap();
+        id
+    }
+
     /// A project as the indexer would create it: folder name as name, files with hashes.
     async fn indexed(pool: &Pool<Sqlite>, folder: &str, files: &[(&str, &str, &str)]) -> String {
         let id = Uuid::new_v4().to_string();
@@ -673,11 +740,12 @@ mod tests {
         let ids = crate::queries::tags::ensure_tags(&mut tx, &["PLA".into(), "gift".into()], T).await.unwrap();
         crate::queries::tags::set_project_tags(&mut tx, &dragon, &ids).await.unwrap();
         tx.commit().await.unwrap();
-        let c = crate::queries::collections::create_collection(pool, "Desk", "Things for the desk", T).await.unwrap();
+        let me = admin(pool).await;
+        let c = crate::queries::collections::create_collection(pool, &me, "Desk", "Things for the desk", SHARED, T).await.unwrap();
         crate::queries::collections::add_project(pool, &c.id, &dragon, T).await.unwrap();
         crate::queries::collections::add_project(pool, &c.id, &bins, T).await.unwrap();
-        crate::queries::collections::create_collection(pool, "Empty one", "", T).await.unwrap();
-        let fav = crate::queries::collections::ensure_favourites(pool, T).await.unwrap();
+        crate::queries::collections::create_collection(pool, &me, "Empty one", "", SHARED, T).await.unwrap();
+        let fav = crate::queries::collections::ensure_favourites(pool, &me, T).await.unwrap();
         crate::queries::collections::add_project(pool, &fav, &dragon, T).await.unwrap();
 
         let backup = export_metadata(pool, "2026-02-01T00:00:00Z").await.unwrap();
@@ -688,15 +756,16 @@ mod tests {
         // New database, rebuilt from disk: "bins" was renamed to "drawer-bins" and one file was added.
         let (new, dir2) = db().await;
         let pool = new.pool();
+        let me = admin(pool).await;
         indexed(pool, "dragon", &[("dragon.stl", "model", "h1"), ("photo.jpg", "image", "h2")]).await;
         indexed(pool, "drawer-bins", &[("bin.stl", "model", "h3"), ("a.3mf", "model", "h4"), ("b.3mf", "model", "h5"), ("c.3mf", "model", "h6"), ("d.3mf", "model", "h7"), ("e.3mf", "model", "h8")]).await;
         indexed(pool, "unrelated", &[("u.stl", "model", "h99")]).await;
 
-        let dry = restore_metadata(pool, &backup, true, "2026-03-01T00:00:00Z").await.unwrap();
+        let dry = restore_metadata(pool, &backup, true, "2026-03-01T00:00:00Z", &me).await.unwrap();
         assert!(dry.dry_run);
         assert_eq!(project_view(pool, "dragon").await.0, "dragon", "dry run writes nothing");
 
-        let r = restore_metadata(pool, &backup, false, "2026-03-01T00:00:00Z").await.unwrap();
+        let r = restore_metadata(pool, &backup, false, "2026-03-01T00:00:00Z", &me).await.unwrap();
         assert_eq!(r.matched_by_folder, 1);
         assert_eq!(r.matched_by_files.len(), 1);
         assert_eq!(r.matched_by_files[0].backup_folder, "bins");
@@ -730,7 +799,7 @@ mod tests {
         assert_eq!(hits.len(), 1);
 
         // Restoring twice changes nothing more.
-        let again = restore_metadata(pool, &backup, false, "2026-03-02T00:00:00Z").await.unwrap();
+        let again = restore_metadata(pool, &backup, false, "2026-03-02T00:00:00Z", &me).await.unwrap();
         assert_eq!((again.tags_created, again.tag_links_added, again.collections_created, again.collection_links_added), (0, 0, 0, 0));
 
         let _ = std::fs::remove_dir_all(dir1);
@@ -757,16 +826,17 @@ mod tests {
                 BackupProject {
                     folder_path: "original".into(), name: "Original".into(), description: String::new(),
                     main_image: None, main_image_hash: None, tags: vec![], collections: vec![], source: None,
-                    file_hashes: vec!["h1".into(), "h2".into()], created_at: T.into(),
+                    file_hashes: vec!["h1".into(), "h2".into()], created_by: None, created_at: T.into(),
                 },
                 BackupProject {
                     folder_path: "partial".into(), name: "Partial".into(), description: String::new(),
                     main_image: None, main_image_hash: None, tags: vec![], collections: vec![], source: None,
-                    file_hashes: vec!["h5".into(), "h8".into()], created_at: T.into(),
+                    file_hashes: vec!["h5".into(), "h8".into()], created_by: None, created_at: T.into(),
                 },
             ],
         };
-        let r = restore_metadata(pool, &backup, false, T).await.unwrap();
+        let me = admin(pool).await;
+        let r = restore_metadata(pool, &backup, false, T, &me).await.unwrap();
         assert!(r.matched_by_files.is_empty(), "two identical candidates, and one weak overlap");
         assert_eq!(r.unmatched.len(), 2);
         let _ = std::fs::remove_dir_all(dir);
@@ -775,12 +845,13 @@ mod tests {
     #[tokio::test]
     async fn rejects_foreign_or_future_files() {
         let (db, dir) = db().await;
+        let me = admin(db.pool()).await;
         let mut b = export_metadata(db.pool(), T).await.unwrap();
         b.version = METADATA_VERSION + 1;
-        assert!(matches!(restore_metadata(db.pool(), &b, true, T).await, Err(RestoreError::UnsupportedFormat(_))));
+        assert!(matches!(restore_metadata(db.pool(), &b, true, T, &me).await, Err(RestoreError::UnsupportedFormat(_))));
         b.version = 1;
         b.format = "something-else".into();
-        assert!(matches!(restore_metadata(db.pool(), &b, true, T).await, Err(RestoreError::UnsupportedFormat(_))));
+        assert!(matches!(restore_metadata(db.pool(), &b, true, T, &me).await, Err(RestoreError::UnsupportedFormat(_))));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -800,12 +871,13 @@ mod tests {
         crate::queries::ignored_folders::unignore(pool, "removed").await.unwrap();
         indexed(pool, "removed", &[("b.stl", "model", "h2")]).await;
 
-        let dry = restore_metadata(pool, &backup, true, T).await.unwrap();
+        let me = admin(pool).await;
+        let dry = restore_metadata(pool, &backup, true, T, &me).await.unwrap();
         assert_eq!((dry.ignored_folders_added, dry.projects_hidden), (1, 1));
         let count = |sql: &'static str| async move { sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await.unwrap() };
         assert_eq!(count("SELECT COUNT(*) FROM projects WHERE folder_path = 'removed'").await, 1, "dry run writes nothing");
 
-        let r = restore_metadata(pool, &backup, false, T).await.unwrap();
+        let r = restore_metadata(pool, &backup, false, T, &me).await.unwrap();
         assert_eq!((r.ignored_folders_added, r.projects_hidden), (1, 1));
         assert_eq!(count("SELECT COUNT(*) FROM projects WHERE folder_path = 'removed'").await, 0);
         assert_eq!(count("SELECT COUNT(*) FROM projects WHERE folder_path = 'kept'").await, 1);
@@ -825,8 +897,9 @@ mod tests {
         crate::queries::tags::set_project_tags(&mut tx, &dragon, &pla).await.unwrap();
         crate::queries::tags::set_project_tags(&mut tx, &bins, &petg).await.unwrap();
         tx.commit().await.unwrap();
-        let desk = crate::queries::collections::create_collection(pool, "Desk", "", T).await.unwrap();
-        crate::queries::collections::create_collection(pool, "Garage", "", T).await.unwrap();
+        let me = admin(pool).await;
+        let desk = crate::queries::collections::create_collection(pool, &me, "Desk", "", SHARED, T).await.unwrap();
+        crate::queries::collections::create_collection(pool, &me, "Garage", "", SHARED, T).await.unwrap();
         crate::queries::collections::add_project(pool, &desk.id, &dragon, T).await.unwrap();
 
         let b = export_project(pool, &dragon, T).await.unwrap().unwrap();
@@ -845,7 +918,8 @@ mod tests {
         let pool = old.pool();
         let shark = indexed(pool, "shark", &[("shark.stl", "model", "s1")]).await;
         let copy = indexed(pool, "shark-copy", &[("shark.stl", "model", "s1")]).await;
-        let toys = crate::queries::collections::create_collection(pool, "Toys", "", T).await.unwrap();
+        let me = admin(pool).await;
+        let toys = crate::queries::collections::create_collection(pool, &me, "Toys", "", SHARED, T).await.unwrap();
         crate::queries::collections::add_project(pool, &toys.id, &shark, T).await.unwrap();
         let src = crate::queries::collection_sources::SourceRow {
             id: Uuid::new_v4().to_string(),
@@ -883,7 +957,8 @@ mod tests {
         let pool = new.pool();
         let shark = indexed(pool, "shark", &[("shark.stl", "model", "s1")]).await;
         let copy = indexed(pool, "shark-copy", &[("shark.stl", "model", "s1")]).await;
-        let r = restore_metadata(pool, &backup, false, T).await.unwrap();
+        let me = admin(pool).await;
+        let r = restore_metadata(pool, &backup, false, T, &me).await.unwrap();
         assert_eq!((r.collection_sources_added, r.duplicate_dismissals_added), (1, 2));
 
         let (source_ref, keep): (String, bool) = sqlx::query_as("SELECT id, keep_in_sync FROM collection_sources WHERE source_id = '118240'").fetch_one(pool).await.unwrap();
@@ -897,9 +972,107 @@ mod tests {
         assert!(report.project_groups.is_empty());
         let _ = copy;
 
-        let again = restore_metadata(pool, &backup, false, T).await.unwrap();
+        let again = restore_metadata(pool, &backup, false, T, &me).await.unwrap();
         assert_eq!((again.collection_sources_added, again.duplicate_dismissals_added), (0, 0), "restoring twice adds nothing");
         let _ = std::fs::remove_dir_all(dir1);
         let _ = std::fs::remove_dir_all(dir2);
+    }
+
+    /// A collection as `(owner, name, visibility)` for every collection that isn't Favourites.
+    async fn collections_of(pool: &Pool<Sqlite>) -> Vec<(String, String, String)> {
+        sqlx::query_as(
+            "SELECT u.username, c.name, c.visibility FROM collections c JOIN users u ON u.id = c.owner_id
+             WHERE c.system_key IS NULL ORDER BY u.username, c.name",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn owners_and_visibility_round_trip_and_never_export_users() {
+        let (old, dir1) = db().await;
+        let pool = old.pool();
+        let (ana, ben) = (user(pool, "ana").await, user(pool, "ben").await);
+        let p = indexed(pool, "dragon", &[("dragon.stl", "model", "h1")]).await;
+        let q = indexed(pool, "bins", &[("bin.stl", "model", "h3")]).await;
+        use crate::queries::collections::{add_project, create_collection, ensure_favourites};
+        let ana_printed = create_collection(pool, &ana, "Printed", "ana's", SHARED, T).await.unwrap();
+        let ben_printed = create_collection(pool, &ben, "Printed", "ben's", PRIVATE, T).await.unwrap();
+        create_collection(pool, &ben, "Wishlist", "", PRIVATE, T).await.unwrap();
+        add_project(pool, &ana_printed.id, &p, T).await.unwrap();
+        add_project(pool, &ben_printed.id, &p, T).await.unwrap();
+        add_project(pool, &ben_printed.id, &q, T).await.unwrap();
+        let ana_fav = ensure_favourites(pool, &ana, T).await.unwrap();
+        add_project(pool, &ana_fav, &q, T).await.unwrap();
+
+        let backup = export_metadata(pool, T).await.unwrap();
+        let json = serde_json::to_string(&backup).unwrap();
+        assert!(!json.contains("password") && !json.contains("argon2") && !json.contains("session"), "users never leave the database");
+        assert_eq!(backup.version, 2);
+        let ben_col = backup.collections.iter().find(|c| c.owner.as_deref() == Some("ben") && c.name == "Printed").unwrap();
+        assert_eq!(ben_col.visibility.as_deref(), Some(PRIVATE));
+        let project = backup.projects.iter().find(|bp| bp.folder_path == "dragon").unwrap();
+        let owners: Vec<_> = project.collections.iter().map(|m| m.owner.as_deref().unwrap()).collect();
+        assert_eq!(owners, vec!["ana", "ben"]);
+
+        // A rebuilt server that has ana and a different admin, but not ben.
+        let (new, dir2) = db().await;
+        let pool = new.pool();
+        let restorer = admin(pool).await;
+        user(pool, "ana").await;
+        indexed(pool, "dragon", &[("dragon.stl", "model", "h1")]).await;
+        indexed(pool, "bins", &[("bin.stl", "model", "h3")]).await;
+        restore_metadata(pool, &serde_json::from_str(&json).unwrap(), false, T, &restorer).await.unwrap();
+        assert_eq!(
+            collections_of(pool).await,
+            vec![
+                ("admin".into(), "Printed".into(), "private".into()),
+                ("admin".into(), "Wishlist".into(), "private".into()),
+                ("ana".into(), "Printed".into(), "shared".into()),
+            ],
+            "ben is unknown here: his collections, with their visibility, go to the restorer"
+        );
+        let ana_fav: String = sqlx::query_scalar("SELECT c.id FROM collections c JOIN users u ON u.id = c.owner_id WHERE u.username = 'ana' AND c.system_key = 'favourites'").fetch_one(pool).await.unwrap();
+        let in_fav: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collection_projects WHERE collection_id = ?1").bind(&ana_fav).fetch_one(pool).await.unwrap();
+        assert_eq!(in_fav, 1, "favourites go back to their own owner");
+        let _ = std::fs::remove_dir_all(dir1);
+        let _ = std::fs::remove_dir_all(dir2);
+    }
+
+    #[tokio::test]
+    async fn backups_without_owners_restore_as_the_restorer_and_shared() {
+        let (db, dir) = db().await;
+        let pool = db.pool();
+        let restorer = user(pool, "root").await;
+        indexed(pool, "dragon", &[("dragon.stl", "model", "h1")]).await;
+        let old_file = r#"{
+            "format": "lima-metadata", "version": 1, "exported_at": "2026-01-01T00:00:00Z",
+            "collections": [
+                {"name": "Desk", "description": "d", "created_at": "2026-01-01T00:00:00Z"},
+                {"name": "Favourites", "system_key": "favourites", "created_at": "2026-01-01T00:00:00Z"},
+                {"name": "Empty", "created_at": "2026-01-01T00:00:00Z"}
+            ],
+            "projects": [{
+                "folder_path": "dragon", "name": "Dragon", "created_at": "2026-01-01T00:00:00Z",
+                "collections": [
+                    {"name": "Desk", "added_at": "2026-01-02T00:00:00Z"},
+                    {"system_key": "favourites", "added_at": "2026-01-02T00:00:00Z"}
+                ]
+            }],
+            "collection_sources": [{"collection": "Desk", "source": "makerworld", "source_id": "1", "url": "https://makerworld.com/en/collections/1"}]
+        }"#;
+        let backup: MetadataBackup = serde_json::from_str(old_file).unwrap();
+        let r = restore_metadata(pool, &backup, false, T, &restorer).await.unwrap();
+        assert_eq!((r.collection_links_added, r.collection_sources_added), (2, 1));
+        assert_eq!(
+            collections_of(pool).await,
+            vec![("root".into(), "Desk".into(), "shared".into()), ("root".into(), "Empty".into(), "shared".into())]
+        );
+        let fav: (String, String) = sqlx::query_as("SELECT visibility, owner_id FROM collections WHERE system_key = 'favourites'").fetch_one(pool).await.unwrap();
+        assert_eq!(fav, ("private".into(), restorer.clone()));
+        let source_owner: String = sqlx::query_scalar("SELECT c.owner_id FROM collection_sources s JOIN collections c ON c.id = s.collection_id").fetch_one(pool).await.unwrap();
+        assert_eq!(source_owner, restorer);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
