@@ -1,4 +1,7 @@
-use axum::{extract::{Path, State}, http::StatusCode};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+};
 
 use super::{db_error, editable, not_found, protected};
 use crate::auth::CurrentUser;
@@ -31,5 +34,9 @@ pub async fn delete_collection(
     let deleted = lima_db::queries::collections::delete_collection(pool, &collection_id)
         .await
         .map_err(db_error)?;
-    if deleted { Ok(StatusCode::NO_CONTENT) } else { Err(not_found()) }
+    if deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found())
+    }
 }

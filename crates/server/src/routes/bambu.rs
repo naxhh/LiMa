@@ -113,19 +113,26 @@ fn set_cookie(token: &str, request: &HeaderMap) -> HeaderValue {
         .filter(|s| *s > 0)
         .unwrap_or(DEFAULT_MAX_AGE);
     let secure = if secure(request) { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!("{COOKIE}={token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"))
-        .expect("token characters were validated")
+    HeaderValue::from_str(&format!(
+        "{COOKIE}={token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
+    ))
+    .expect("token characters were validated")
 }
 
 pub fn clear_cookie() -> HeaderValue {
-    HeaderValue::from_str(&format!("{COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0")).unwrap()
+    HeaderValue::from_str(&format!(
+        "{COOKIE}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0"
+    ))
+    .unwrap()
 }
 
 /// Tokens go into a cookie as-is, so they must be plain cookie-safe ASCII.
 fn valid_token(token: &str) -> bool {
     !token.is_empty()
         && token.len() <= 8192
-        && token.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b';' | b',' | b'"' | b'\\'))
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b';' | b',' | b'"' | b'\\'))
 }
 
 /// 401 asking the UI to log in to Bambu again, dropping the stale cookie.
@@ -142,10 +149,16 @@ pub fn login_required() -> Response {
 
 fn auth_error(e: AuthError) -> ApiErrorResponse {
     match e {
-        AuthError::BadCredentials => {
-            ApiErrorResponse::new(StatusCode::UNAUTHORIZED, "bambu_bad_credentials", "Wrong email or password.")
-        }
-        AuthError::CodeIncorrect => ApiErrorResponse::new(StatusCode::BAD_REQUEST, "bambu_code_incorrect", "The code is incorrect."),
+        AuthError::BadCredentials => ApiErrorResponse::new(
+            StatusCode::UNAUTHORIZED,
+            "bambu_bad_credentials",
+            "Wrong email or password.",
+        ),
+        AuthError::CodeIncorrect => ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "bambu_code_incorrect",
+            "The code is incorrect.",
+        ),
         AuthError::CodeExpired => ApiErrorResponse::new(
             StatusCode::BAD_REQUEST,
             "bambu_code_expired",
@@ -153,18 +166,32 @@ fn auth_error(e: AuthError) -> ApiErrorResponse {
         ),
         AuthError::Other(e) => {
             tracing::warn!("Bambu login failed: {e}");
-            ApiErrorResponse::new(StatusCode::BAD_GATEWAY, "bambu_upstream", "Bambu login failed.").with_cause(&e.to_string())
+            ApiErrorResponse::new(
+                StatusCode::BAD_GATEWAY,
+                "bambu_upstream",
+                "Bambu login failed.",
+            )
+            .with_cause(&e.to_string())
         }
     }
 }
 
 fn logged_in(token: String, request: &HeaderMap) -> Result<Response, ApiErrorResponse> {
     if !valid_token(&token) {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_GATEWAY, "bambu_upstream", "Bambu returned an unusable token."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_GATEWAY,
+            "bambu_upstream",
+            "Bambu returned an unusable token.",
+        ));
     }
-    let body = BambuLoginResponse { status: "logged_in".into(), tfa_key: None, expires_at: bambu::token_expiry(&token) };
+    let body = BambuLoginResponse {
+        status: "logged_in".into(),
+        tfa_key: None,
+        expires_at: bambu::token_expiry(&token),
+    };
     let mut res = (StatusCode::OK, Json(body)).into_response();
-    res.headers_mut().append(header::SET_COOKIE, set_cookie(&token, request));
+    res.headers_mut()
+        .append(header::SET_COOKIE, set_cookie(&token, request));
     Ok(res)
 }
 
@@ -177,19 +204,35 @@ fn logged_in(token: String, request: &HeaderMap) -> Result<Response, ApiErrorRes
 )]
 pub async fn bambu_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let Some(token) = token_from_headers(&headers) else {
-        return Json(BambuStatusResponse { logged_in: false, expires_at: None }).into_response();
+        return Json(BambuStatusResponse {
+            logged_in: false,
+            expires_at: None,
+        })
+        .into_response();
     };
     match bambu::verify_token(&state.http, &token).await {
-        Ok(true) => Json(BambuStatusResponse { logged_in: true, expires_at: bambu::token_expiry(&token) }).into_response(),
+        Ok(true) => Json(BambuStatusResponse {
+            logged_in: true,
+            expires_at: bambu::token_expiry(&token),
+        })
+        .into_response(),
         Ok(false) => {
-            let mut res = Json(BambuStatusResponse { logged_in: false, expires_at: None }).into_response();
+            let mut res = Json(BambuStatusResponse {
+                logged_in: false,
+                expires_at: None,
+            })
+            .into_response();
             res.headers_mut().append(header::SET_COOKIE, clear_cookie());
             res
         }
         // Bambu unreachable: keep the cookie and report what we know.
         Err(e) => {
             tracing::warn!("Could not check Bambu token: {e}");
-            Json(BambuStatusResponse { logged_in: true, expires_at: bambu::token_expiry(&token) }).into_response()
+            Json(BambuStatusResponse {
+                logged_in: true,
+                expires_at: bambu::token_expiry(&token),
+            })
+            .into_response()
         }
     }
 }
@@ -211,16 +254,29 @@ pub async fn bambu_login(
 ) -> Result<Response, ApiErrorResponse> {
     let account = body.account.trim();
     if account.is_empty() || body.password.is_empty() {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "missing_fields", "Email and password are required."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "missing_fields",
+            "Email and password are required.",
+        ));
     }
-    match bambu::login(&state.http, account, &body.password).await.map_err(auth_error)? {
+    match bambu::login(&state.http, account, &body.password)
+        .await
+        .map_err(auth_error)?
+    {
         LoginOutcome::Token(token) => logged_in(token, &headers),
-        LoginOutcome::CodeSent => {
-            Ok(Json(BambuLoginResponse { status: "code_sent".into(), tfa_key: None, expires_at: None }).into_response())
-        }
-        LoginOutcome::TfaRequired { tfa_key } => {
-            Ok(Json(BambuLoginResponse { status: "tfa_required".into(), tfa_key: Some(tfa_key), expires_at: None }).into_response())
-        }
+        LoginOutcome::CodeSent => Ok(Json(BambuLoginResponse {
+            status: "code_sent".into(),
+            tfa_key: None,
+            expires_at: None,
+        })
+        .into_response()),
+        LoginOutcome::TfaRequired { tfa_key } => Ok(Json(BambuLoginResponse {
+            status: "tfa_required".into(),
+            tfa_key: Some(tfa_key),
+            expires_at: None,
+        })
+        .into_response()),
     }
 }
 
@@ -240,10 +296,21 @@ pub async fn bambu_send_code(
 ) -> Result<Response, ApiErrorResponse> {
     let account = body.account.trim();
     if account.is_empty() {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "missing_fields", "Email is required."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "missing_fields",
+            "Email is required.",
+        ));
     }
-    bambu::send_email_code(&state.http, account).await.map_err(auth_error)?;
-    Ok(Json(BambuLoginResponse { status: "code_sent".into(), tfa_key: None, expires_at: None }).into_response())
+    bambu::send_email_code(&state.http, account)
+        .await
+        .map_err(auth_error)?;
+    Ok(Json(BambuLoginResponse {
+        status: "code_sent".into(),
+        tfa_key: None,
+        expires_at: None,
+    })
+    .into_response())
 }
 
 #[utoipa::path(
@@ -261,7 +328,9 @@ pub async fn bambu_login_code(
     headers: HeaderMap,
     Json(body): Json<BambuCodeRequest>,
 ) -> Result<Response, ApiErrorResponse> {
-    let token = bambu::login_with_code(&state.http, body.account.trim(), &body.code).await.map_err(auth_error)?;
+    let token = bambu::login_with_code(&state.http, body.account.trim(), &body.code)
+        .await
+        .map_err(auth_error)?;
     logged_in(token, &headers)
 }
 
@@ -280,7 +349,9 @@ pub async fn bambu_login_tfa(
     headers: HeaderMap,
     Json(body): Json<BambuTfaRequest>,
 ) -> Result<Response, ApiErrorResponse> {
-    let token = bambu::login_with_tfa(&state.http, &body.tfa_key, &body.code).await.map_err(auth_error)?;
+    let token = bambu::login_with_tfa(&state.http, &body.tfa_key, &body.code)
+        .await
+        .map_err(auth_error)?;
     logged_in(token, &headers)
 }
 
@@ -299,15 +370,32 @@ pub async fn bambu_set_token(
     headers: HeaderMap,
     Json(body): Json<BambuTokenRequest>,
 ) -> Result<Response, ApiErrorResponse> {
-    let token = body.token.trim().trim_start_matches("Bearer ").trim().to_string();
+    let token = body
+        .token
+        .trim()
+        .trim_start_matches("Bearer ")
+        .trim()
+        .to_string();
     if !valid_token(&token) {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_token", "That does not look like a token."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_token",
+            "That does not look like a token.",
+        ));
     }
     match bambu::verify_token(&state.http, &token).await {
         Ok(true) => logged_in(token, &headers),
-        Ok(false) => Err(ApiErrorResponse::new(StatusCode::UNAUTHORIZED, "bambu_token_rejected", "Bambu rejected this token.")),
-        Err(e) => Err(ApiErrorResponse::new(StatusCode::BAD_GATEWAY, "bambu_upstream", "Could not check the token with Bambu.")
-            .with_cause(&e.to_string())),
+        Ok(false) => Err(ApiErrorResponse::new(
+            StatusCode::UNAUTHORIZED,
+            "bambu_token_rejected",
+            "Bambu rejected this token.",
+        )),
+        Err(e) => Err(ApiErrorResponse::new(
+            StatusCode::BAD_GATEWAY,
+            "bambu_upstream",
+            "Could not check the token with Bambu.",
+        )
+        .with_cause(&e.to_string())),
     }
 }
 
@@ -329,7 +417,10 @@ mod tests {
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
         for (k, v) in pairs {
-            h.append(axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+            h.append(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                HeaderValue::from_str(v).unwrap(),
+            );
         }
         h
     }
@@ -348,13 +439,19 @@ mod tests {
 
     #[test]
     fn the_header_wins_over_the_cookie() {
-        let h = headers(&[("x-bambu-token", "from-header"), ("cookie", "lima_bambu_token=from-cookie")]);
+        let h = headers(&[
+            ("x-bambu-token", "from-header"),
+            ("cookie", "lima_bambu_token=from-cookie"),
+        ]);
         assert_eq!(token_from_headers(&h).as_deref(), Some("from-header"));
     }
 
     #[test]
     fn an_empty_header_falls_back_to_the_cookie() {
-        let h = headers(&[("x-bambu-token", "  "), ("cookie", "lima_bambu_token=from-cookie")]);
+        let h = headers(&[
+            ("x-bambu-token", "  "),
+            ("cookie", "lima_bambu_token=from-cookie"),
+        ]);
         assert_eq!(token_from_headers(&h).as_deref(), Some("from-cookie"));
         assert_eq!(token_from_headers(&HeaderMap::new()), None);
     }
@@ -362,9 +459,15 @@ mod tests {
     #[test]
     fn reads_token_cookie() {
         let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, HeaderValue::from_static("theme=dark; lima_bambu_token=abc.def.ghi; x=1"));
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("theme=dark; lima_bambu_token=abc.def.ghi; x=1"),
+        );
         assert_eq!(token_from_headers(&headers).as_deref(), Some("abc.def.ghi"));
-        headers.insert(header::COOKIE, HeaderValue::from_static("lima_bambu_token="));
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("lima_bambu_token="),
+        );
         assert_eq!(token_from_headers(&headers), None);
     }
 
@@ -373,10 +476,20 @@ mod tests {
         let mut headers = HeaderMap::new();
         let plain = set_cookie("tok", &headers);
         let plain = plain.to_str().unwrap();
-        assert!(plain.starts_with("lima_bambu_token=tok; Path=/api; HttpOnly; SameSite=Strict; Max-Age=2592000"), "{plain}");
+        assert!(
+            plain.starts_with(
+                "lima_bambu_token=tok; Path=/api; HttpOnly; SameSite=Strict; Max-Age=2592000"
+            ),
+            "{plain}"
+        );
         assert!(!plain.contains("Secure"));
         headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
-        assert!(set_cookie("tok", &headers).to_str().unwrap().ends_with("; Secure"));
+        assert!(
+            set_cookie("tok", &headers)
+                .to_str()
+                .unwrap()
+                .ends_with("; Secure")
+        );
     }
 
     #[test]

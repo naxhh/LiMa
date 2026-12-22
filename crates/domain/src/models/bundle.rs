@@ -1,9 +1,9 @@
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BundleMeta {
     pub uploaded_at: String,
-    pub files: Vec<FileMeta>
+    pub files: Vec<FileMeta>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

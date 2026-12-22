@@ -23,7 +23,11 @@ async fn app_with_ui() -> TestApp {
     let ui = &app.state.paths.ui;
     std::fs::create_dir_all(ui.join("assets")).unwrap();
     std::fs::write(ui.join("index.html"), "<!doctype html>".repeat(200)).unwrap();
-    std::fs::write(ui.join("assets/index-abc123.js"), "console.log(1);".repeat(200)).unwrap();
+    std::fs::write(
+        ui.join("assets/index-abc123.js"),
+        "console.log(1);".repeat(200),
+    )
+    .unwrap();
     app
 }
 
@@ -35,12 +39,20 @@ async fn hashed_ui_files_are_compressed_and_immutable() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-encoding"], "gzip");
     assert_eq!(headers["vary"], "accept-encoding");
-    assert_eq!(headers["cache-control"], "public, max-age=31536000, immutable");
+    assert_eq!(
+        headers["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
     assert!(body.len() < 3000, "{} bytes", body.len());
 
-    let req = Request::get("/assets/index-abc123.js").body(Body::empty()).unwrap();
+    let req = Request::get("/assets/index-abc123.js")
+        .body(Body::empty())
+        .unwrap();
     let (_, headers, body) = app.send_response(req).await;
-    assert!(!headers.contains_key("content-encoding"), "only for clients that accept it");
+    assert!(
+        !headers.contains_key("content-encoding"),
+        "only for clients that accept it"
+    );
     assert_eq!(body.len(), 3000);
 }
 
@@ -59,7 +71,12 @@ async fn the_ui_shell_is_never_immutable() {
     // Revalidating that shell answers 304 without a content type.
     let (_, headers, _) = get(&app, "/assets/index-gone.js", &[]).await;
     let modified = headers["last-modified"].to_str().unwrap();
-    let (status, headers, _) = get(&app, "/assets/index-gone.js", &[("if-modified-since", modified)]).await;
+    let (status, headers, _) = get(
+        &app,
+        "/assets/index-gone.js",
+        &[("if-modified-since", modified)],
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_MODIFIED);
     assert!(!headers.contains_key("cache-control"), "{headers:?}");
 }
@@ -75,17 +92,32 @@ async fn library_files_and_downloads_are_sent_as_they_are() {
     assert_eq!(headers["content-length"], "3000");
     assert_eq!(headers["accept-ranges"], "bytes");
 
-    let (status, headers, body) = get(&app, "/media/library/lamp/notes.json", &[("range", "bytes=3-8")]).await;
-    assert_eq!((status, body.as_slice()), (StatusCode::PARTIAL_CONTENT, b"[1][1]".as_slice()));
+    let (status, headers, body) = get(
+        &app,
+        "/media/library/lamp/notes.json",
+        &[("range", "bytes=3-8")],
+    )
+    .await;
+    assert_eq!(
+        (status, body.as_slice()),
+        (StatusCode::PARTIAL_CONTENT, b"[1][1]".as_slice())
+    );
     assert_eq!(headers["content-range"], "bytes 3-8/3000");
     assert_eq!(headers["content-length"], "6");
 
     // JSON is compressed, unless it is a file to save.
     for i in 0..20 {
-        app.post("/api/tags", json!({ "name": format!("a tag with a long name {i}") })).await;
+        app.post(
+            "/api/tags",
+            json!({ "name": format!("a tag with a long name {i}") }),
+        )
+        .await;
     }
     let (_, headers, _) = get(&app, "/api/tags", &[]).await;
     assert_eq!(headers["content-encoding"], "gzip");
     let (_, headers, body) = get(&app, "/api/metadata/export", &[]).await;
-    assert!(body.len() > 1024 && !headers.contains_key("content-encoding"), "{headers:?}");
+    assert!(
+        body.len() > 1024 && !headers.contains_key("content-encoding"),
+        "{headers:?}"
+    );
 }

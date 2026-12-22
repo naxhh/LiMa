@@ -68,8 +68,10 @@ pub async fn project_summaries(
     project_ids: &[String],
     viewer: &Viewer,
 ) -> Result<HashMap<String, ProjectSummary>, sqlx::Error> {
-    let mut out: HashMap<String, ProjectSummary> =
-        project_ids.iter().map(|id| (id.clone(), ProjectSummary::default())).collect();
+    let mut out: HashMap<String, ProjectSummary> = project_ids
+        .iter()
+        .map(|id| (id.clone(), ProjectSummary::default()))
+        .collect();
     if project_ids.is_empty() {
         return Ok(out);
     }
@@ -116,10 +118,15 @@ pub async fn project_summaries(
     let mut previews: HashMap<String, (usize, String)> = HashMap::new();
     const PREVIEW_ORDER: [&str; 3] = ["3MF", "STL", "OBJ"];
     for m in models {
-        if let Some(ext) = std::path::Path::new(&m.file_path).extension().and_then(|e| e.to_str()) {
+        if let Some(ext) = std::path::Path::new(&m.file_path)
+            .extension()
+            .and_then(|e| e.to_str())
+        {
             let ext = ext.to_ascii_uppercase();
             if let Some(rank) = PREVIEW_ORDER.iter().position(|e| *e == ext) {
-                let best = previews.entry(m.project_id.clone()).or_insert((rank, m.id.clone()));
+                let best = previews
+                    .entry(m.project_id.clone())
+                    .or_insert((rank, m.id.clone()));
                 if rank < best.0 {
                     *best = (rank, m.id.clone());
                 }
@@ -152,7 +159,11 @@ pub async fn project_summaries(
     .await?;
     for t in tags {
         if let Some(s) = out.get_mut(&t.project_id) {
-            s.tags.push(SummaryTag { id: t.id, name: t.name, color: t.color });
+            s.tags.push(SummaryTag {
+                id: t.id,
+                name: t.name,
+                color: t.color,
+            });
         }
     }
 
@@ -199,7 +210,10 @@ pub async fn project_summaries(
             match m.system_key.as_deref() {
                 Some(FAVOURITES_KEY) => s.is_favourite = true,
                 Some(_) => {}
-                None => s.collections.push(SummaryCollection { id: m.id, name: m.name }),
+                None => s.collections.push(SummaryCollection {
+                    id: m.id,
+                    name: m.name,
+                }),
             }
         }
     }
@@ -238,7 +252,9 @@ mod tests {
     async fn summaries_count_assets_formats_and_tags() {
         let dir = std::env::temp_dir().join(format!("lima-db-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display())).await.unwrap();
+        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display()))
+            .await
+            .unwrap();
         db.migrate().await.unwrap();
         let pool = db.pool();
 
@@ -247,27 +263,56 @@ mod tests {
             sqlx::query("INSERT INTO projects (id, folder_path, name, created_at, updated_at) VALUES (?1, ?2, ?2, ?3, ?3)")
                 .bind(id).bind(name).bind(NOW).execute(pool).await.unwrap();
         }
-        for (path, kind, size) in [("x.stl", "model", 10), ("y.3mf", "model", 20), ("z.STL", "model", 5), ("p.jpg", "image", 7)] {
+        for (path, kind, size) in [
+            ("x.stl", "model", 10),
+            ("y.3mf", "model", 20),
+            ("z.STL", "model", 5),
+            ("p.jpg", "image", 7),
+        ] {
             sqlx::query("INSERT INTO assets (id, project_id, file_path, kind, size_bytes, mtime, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)")
                 .bind(Uuid::new_v4().to_string()).bind(&a).bind(path).bind(kind).bind(size).bind(NOW)
                 .execute(pool).await.unwrap();
         }
         let mut tx = pool.begin().await.unwrap();
-        let ids = crate::queries::tags::ensure_tags(&mut tx, &["PLA".to_string(), "desk".to_string()], NOW).await.unwrap();
-        crate::queries::tags::set_project_tags(&mut tx, &a, &ids).await.unwrap();
+        let ids = crate::queries::tags::ensure_tags(
+            &mut tx,
+            &["PLA".to_string(), "desk".to_string()],
+            NOW,
+        )
+        .await
+        .unwrap();
+        crate::queries::tags::set_project_tags(&mut tx, &a, &ids)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         let viewer = Viewer::default();
-        let s = project_summaries(pool, &[a.clone(), b.clone()], &viewer).await.unwrap();
+        let s = project_summaries(pool, &[a.clone(), b.clone()], &viewer)
+            .await
+            .unwrap();
         let sa = &s[&a];
-        assert_eq!((sa.asset_count, sa.model_count, sa.image_count, sa.total_bytes), (4, 3, 1, 42));
+        assert_eq!(
+            (
+                sa.asset_count,
+                sa.model_count,
+                sa.image_count,
+                sa.total_bytes
+            ),
+            (4, 3, 1, 42)
+        );
         assert_eq!(sa.model_formats, vec!["3MF", "STL"]);
-        assert_eq!(sa.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["desk", "PLA"]);
+        assert_eq!(
+            sa.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            vec!["desk", "PLA"]
+        );
         assert_eq!(s[&b].asset_count, 0);
         assert!(s[&b].tags.is_empty());
 
         let stats = library_stats(pool).await.unwrap();
-        assert_eq!((stats.projects, stats.assets, stats.total_bytes), (2, 4, 42));
+        assert_eq!(
+            (stats.projects, stats.assets, stats.total_bytes),
+            (2, 4, 42)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

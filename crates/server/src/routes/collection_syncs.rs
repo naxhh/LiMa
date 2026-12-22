@@ -85,13 +85,22 @@ pub struct HistoryParams {
 }
 
 fn db_error(e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 fn run_response(state: &AppState, r: RunRow) -> CollectionSyncRun {
     CollectionSyncRun {
         failed: serde_json::from_str(&r.failures_json).unwrap_or_default(),
-        progress: if r.status == "running" { collection_sync::job(state, &r.id) } else { None },
+        progress: if r.status == "running" {
+            collection_sync::job(state, &r.id)
+        } else {
+            None
+        },
         id: r.id,
         collection_id: r.collection_id,
         collection_name: r.collection_name,
@@ -113,11 +122,16 @@ fn run_response(state: &AppState, r: RunRow) -> CollectionSyncRun {
     tag = "Sync",
     responses((status = 200, description = "Imported collections and when they sync next", body = CollectionSyncsResponse))
 )]
-pub async fn list_collection_syncs(State(state): State<AppState>) -> Result<Json<CollectionSyncsResponse>, ApiErrorResponse> {
+pub async fn list_collection_syncs(
+    State(state): State<AppState>,
+) -> Result<Json<CollectionSyncsResponse>, ApiErrorResponse> {
     let hours = state.collection_sync_hours;
     let mut rows = db::overview(state.db.pool()).await.map_err(db_error)?;
     rows.sort_by(|a, b| {
-        let due = |r: &db::OverviewRow| (r.keep_in_sync && hours > 0).then(|| collection_sync::next_sync_at(r.last_synced_at.as_deref(), hours));
+        let due = |r: &db::OverviewRow| {
+            (r.keep_in_sync && hours > 0)
+                .then(|| collection_sync::next_sync_at(r.last_synced_at.as_deref(), hours))
+        };
         match (due(a), due(b)) {
             (Some(x), Some(y)) => x.cmp(&y),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -128,8 +142,11 @@ pub async fn list_collection_syncs(State(state): State<AppState>) -> Result<Json
     let items = rows
         .into_iter()
         .map(|r| CollectionSyncItem {
-            next_sync_at: (r.keep_in_sync && hours > 0)
-                .then(|| collection_sync::next_sync_at(r.last_synced_at.as_deref(), hours).format(&Rfc3339).unwrap_or_default()),
+            next_sync_at: (r.keep_in_sync && hours > 0).then(|| {
+                collection_sync::next_sync_at(r.last_synced_at.as_deref(), hours)
+                    .format(&Rfc3339)
+                    .unwrap_or_default()
+            }),
             job_id: collection_sync::running_job(&state, &r.collection_id),
             collection_id: r.collection_id,
             name: r.name,
@@ -140,7 +157,10 @@ pub async fn list_collection_syncs(State(state): State<AppState>) -> Result<Json
             last_error: r.last_error,
         })
         .collect();
-    Ok(Json(CollectionSyncsResponse { interval_hours: hours, items }))
+    Ok(Json(CollectionSyncsResponse {
+        interval_hours: hours,
+        items,
+    }))
 }
 
 #[utoipa::path(
@@ -153,11 +173,16 @@ pub async fn list_collection_syncs(State(state): State<AppState>) -> Result<Json
         (status = 404, description = "Unknown run", body = ApiErrorBody),
     )
 )]
-pub async fn get_collection_sync_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Result<Json<CollectionSyncRun>, ApiErrorResponse> {
+pub async fn get_collection_sync_run(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+) -> Result<Json<CollectionSyncRun>, ApiErrorResponse> {
     let r = db::get_run(state.db.pool(), &run_id)
         .await
         .map_err(db_error)?
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "run_not_found", "Unknown run"))?;
+        .ok_or_else(|| {
+            ApiErrorResponse::new(StatusCode::NOT_FOUND, "run_not_found", "Unknown run")
+        })?;
     Ok(Json(run_response(&state, r)))
 }
 
@@ -168,24 +193,51 @@ pub async fn get_collection_sync_run(State(state): State<AppState>, Path(run_id)
     params(HistoryParams),
     responses((status = 200, description = "Library and collection runs, newest first", body = SyncHistoryResponse))
 )]
-pub async fn sync_history(State(state): State<AppState>, Query(params): Query<HistoryParams>) -> Result<Json<SyncHistoryResponse>, ApiErrorResponse> {
+pub async fn sync_history(
+    State(state): State<AppState>,
+    Query(params): Query<HistoryParams>,
+) -> Result<Json<SyncHistoryResponse>, ApiErrorResponse> {
     let limit = params.limit.unwrap_or(20).clamp(1, 100);
-    let before = params.cursor.as_deref().and_then(|c| c.split_once('|')).map(|(t, id)| (t.to_string(), id.to_string()));
+    let before = params
+        .cursor
+        .as_deref()
+        .and_then(|c| c.split_once('|'))
+        .map(|(t, id)| (t.to_string(), id.to_string()));
     let pool = state.db.pool();
 
     // Both lists filtered by the same cursor, merged, cut to `limit`.
     let library = lima_db::queries::sync::list_runs(
         pool,
         limit,
-        before.as_ref().map(|(t, id)| lima_domain::pagination::Cursor { updated_at: t.clone(), id: id.clone(), rank: None, sort: None, sort_value: None }),
+        before
+            .as_ref()
+            .map(|(t, id)| lima_domain::pagination::Cursor {
+                updated_at: t.clone(),
+                id: id.clone(),
+                rank: None,
+                sort: None,
+                sort_value: None,
+            }),
     )
     .await
     .map_err(db_error)?;
-    let collections = db::list_runs(pool, limit, before.as_ref().map(|(t, id)| (t.as_str(), id.as_str()))).await.map_err(db_error)?;
+    let collections = db::list_runs(
+        pool,
+        limit,
+        before.as_ref().map(|(t, id)| (t.as_str(), id.as_str())),
+    )
+    .await
+    .map_err(db_error)?;
 
     let mut items: Vec<SyncHistoryItem> = library
         .into_iter()
-        .map(|r| SyncHistoryItem { kind: "library".into(), id: r.id.clone(), started_at: r.started_at.clone(), library: Some(r), collection: None })
+        .map(|r| SyncHistoryItem {
+            kind: "library".into(),
+            id: r.id.clone(),
+            started_at: r.started_at.clone(),
+            library: Some(r),
+            collection: None,
+        })
         .chain(collections.into_iter().map(|r| SyncHistoryItem {
             kind: "collection".into(),
             id: r.id.clone(),
@@ -194,8 +246,17 @@ pub async fn sync_history(State(state): State<AppState>, Query(params): Query<Hi
             collection: Some(run_response(&state, r)),
         }))
         .collect();
-    items.sort_by(|a, b| (b.started_at.as_deref().unwrap_or(""), &b.id).cmp(&(a.started_at.as_deref().unwrap_or(""), &a.id)));
+    items.sort_by(|a, b| {
+        (b.started_at.as_deref().unwrap_or(""), &b.id)
+            .cmp(&(a.started_at.as_deref().unwrap_or(""), &a.id))
+    });
     items.truncate(limit as usize);
-    let next_cursor = (items.len() as i64 == limit).then(|| items.last().map(|i| format!("{}|{}", i.started_at.as_deref().unwrap_or(""), i.id))).flatten();
+    let next_cursor = (items.len() as i64 == limit)
+        .then(|| {
+            items
+                .last()
+                .map(|i| format!("{}|{}", i.started_at.as_deref().unwrap_or(""), i.id))
+        })
+        .flatten();
     Ok(Json(SyncHistoryResponse { items, next_cursor }))
 }

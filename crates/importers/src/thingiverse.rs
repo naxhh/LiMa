@@ -9,7 +9,10 @@
 use reqwest::header::{AUTHORIZATION, USER_AGENT};
 use serde::Deserialize;
 
-use crate::{ImportError, NameSet, RemoteFile, RemoteImage, RemoteModel, Result, Source, file_kind, html_to_markdown};
+use crate::{
+    ImportError, NameSet, RemoteFile, RemoteImage, RemoteModel, Result, Source, file_kind,
+    html_to_markdown,
+};
 
 const API: &str = "https://api.thingiverse.com";
 const AGENT: &str = concat!("LiMa/", env!("CARGO_PKG_VERSION"));
@@ -62,16 +65,33 @@ struct ImageSize {
 }
 
 fn upstream(message: String) -> ImportError {
-    ImportError::Upstream { site: "thingiverse", message }
+    ImportError::Upstream {
+        site: "thingiverse",
+        message,
+    }
 }
 
-async fn get<T: for<'de> Deserialize<'de>>(client: &reqwest::Client, token: &str, path: &str) -> Result<T> {
-    let res = client.get(format!("{API}{path}")).header(USER_AGENT, AGENT).header(AUTHORIZATION, format!("Bearer {token}")).send().await?;
+async fn get<T: for<'de> Deserialize<'de>>(
+    client: &reqwest::Client,
+    token: &str,
+    path: &str,
+) -> Result<T> {
+    let res = client
+        .get(format!("{API}{path}"))
+        .header(USER_AGENT, AGENT)
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .await?;
     let status = res.status();
     match status.as_u16() {
-        200..=299 => res.json().await.map_err(|e| upstream(format!("{path}: {e}"))),
+        200..=299 => res
+            .json()
+            .await
+            .map_err(|e| upstream(format!("{path}: {e}"))),
         404 => Err(ImportError::NotFound),
-        401 | 403 if is_challenge(&res) => Err(upstream("Cloudflare blocked the request; try again later".into())),
+        401 | 403 if is_challenge(&res) => Err(upstream(
+            "Cloudflare blocked the request; try again later".into(),
+        )),
         401 | 403 => Err(ImportError::TokenRejected),
         _ => Err(upstream(format!("{path} returned {status}"))),
     }
@@ -80,14 +100,20 @@ async fn get<T: for<'de> Deserialize<'de>>(client: &reqwest::Client, token: &str
 /// Cloudflare's bot check answers with an HTML page instead of the API's JSON.
 fn is_challenge(res: &reqwest::Response) -> bool {
     res.headers().contains_key("cf-mitigated")
-        || res.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"))
+        || res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/html"))
 }
 
 pub async fn fetch(client: &reqwest::Client, id: &str, token: Option<&str>) -> Result<RemoteModel> {
     let token = token.ok_or(ImportError::TokenMissing)?;
     let thing: Thing = get(client, token, &format!("/things/{id}")).await?;
     let files: Vec<File> = get(client, token, &format!("/things/{id}/files")).await?;
-    let images: Vec<Image> = get(client, token, &format!("/things/{id}/images")).await.unwrap_or_default();
+    let images: Vec<Image> = get(client, token, &format!("/things/{id}/images"))
+        .await
+        .unwrap_or_default();
     Ok(to_model(thing, files, images))
 }
 
@@ -98,12 +124,22 @@ fn best_image_url(img: &Image) -> Option<String> {
     img.sizes
         .iter()
         .find(|s| s.url.starts_with("https://cdn.thingiverse.com/"))
-        .or_else(|| ORDER.iter().find_map(|want| img.sizes.iter().find(|s| s.kind == "display" && s.size == *want)))
+        .or_else(|| {
+            ORDER.iter().find_map(|want| {
+                img.sizes
+                    .iter()
+                    .find(|s| s.kind == "display" && s.size == *want)
+            })
+        })
         .map(|s| s.url.clone())
 }
 
 /// Images are served behind the same Cloudflare check as the API.
-pub async fn download_image(client: &reqwest::Client, url: &str, dest: &std::path::Path) -> Result<std::path::PathBuf> {
+pub async fn download_image(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &std::path::Path,
+) -> Result<std::path::PathBuf> {
     crate::download_with(client.get(url).header(USER_AGENT, AGENT), dest).await
 }
 
@@ -113,9 +149,23 @@ pub(crate) fn to_model(t: Thing, files: Vec<File>, images: Vec<Image>) -> Remote
         .iter()
         .filter_map(|img| {
             let url = best_image_url(img)?;
-            let fallback = url.rsplit('/').next().unwrap_or("image.jpg").split('?').next().unwrap_or("image.jpg").to_string();
-            let name = img.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(fallback);
-            Some(RemoteImage { url, name: names.claim(&name) })
+            let fallback = url
+                .rsplit('/')
+                .next()
+                .unwrap_or("image.jpg")
+                .split('?')
+                .next()
+                .unwrap_or("image.jpg")
+                .to_string();
+            let name = img
+                .name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or(fallback);
+            Some(RemoteImage {
+                url,
+                name: names.claim(&name),
+            })
         })
         .collect();
     let files = files
@@ -135,7 +185,9 @@ pub(crate) fn to_model(t: Thing, files: Vec<File>, images: Vec<Image>) -> Remote
     }
     RemoteModel {
         source: Source::Thingiverse,
-        url: t.public_url.unwrap_or_else(|| format!("https://www.thingiverse.com/thing:{}", t.id)),
+        url: t
+            .public_url
+            .unwrap_or_else(|| format!("https://www.thingiverse.com/thing:{}", t.id)),
         source_id: t.id.to_string(),
         name: t.name.trim().to_string(),
         description,
@@ -149,9 +201,21 @@ pub(crate) fn to_model(t: Thing, files: Vec<File>, images: Vec<Image>) -> Remote
 
 /// Where one file downloads from: the API answers with a redirect to the file, which is
 /// followed with the same token.
-pub async fn download(client: &reqwest::Client, file: &RemoteFile, token: &str, dest: &std::path::Path) -> Result<std::path::PathBuf> {
+pub async fn download(
+    client: &reqwest::Client,
+    file: &RemoteFile,
+    token: &str,
+    dest: &std::path::Path,
+) -> Result<std::path::PathBuf> {
     let url = format!("{API}/files/{}/download", file.id);
-    crate::download_with(client.get(url).header(USER_AGENT, AGENT).header(AUTHORIZATION, format!("Bearer {token}")), dest).await
+    crate::download_with(
+        client
+            .get(url)
+            .header(USER_AGENT, AGENT)
+            .header(AUTHORIZATION, format!("Bearer {token}")),
+        dest,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -194,10 +258,27 @@ mod tests {
         assert_eq!(m.description, "The **jolly** torture test");
         assert_eq!(m.tags, vec!["benchy", "boat"]);
         assert_eq!(m.images.len(), 2, "images without a picture are skipped");
-        assert_eq!(m.images[0].url, "https://cdn.thingiverse.com/assets/ee/benchy.jpg", "the original");
-        assert_eq!(m.images[1].url, "https://resize.thingiverse.com/l/side.png", "else the biggest resized one");
+        assert_eq!(
+            m.images[0].url, "https://cdn.thingiverse.com/assets/ee/benchy.jpg",
+            "the original"
+        );
+        assert_eq!(
+            m.images[1].url, "https://resize.thingiverse.com/l/side.png",
+            "else the biggest resized one"
+        );
         assert_eq!(m.images[1].name, "side.png");
-        let files: Vec<(&str, &str, &str)> = m.files.iter().map(|f| (f.id.as_str(), f.name.as_str(), f.kind.as_str())).collect();
-        assert_eq!(files, vec![("1", "3DBenchy.stl", "model"), ("2", "3DBenchy-2.stl", "model"), ("3", "readme.txt", "other")]);
+        let files: Vec<(&str, &str, &str)> = m
+            .files
+            .iter()
+            .map(|f| (f.id.as_str(), f.name.as_str(), f.kind.as_str()))
+            .collect();
+        assert_eq!(
+            files,
+            vec![
+                ("1", "3DBenchy.stl", "model"),
+                ("2", "3DBenchy-2.stl", "model"),
+                ("3", "readme.txt", "other")
+            ]
+        );
     }
 }

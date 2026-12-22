@@ -28,14 +28,19 @@ impl LoginThrottle {
         let entries = self.entries.lock().unwrap();
         let entry = entries.get(&key(username, ip))?;
         let unlock = entry.last_failure + LOCKOUT;
-        (entry.failures >= MAX_FAILURES).then(|| unlock.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero())
+        (entry.failures >= MAX_FAILURES)
+            .then(|| unlock.saturating_duration_since(Instant::now()))
+            .filter(|d| !d.is_zero())
     }
 
     pub fn record_failure(&self, username: &str, ip: &str) {
         let now = Instant::now();
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|_, e| now.duration_since(e.last_failure) < LOCKOUT);
-        let entry = entries.entry(key(username, ip)).or_insert(Entry { failures: 0, last_failure: now });
+        let entry = entries.entry(key(username, ip)).or_insert(Entry {
+            failures: 0,
+            last_failure: now,
+        });
         entry.failures += 1;
         entry.last_failure = now;
     }
@@ -61,7 +66,10 @@ mod tests {
         }
         assert!(t.locked_for("admin", "1.1.1.1").is_none());
         t.record_failure("ADMIN", "1.1.1.1");
-        assert!(t.locked_for("admin", "1.1.1.1").is_some(), "case-insensitive");
+        assert!(
+            t.locked_for("admin", "1.1.1.1").is_some(),
+            "case-insensitive"
+        );
         assert!(t.locked_for("admin", "2.2.2.2").is_none(), "other address");
         assert!(t.locked_for("other", "1.1.1.1").is_none(), "other user");
         t.record_success("admin", "1.1.1.1");

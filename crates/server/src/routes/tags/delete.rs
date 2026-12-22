@@ -25,7 +25,11 @@ pub async fn delete_tag(
     match lima_db::queries::tags::delete_tag(state.db.pool(), &tag_id).await {
         Ok(true) => Ok(StatusCode::NO_CONTENT),
         Ok(false) => Err(not_found()),
-        Err(e) => Err(ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to delete tag")
-            .with_cause(&e.to_string())),
+        Err(e) => Err(ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "Failed to delete tag",
+        )
+        .with_cause(&e.to_string())),
     }
 }

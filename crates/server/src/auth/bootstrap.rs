@@ -18,21 +18,32 @@ pub struct FirstPassword {
 /// Gives every user that has no password yet (the seeded admin) one, and makes them change
 /// it at first login. `configured` is `LIMA_ADMIN_PASSWORD`; without it a random one is
 /// generated. Users who already have a password are left alone, so this only acts once.
-pub async fn ensure_first_passwords(pool: &Pool<Sqlite>, configured: Option<&str>) -> Result<Vec<FirstPassword>, String> {
-    let pending = users::awaiting_first_password(pool).await.map_err(|e| e.to_string())?;
+pub async fn ensure_first_passwords(
+    pool: &Pool<Sqlite>,
+    configured: Option<&str>,
+) -> Result<Vec<FirstPassword>, String> {
+    let pending = users::awaiting_first_password(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut done = Vec::new();
     for user in pending {
         let (plain, generated) = match configured {
             Some(p) => {
-                password::validate(p).map_err(|e| format!("LIMA_ADMIN_PASSWORD is not usable: {e}"))?;
+                password::validate(p)
+                    .map_err(|e| format!("LIMA_ADMIN_PASSWORD is not usable: {e}"))?;
                 (p.to_string(), false)
             }
             None => (password::generate(), true),
         };
         let hash = password::hash_async(plain.clone()).await?;
-        let set = users::set_first_password(pool, &user.id, &hash, &crate::backups::now()).await.map_err(|e| e.to_string())?;
+        let set = users::set_first_password(pool, &user.id, &hash, &crate::backups::now())
+            .await
+            .map_err(|e| e.to_string())?;
         if set {
-            done.push(FirstPassword { username: user.username, generated: generated.then_some(plain) });
+            done.push(FirstPassword {
+                username: user.username,
+                generated: generated.then_some(plain),
+            });
         }
     }
     Ok(done)
@@ -78,8 +89,14 @@ pub async fn reset_password(pool: &Pool<Sqlite>, username: &str) -> Result<Strin
         .map_err(|e| ResetError::Other(e.to_string()))?
         .ok_or(ResetError::UnknownUser)?;
     let plain = password::generate();
-    let hash = password::hash_async(plain.clone()).await.map_err(ResetError::Other)?;
-    users::set_password(pool, &user.id, &hash, true, &crate::backups::now()).await.map_err(|e| ResetError::Other(e.to_string()))?;
-    lima_db::queries::sessions::delete_for_user(pool, &user.id, None).await.map_err(|e| ResetError::Other(e.to_string()))?;
+    let hash = password::hash_async(plain.clone())
+        .await
+        .map_err(ResetError::Other)?;
+    users::set_password(pool, &user.id, &hash, true, &crate::backups::now())
+        .await
+        .map_err(|e| ResetError::Other(e.to_string()))?;
+    lima_db::queries::sessions::delete_for_user(pool, &user.id, None)
+        .await
+        .map_err(|e| ResetError::Other(e.to_string()))?;
     Ok(plain)
 }

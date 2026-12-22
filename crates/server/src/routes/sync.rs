@@ -13,7 +13,8 @@ use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
 fn db_error(message: &'static str, e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", message).with_cause(&e.to_string())
+    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", message)
+        .with_cause(&e.to_string())
 }
 
 #[derive(Deserialize, ToSchema, Default)]
@@ -44,7 +45,11 @@ pub async fn start_sync(
         "full" => SyncMode::Full,
         "incremental" => SyncMode::Incremental,
         _ => {
-            return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_mode", "Mode must be 'full' or 'incremental'"));
+            return Err(ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_mode",
+                "Mode must be 'full' or 'incremental'",
+            ));
         }
     };
 
@@ -79,7 +84,9 @@ pub struct SyncStatusResponse {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn sync_status(State(state): State<AppState>) -> Result<Json<SyncStatusResponse>, ApiErrorResponse> {
+pub async fn sync_status(
+    State(state): State<AppState>,
+) -> Result<Json<SyncStatusResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
     let run = match state.sync.current_run_id().await {
         Some(id) => lima_db::queries::sync::get_run(pool, &id).await,
@@ -130,7 +137,14 @@ pub async fn list_sync_runs(
         .as_deref()
         .map(decode_cursor)
         .transpose()
-        .map_err(|e| ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_cursor", "Invalid cursor parameter").with_cause(&e))?;
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "Invalid cursor parameter",
+            )
+            .with_cause(&e)
+        })?;
 
     let items = lima_db::queries::sync::list_runs(state.db.pool(), limit, cursor)
         .await
@@ -138,9 +152,9 @@ pub async fn list_sync_runs(
 
     let next_cursor = if items.len() as i64 == limit {
         items.last().map(|r| {
-            encode_cursor(&Cursor { 
-                updated_at: r.started_at.clone().unwrap_or_default(), 
-                id: r.id.clone(), 
+            encode_cursor(&Cursor {
+                updated_at: r.started_at.clone().unwrap_or_default(),
+                id: r.id.clone(),
                 rank: None,
                 sort: None,
                 sort_value: None,
@@ -172,7 +186,13 @@ pub async fn get_sync_run(
         .await
         .map_err(|e| db_error("Failed to load sync run", e))?
         .map(Json)
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "sync_run_not_found", "Sync run not found"))
+        .ok_or_else(|| {
+            ApiErrorResponse::new(
+                StatusCode::NOT_FOUND,
+                "sync_run_not_found",
+                "Sync run not found",
+            )
+        })
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -212,15 +232,28 @@ pub async fn list_sync_events(
     let pool = state.db.pool();
     let limit = params.limit.unwrap_or(200).clamp(1, 1000);
 
-    if lima_db::queries::sync::get_run(pool, &run_id).await.map_err(|e| db_error("Failed to load sync run", e))?.is_none() {
-        return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "sync_run_not_found", "Sync run not found"));
+    if lima_db::queries::sync::get_run(pool, &run_id)
+        .await
+        .map_err(|e| db_error("Failed to load sync run", e))?
+        .is_none()
+    {
+        return Err(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "sync_run_not_found",
+            "Sync run not found",
+        ));
     }
 
-    let items = lima_db::queries::sync::list_events(pool, &run_id, params.after.unwrap_or(0), limit)
-        .await
-        .map_err(|e| db_error("Failed to list sync events", e))?;
+    let items =
+        lima_db::queries::sync::list_events(pool, &run_id, params.after.unwrap_or(0), limit)
+            .await
+            .map_err(|e| db_error("Failed to list sync events", e))?;
 
-    let next_after = if items.len() as i64 == limit { items.last().map(|e| e.id) } else { None };
+    let next_after = if items.len() as i64 == limit {
+        items.last().map(|e| e.id)
+    } else {
+        None
+    };
 
     Ok(Json(ListSyncEventsResponse { items, next_after }))
 }

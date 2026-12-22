@@ -22,7 +22,10 @@ pub struct WatcherConfig {
 
 impl Default for WatcherConfig {
     fn default() -> Self {
-        Self { quiet_period: Duration::from_secs(5), max_delay: Duration::from_secs(60) }
+        Self {
+            quiet_period: Duration::from_secs(5),
+            max_delay: Duration::from_secs(60),
+        }
     }
 }
 
@@ -44,7 +47,9 @@ fn affected(root: &Path, event: &Event) -> Affected {
         return out;
     }
     for path in &event.paths {
-        let Ok(rel) = path.strip_prefix(root) else { continue };
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
         match rel.components().next() {
             Some(Component::Normal(name)) => {
                 if let Some(name) = name.to_str() {
@@ -119,7 +124,9 @@ async fn event_loop(
 
     loop {
         let deadline = match (blocked, first_event, last_event) {
-            (false, Some(first), Some(last)) => Some((last + config.quiet_period).min(first + config.max_delay)),
+            (false, Some(first), Some(last)) => {
+                Some((last + config.quiet_period).min(first + config.max_delay))
+            }
             _ => None,
         };
 
@@ -221,25 +228,61 @@ mod tests {
     #[test]
     fn maps_paths_to_top_level_folders() {
         let root = Path::new("/lib");
-        let a = affected(root, &ev(EventKind::Create(CreateKind::File), &["/lib/benchy/parts/hull.stl"]));
+        let a = affected(
+            root,
+            &ev(
+                EventKind::Create(CreateKind::File),
+                &["/lib/benchy/parts/hull.stl"],
+            ),
+        );
         assert_eq!(folders(&a), ["benchy"]);
 
-        let rename = ev(EventKind::Modify(ModifyKind::Name(RenameMode::Both)), &["/lib/old", "/lib/new"]);
+        let rename = ev(
+            EventKind::Modify(ModifyKind::Name(RenameMode::Both)),
+            &["/lib/old", "/lib/new"],
+        );
         assert_eq!(folders(&affected(root, &rename)), ["new", "old"]);
     }
 
     #[test]
     fn ignores_reads_hidden_and_outside_paths() {
         let root = Path::new("/lib");
-        assert_eq!(affected(root, &ev(EventKind::Access(AccessKind::Any), &["/lib/benchy/a.stl"])), Affected::default());
-        assert_eq!(affected(root, &ev(EventKind::Create(CreateKind::File), &["/lib/.trash/x"])), Affected::default());
-        assert_eq!(affected(root, &ev(EventKind::Create(CreateKind::File), &["/lib/benchy/.a.swp"])), Affected::default());
-        assert_eq!(affected(root, &ev(EventKind::Create(CreateKind::File), &["/elsewhere/x"])), Affected::default());
+        assert_eq!(
+            affected(
+                root,
+                &ev(EventKind::Access(AccessKind::Any), &["/lib/benchy/a.stl"])
+            ),
+            Affected::default()
+        );
+        assert_eq!(
+            affected(
+                root,
+                &ev(EventKind::Create(CreateKind::File), &["/lib/.trash/x"])
+            ),
+            Affected::default()
+        );
+        assert_eq!(
+            affected(
+                root,
+                &ev(EventKind::Create(CreateKind::File), &["/lib/benchy/.a.swp"])
+            ),
+            Affected::default()
+        );
+        assert_eq!(
+            affected(
+                root,
+                &ev(EventKind::Create(CreateKind::File), &["/elsewhere/x"])
+            ),
+            Affected::default()
+        );
     }
 
     #[test]
     fn root_removal_triggers_rescan() {
-        let a = affected(Path::new("/lib"), &ev(EventKind::Remove(RemoveKind::Folder), &["/lib"]));
+        let a = affected(
+            Path::new("/lib"),
+            &ev(EventKind::Remove(RemoveKind::Folder), &["/lib"]),
+        );
         assert!(a.rescan);
     }
 }

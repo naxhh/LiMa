@@ -1,13 +1,14 @@
 use axum::{
-    Json, extract::{Query, State}, http::StatusCode
+    Json,
+    extract::{Query, State},
+    http::StatusCode,
 };
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use lima_domain::pagination::{Cursor, decode_cursor, encode_cursor};
-use crate::state::AppState;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
-
+use crate::state::AppState;
+use lima_domain::pagination::{Cursor, decode_cursor, encode_cursor};
 
 #[derive(Deserialize, ToSchema)]
 pub struct ListTagsParams {
@@ -67,17 +68,27 @@ pub async fn list_tags(
     let limit = params.limit.unwrap_or(50).clamp(1, 200);
 
     let cursor = match params.cursor {
-        Some(ref c) => Some(decode_cursor(c).map_err(|e| ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_cursor", "Invalid cursor parameter").with_cause(&e))?),
+        Some(ref c) => Some(decode_cursor(c).map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "Invalid cursor parameter",
+            )
+            .with_cause(&e)
+        })?),
         None => None,
     };
 
-    let tags = lima_db::queries::tags::list_tags(
-        state.db.pool(),
-        limit,
-        cursor,
-    )
-    .await
-    .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed listing tags").with_cause(&e.to_string()))?;
+    let tags = lima_db::queries::tags::list_tags(state.db.pool(), limit, cursor)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "DB failed listing tags",
+            )
+            .with_cause(&e.to_string())
+        })?;
 
     let next_cursor = tags.last().map(|last| {
         encode_cursor(&Cursor {
@@ -87,7 +98,7 @@ pub async fn list_tags(
             sort: None,
             sort_value: None,
         })
-    });    
+    });
 
     Ok(Json(ListTagsResponse {
         items: tags.into_iter().map(Tag::from).collect(),

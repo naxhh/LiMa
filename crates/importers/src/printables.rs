@@ -4,7 +4,10 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{ImportError, NameSet, RemoteFile, RemoteImage, RemoteModel, Result, Source, file_kind, html_to_markdown};
+use crate::{
+    ImportError, NameSet, RemoteFile, RemoteImage, RemoteModel, Result, Source, file_kind,
+    html_to_markdown,
+};
 
 const API: &str = "https://api.printables.com/graphql/";
 const MEDIA: &str = "https://media.printables.com/";
@@ -117,22 +120,33 @@ struct DownloadOutput {
     link: String,
 }
 
-async fn gql<T: for<'de> Deserialize<'de>>(client: &reqwest::Client, query: &str, variables: serde_json::Value) -> Result<T> {
+async fn gql<T: for<'de> Deserialize<'de>>(
+    client: &reqwest::Client,
+    query: &str,
+    variables: serde_json::Value,
+) -> Result<T> {
     let res = client
         .post(API)
         .json(&json!({ "query": query, "variables": variables }))
         .send()
         .await?;
     let status = res.status();
-    let body: Gql<T> = res.json().await.map_err(|e| upstream(format!("{status}: {e}")))?;
+    let body: Gql<T> = res
+        .json()
+        .await
+        .map_err(|e| upstream(format!("{status}: {e}")))?;
     if let Some(err) = body.errors.first() {
         return Err(upstream(err.message.clone()));
     }
-    body.data.ok_or_else(|| upstream(format!("{status}: empty response")))
+    body.data
+        .ok_or_else(|| upstream(format!("{status}: empty response")))
 }
 
 fn upstream(message: String) -> ImportError {
-    ImportError::Upstream { site: "printables", message }
+    ImportError::Upstream {
+        site: "printables",
+        message,
+    }
 }
 
 pub async fn fetch(client: &reqwest::Client, id: &str) -> Result<RemoteModel> {
@@ -149,7 +163,10 @@ pub(crate) fn to_model(p: Print) -> RemoteModel {
         .iter()
         .map(|img| {
             let base = img.file_path.rsplit('/').next().unwrap_or("image.jpg");
-            RemoteImage { url: format!("{MEDIA}{}", img.file_path.trim_start_matches('/')), name: names.claim(base) }
+            RemoteImage {
+                url: format!("{MEDIA}{}", img.file_path.trim_start_matches('/')),
+                name: names.claim(base),
+            }
         })
         .collect();
 
@@ -163,10 +180,16 @@ pub(crate) fn to_model(p: Print) -> RemoteModel {
     let files = groups
         .iter()
         .flat_map(|(ty, label, list)| {
-            list.iter().map(|f| (ty.to_string(), label.to_string(), f)).collect::<Vec<_>>()
+            list.iter()
+                .map(|f| (ty.to_string(), label.to_string(), f))
+                .collect::<Vec<_>>()
         })
         .map(|(ty, label, f)| {
-            let kind = if ty == "gcode" || ty == "sla" { "gcode" } else { file_kind(&f.name) };
+            let kind = if ty == "gcode" || ty == "sla" {
+                "gcode"
+            } else {
+                file_kind(&f.name)
+            };
             RemoteFile {
                 id: format!("{ty}:{}", f.id),
                 name: names.claim(&f.name),
@@ -182,7 +205,11 @@ pub(crate) fn to_model(p: Print) -> RemoteModel {
         description = p.summary.clone().unwrap_or_default().trim().to_string();
     }
 
-    let slug = p.slug.as_deref().map(|s| format!("-{s}")).unwrap_or_default();
+    let slug = p
+        .slug
+        .as_deref()
+        .map(|s| format!("-{s}"))
+        .unwrap_or_default();
     RemoteModel {
         source: Source::Printables,
         url: format!("https://www.printables.com/model/{}{slug}", p.id),
@@ -200,10 +227,20 @@ pub(crate) fn to_model(p: Print) -> RemoteModel {
 /// Signed download link for one file. Printables only hands these to signed-in users (an
 /// anonymous request is refused with `turnstile_verification_failed`), so `token` is the
 /// user's `auth.access_token`.
-pub async fn download_url(client: &reqwest::Client, print_id: &str, file: &RemoteFile, token: Option<&str>) -> Result<String> {
-    let (ty, id) = file.id.split_once(':').ok_or_else(|| ImportError::UnknownFile(file.id.clone()))?;
+pub async fn download_url(
+    client: &reqwest::Client,
+    print_id: &str,
+    file: &RemoteFile,
+    token: Option<&str>,
+) -> Result<String> {
+    let (ty, id) = file
+        .id
+        .split_once(':')
+        .ok_or_else(|| ImportError::UnknownFile(file.id.clone()))?;
     let variables = json!({ "id": id, "printId": print_id, "fileType": ty });
-    let mut req = client.post(API).json(&json!({ "query": DOWNLOAD, "variables": variables }));
+    let mut req = client
+        .post(API)
+        .json(&json!({ "query": DOWNLOAD, "variables": variables }));
     if let Some(token) = token {
         req = req.bearer_auth(token);
     }
@@ -212,16 +249,27 @@ pub async fn download_url(client: &reqwest::Client, print_id: &str, file: &Remot
     if status == reqwest::StatusCode::UNAUTHORIZED {
         return Err(ImportError::PrintablesLoginRequired);
     }
-    let body: Gql<DownloadData> = res.json().await.map_err(|e| upstream(format!("{status}: {e}")))?;
+    let body: Gql<DownloadData> = res
+        .json()
+        .await
+        .map_err(|e| upstream(format!("{status}: {e}")))?;
     if let Some(err) = body.errors.first() {
         return Err(upstream(err.message.clone()));
     }
-    let result = body.data.ok_or_else(|| upstream(format!("{status}: empty response")))?.get_download_link;
+    let result = body
+        .data
+        .ok_or_else(|| upstream(format!("{status}: empty response")))?
+        .get_download_link;
     let errors = result.errors.map(|e| e.to_string()).unwrap_or_default();
     match (result.ok, result.output) {
         (true, Some(out)) => Ok(out.link),
-        _ if errors.contains("turnstile_verification_failed") => Err(ImportError::PrintablesLoginRequired),
-        _ => Err(upstream(format!("no download link for {}: {errors}", file.name))),
+        _ if errors.contains("turnstile_verification_failed") => {
+            Err(ImportError::PrintablesLoginRequired)
+        }
+        _ => Err(upstream(format!(
+            "no download link for {}: {errors}",
+            file.name
+        ))),
     }
 }
 
@@ -252,9 +300,16 @@ mod tests {
         assert_eq!(m.url, "https://www.printables.com/model/3161-3d-benchy");
         assert_eq!(m.author.as_deref(), Some("Prusa Research"));
         assert_eq!(m.description, "Hello **world**");
-        assert_eq!(m.images[0].url, "https://media.printables.com/media/prints/3161/images/1_a/benchy.jpg");
+        assert_eq!(
+            m.images[0].url,
+            "https://media.printables.com/media/prints/3161/images/1_a/benchy.jpg"
+        );
         assert_eq!(m.images[1].name, "benchy-2.jpg");
-        let files: Vec<(&str, &str, &str)> = m.files.iter().map(|f| (f.id.as_str(), f.name.as_str(), f.kind.as_str())).collect();
+        let files: Vec<(&str, &str, &str)> = m
+            .files
+            .iter()
+            .map(|f| (f.id.as_str(), f.name.as_str(), f.kind.as_str()))
+            .collect();
         assert_eq!(
             files,
             vec![

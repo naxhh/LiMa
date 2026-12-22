@@ -53,7 +53,12 @@ pub struct LookupCollection {
 }
 
 fn db_error(e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 #[utoipa::path(
@@ -65,31 +70,66 @@ fn db_error(e: sqlx::Error) -> ApiErrorResponse {
         (status = 400, description = "Too many links", body = ApiErrorBody),
     )
 )]
-pub async fn import_lookup(State(state): State<AppState>, user: CurrentUser, Json(body): Json<LookupRequest>) -> Result<Json<LookupResponse>, ApiErrorResponse> {
+pub async fn import_lookup(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(body): Json<LookupRequest>,
+) -> Result<Json<LookupResponse>, ApiErrorResponse> {
     if body.urls.len() > MAX_URLS {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "too_many_urls", "Look up at most 200 links at a time."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "too_many_urls",
+            "Look up at most 200 links at a time.",
+        ));
     }
     let pool = state.db.pool();
     let mut items = Vec::with_capacity(body.urls.len());
     for url in body.urls {
-        let mut item = LookupItem { url: url.clone(), kind: "unsupported".into(), source: None, source_id: None, project: None, collection: None };
+        let mut item = LookupItem {
+            url: url.clone(),
+            kind: "unsupported".into(),
+            source: None,
+            source_id: None,
+            project: None,
+            collection: None,
+        };
         if let Some(model) = lima_importers::parse_url(&url) {
             item.kind = "model".into();
             item.source = Some(source_name(model.source).into());
             item.source_id = Some(model.id.clone());
-            if let Some(project_id) = lima_db::queries::projects_source::project_for_url_patterns(pool, &model.url_like_patterns()).await.map_err(db_error)?
-                && let Some(p) = lima_db::queries::duplicates::describe(pool, &project_id).await.map_err(db_error)?
+            if let Some(project_id) = lima_db::queries::projects_source::project_for_url_patterns(
+                pool,
+                &model.url_like_patterns(),
+            )
+            .await
+            .map_err(db_error)?
+                && let Some(p) = lima_db::queries::duplicates::describe(pool, &project_id)
+                    .await
+                    .map_err(db_error)?
             {
-                item.project = Some(LookupProject { id: p.project_id, name: p.name, cover_asset_id: p.cover_asset_id });
+                item.project = Some(LookupProject {
+                    id: p.project_id,
+                    name: p.name,
+                    cover_asset_id: p.cover_asset_id,
+                });
             }
         } else if let Some(c) = lima_importers::collections::parse_collection_url(&url) {
             item.kind = "collection".into();
             item.source = Some(source_name(c.source).into());
-            if let Some(linked) = lima_db::queries::collection_sources::by_source(pool, source_name(c.source), &c.id).await.map_err(db_error)?
-                && let Some(col) = lima_db::queries::collections::get_collection(pool, &linked.collection_id).await.map_err(db_error)?
+            if let Some(linked) =
+                lima_db::queries::collection_sources::by_source(pool, source_name(c.source), &c.id)
+                    .await
+                    .map_err(db_error)?
+                && let Some(col) =
+                    lima_db::queries::collections::get_collection(pool, &linked.collection_id)
+                        .await
+                        .map_err(db_error)?
                 && col.visible_to(&user.viewer())
             {
-                item.collection = Some(LookupCollection { id: col.id, name: col.name });
+                item.collection = Some(LookupCollection {
+                    id: col.id,
+                    name: col.name,
+                });
             }
             item.source_id = Some(c.id);
         }

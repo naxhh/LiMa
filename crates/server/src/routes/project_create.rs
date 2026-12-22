@@ -1,11 +1,11 @@
-use axum::{extract::{State}, http::StatusCode, Json};
-use serde::{Serialize, Deserialize};
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use axum::{Json, extract::State, http::StatusCode};
+use serde::{Deserialize, Serialize};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
-use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 
 #[derive(Deserialize, ToSchema)]
 pub struct CreateProjectRequest {
@@ -37,7 +37,11 @@ pub async fn create_project(
 ) -> Result<(StatusCode, Json<CreateProjectResponse>), ApiErrorResponse> {
     let name = body.name.trim();
     if name.is_empty() {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "empty_name", "Project name cannot be empty"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "empty_name",
+            "Project name cannot be empty",
+        ));
     }
 
     let description = body.description.unwrap_or_default();
@@ -47,7 +51,13 @@ pub async fn create_project(
         .iter()
         .map(|t| lima_domain::models::tag::normalize_tag_name(t))
         .collect::<Option<Vec<String>>>()
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_tag_name", "Tag names must be 1 to 64 characters"))?;
+        .ok_or_else(|| {
+            ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_tag_name",
+                "Tag names must be 1 to 64 characters",
+            )
+        })?;
     let now = now();
     let folder_path = slugify_string(name);
 
@@ -62,9 +72,14 @@ pub async fn create_project(
         Some(&user.id),
         &now,
     )
-    .await {
+    .await
+    {
         Ok(created) => {
-            tracing::info!("Project created with id {} & path: {}", created.id, created.folder_path);
+            tracing::info!(
+                "Project created with id {} & path: {}",
+                created.id,
+                created.folder_path
+            );
             Ok((
                 StatusCode::CREATED,
                 Json(CreateProjectResponse {
@@ -77,14 +92,22 @@ pub async fn create_project(
             let msg = e.to_string();
             tracing::warn!("Failed to create project: {}", msg);
             if msg.contains("UNIQUE") || msg.contains("unique") {
-                Err(ApiErrorResponse::new(StatusCode::CONFLICT, "existing_project", "Project with same name or path already exists").with_cause(&msg))
+                Err(ApiErrorResponse::new(
+                    StatusCode::CONFLICT,
+                    "existing_project",
+                    "Project with same name or path already exists",
+                )
+                .with_cause(&msg))
             } else {
-                Err(ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to create project").with_cause(&msg))
+                Err(ApiErrorResponse::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "db_failure",
+                    "Failed to create project",
+                )
+                .with_cause(&msg))
             }
         }
     }
-
-
 }
 
 fn now() -> String {
@@ -100,7 +123,6 @@ pub(crate) fn slugify_string(input: &str) -> String {
         .replace("\0", "-")
         .replace(".", "-")
         .replace("..", "-");
-        
 
     out.trim_matches('-').to_string()
 }

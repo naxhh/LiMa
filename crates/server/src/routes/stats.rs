@@ -20,9 +20,22 @@ pub struct LibraryStatsResponse {
         (status = 503, description = "Failure to connect to the database", body = ApiErrorBody),
     )
 )]
-pub async fn library_stats(State(state): State<AppState>) -> Result<Json<LibraryStatsResponse>, ApiErrorResponse> {
+pub async fn library_stats(
+    State(state): State<AppState>,
+) -> Result<Json<LibraryStatsResponse>, ApiErrorResponse> {
     let row = lima_db::queries::projects_summary::library_stats(state.db.pool())
         .await
-        .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "DB failed reading stats").with_cause(&e.to_string()))?;
-    Ok(Json(LibraryStatsResponse { projects: row.projects, assets: row.assets, total_bytes: row.total_bytes }))
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "DB failed reading stats",
+            )
+            .with_cause(&e.to_string())
+        })?;
+    Ok(Json(LibraryStatsResponse {
+        projects: row.projects,
+        assets: row.assets,
+        total_bytes: row.total_bytes,
+    }))
 }

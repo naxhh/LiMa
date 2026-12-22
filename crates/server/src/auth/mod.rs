@@ -82,7 +82,11 @@ impl CurrentUser {
     /// For checks that depend on the request itself (the route groups in `roles` cover the
     /// rest): 403 `insufficient_role` unless the user has at least `min`.
     pub fn require(&self, min: Role) -> Result<(), ApiErrorResponse> {
-        if self.role.at_least(min) { Ok(()) } else { Err(roles::insufficient_role(min)) }
+        if self.role.at_least(min) {
+            Ok(())
+        } else {
+            Err(roles::insufficient_role(min))
+        }
     }
 
     /// Tokens manage the account's credentials only from a browser session: a leaked token
@@ -91,7 +95,11 @@ impl CurrentUser {
         if self.token_id.is_none() {
             Ok(())
         } else {
-            Err(ApiErrorResponse::new(StatusCode::FORBIDDEN, "session_required", "Sign in to LiMa in the browser to manage API tokens"))
+            Err(ApiErrorResponse::new(
+                StatusCode::FORBIDDEN,
+                "session_required",
+                "Sign in to LiMa in the browser to manage API tokens",
+            ))
         }
     }
 
@@ -99,7 +107,10 @@ impl CurrentUser {
     /// owner (a scheduled sync) is for admins only.
     /// Who is asking, for the queries that only show the collections this user may see.
     pub fn viewer(&self) -> lima_db::queries::collections::Viewer {
-        lima_db::queries::collections::Viewer { id: self.id.clone(), admin: self.role == Role::Admin }
+        lima_db::queries::collections::Viewer {
+            id: self.id.clone(),
+            admin: self.role == Role::Admin,
+        }
     }
 
     pub fn owns_job(&self, owner: Option<&str>) -> bool {
@@ -108,7 +119,11 @@ impl CurrentUser {
 }
 
 pub fn unauthenticated() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::UNAUTHORIZED, "unauthenticated", "Sign in to continue")
+    ApiErrorResponse::new(
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+        "Sign in to continue",
+    )
 }
 
 /// Set by the auth middleware; a route behind it always has one.
@@ -116,7 +131,11 @@ impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
     type Rejection = ApiErrorResponse;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        parts.extensions.get::<CurrentUser>().cloned().ok_or_else(unauthenticated)
+        parts
+            .extensions
+            .get::<CurrentUser>()
+            .cloned()
+            .ok_or_else(unauthenticated)
     }
 }
 
@@ -136,7 +155,12 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
         let ip = forwarded
-            .or_else(|| parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip().to_string()))
+            .or_else(|| {
+                parts
+                    .extensions
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|c| c.0.ip().to_string())
+            })
             .unwrap_or_else(|| "unknown".to_string());
         Ok(ClientIp(ip))
     }
@@ -153,6 +177,9 @@ pub struct AuthState {
 impl AuthState {
     pub fn new() -> Self {
         let dummy = password::hash(&password::generate()).expect("hashing works");
-        Self { throttle: Default::default(), dummy_hash: dummy.into() }
+        Self {
+            throttle: Default::default(),
+            dummy_hash: dummy.into(),
+        }
     }
 }

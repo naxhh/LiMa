@@ -14,16 +14,15 @@ pub mod bambu;
 pub mod collections;
 pub mod makerworld;
 pub mod printables;
-pub mod thingiverse;
 mod text;
+pub mod thingiverse;
 
-pub use text::html_to_markdown;
 /// HTTP client type used by every importer.
 pub use reqwest::Client as HttpClient;
+pub use text::html_to_markdown;
 
 /// Browser-like user agent; both APIs refuse obviously scripted clients less often with it.
-pub const USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,7 +57,10 @@ impl ModelRef {
             Source::Makerworld => ("makerworld.com", "/models/"),
             Source::Thingiverse => ("thingiverse.com", "/thing:"),
         };
-        ["", "-%", "/%", "?%"].iter().map(|end| format!("%{host}%{marker}{id}{end}")).collect()
+        ["", "-%", "/%", "?%"]
+            .iter()
+            .map(|end| format!("%{host}%{marker}{id}{end}"))
+            .collect()
     }
 }
 
@@ -101,7 +103,9 @@ pub struct RemoteFile {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
-    #[error("unsupported URL: only Printables, MakerWorld and Thingiverse model links are supported")]
+    #[error(
+        "unsupported URL: only Printables, MakerWorld and Thingiverse model links are supported"
+    )]
     UnsupportedUrl,
     #[error("Thingiverse imports need an app token (LIMA_THINGIVERSE_TOKEN)")]
     TokenMissing,
@@ -155,15 +159,26 @@ pub fn parse_url(raw: &str) -> Option<ModelRef> {
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    let host = url.host_str()?.trim_start_matches("www.").to_ascii_lowercase();
+    let host = url
+        .host_str()?
+        .trim_start_matches("www.")
+        .to_ascii_lowercase();
     let segments: Vec<&str> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
 
     // Both sites put the model under ".../model(s)/<id>-<slug>", optionally after a
     // language prefix ("/es/model/...", "/en/models/...").
     // Thingiverse: "/thing:<id>", optionally followed by "/files" and the like.
     if host == "thingiverse.com" {
-        let id: String = segments.first()?.strip_prefix("thing:")?.chars().take_while(|c| c.is_ascii_digit()).collect();
-        return (!id.is_empty()).then_some(ModelRef { source: Source::Thingiverse, id });
+        let id: String = segments
+            .first()?
+            .strip_prefix("thing:")?
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        return (!id.is_empty()).then_some(ModelRef {
+            source: Source::Thingiverse,
+            id,
+        });
     }
 
     let (source, marker) = match host.as_str() {
@@ -179,7 +194,11 @@ pub fn parse_url(raw: &str) -> Option<ModelRef> {
 
 /// Fetches the model metadata and file list. Never needs a user login; Thingiverse
 /// needs its app token.
-pub async fn fetch_model(client: &reqwest::Client, model: &ModelRef, tokens: Tokens<'_>) -> Result<RemoteModel> {
+pub async fn fetch_model(
+    client: &reqwest::Client,
+    model: &ModelRef,
+    tokens: Tokens<'_>,
+) -> Result<RemoteModel> {
     match model.source {
         Source::Printables => printables::fetch(client, &model.id).await,
         Source::Makerworld => makerworld::fetch(client, &model.id).await,
@@ -197,15 +216,37 @@ pub async fn download_file(
 ) -> Result<PathBuf> {
     let dest = dir.join(&file.name);
     let url = match model.source {
-        Source::Printables => printables::download_url(client, &model.source_id, file, tokens.printables).await?,
-        Source::Makerworld => makerworld::download_url(client, file, tokens.bambu.ok_or(ImportError::LoginRequired)?).await?,
-        Source::Thingiverse => return thingiverse::download(client, file, tokens.thingiverse.ok_or(ImportError::TokenMissing)?, &dest).await,
+        Source::Printables => {
+            printables::download_url(client, &model.source_id, file, tokens.printables).await?
+        }
+        Source::Makerworld => {
+            makerworld::download_url(
+                client,
+                file,
+                tokens.bambu.ok_or(ImportError::LoginRequired)?,
+            )
+            .await?
+        }
+        Source::Thingiverse => {
+            return thingiverse::download(
+                client,
+                file,
+                tokens.thingiverse.ok_or(ImportError::TokenMissing)?,
+                &dest,
+            )
+            .await;
+        }
     };
     download_to(client, &url, &dest).await
 }
 
 /// Downloads one of `model`'s images into `dir` under `image.name`.
-pub async fn download_image(client: &reqwest::Client, model: &RemoteModel, image: &RemoteImage, dir: &Path) -> Result<PathBuf> {
+pub async fn download_image(
+    client: &reqwest::Client,
+    model: &RemoteModel,
+    image: &RemoteImage,
+    dir: &Path,
+) -> Result<PathBuf> {
     let dest = dir.join(&image.name);
     match model.source {
         Source::Thingiverse => thingiverse::download_image(client, &image.url, &dest).await,
@@ -219,7 +260,10 @@ pub async fn download_to(client: &reqwest::Client, url: &str, dest: &Path) -> Re
 }
 
 /// Sends `request` and streams the response body into `dest`.
-pub(crate) async fn download_with(request: reqwest::RequestBuilder, dest: &Path) -> Result<PathBuf> {
+pub(crate) async fn download_with(
+    request: reqwest::RequestBuilder,
+    dest: &Path,
+) -> Result<PathBuf> {
     let res = request.send().await?;
     if res.status() == reqwest::StatusCode::IM_A_TEAPOT {
         return Err(ImportError::CaptchaRequired);
@@ -227,7 +271,11 @@ pub(crate) async fn download_with(request: reqwest::RequestBuilder, dest: &Path)
     if !res.status().is_success() {
         return Err(ImportError::Upstream {
             site: "download",
-            message: format!("{} returned {}", res.url().host_str().unwrap_or_default(), res.status()),
+            message: format!(
+                "{} returned {}",
+                res.url().host_str().unwrap_or_default(),
+                res.status()
+            ),
         });
     }
     // Keep the file's original date when the server tells it.
@@ -270,8 +318,14 @@ pub fn sanitize_file_name(raw: &str) -> String {
             c => c,
         })
         .collect();
-    let cleaned = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string();
-    if cleaned.is_empty() { "file".to_string() } else { cleaned }
+    let cleaned = cleaned
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if cleaned.is_empty() {
+        "file".to_string()
+    } else {
+        cleaned
+    }
 }
 
 /// Hands out unique file names within one model ("a.png", "a-2.png", ...),
@@ -313,26 +367,56 @@ mod tests {
 
     #[test]
     fn parses_printables_urls() {
-        let want = Some(ModelRef { source: Source::Printables, id: "3161".into() });
-        assert_eq!(parse_url("https://www.printables.com/model/3161-3d-benchy"), want);
-        assert_eq!(parse_url("https://printables.com/es/model/3161-3d-benchy/files"), want);
+        let want = Some(ModelRef {
+            source: Source::Printables,
+            id: "3161".into(),
+        });
+        assert_eq!(
+            parse_url("https://www.printables.com/model/3161-3d-benchy"),
+            want
+        );
+        assert_eq!(
+            parse_url("https://printables.com/es/model/3161-3d-benchy/files"),
+            want
+        );
         assert_eq!(parse_url("  https://www.printables.com/model/3161  "), want);
     }
 
     #[test]
     fn parses_makerworld_urls() {
-        let want = Some(ModelRef { source: Source::Makerworld, id: "1400373".into() });
-        assert_eq!(parse_url("https://makerworld.com/en/models/1400373-self-watering-seed-starter"), want);
-        assert_eq!(parse_url("https://makerworld.com/models/1400373?from=search#profileId-1452154"), want);
+        let want = Some(ModelRef {
+            source: Source::Makerworld,
+            id: "1400373".into(),
+        });
+        assert_eq!(
+            parse_url("https://makerworld.com/en/models/1400373-self-watering-seed-starter"),
+            want
+        );
+        assert_eq!(
+            parse_url("https://makerworld.com/models/1400373?from=search#profileId-1452154"),
+            want
+        );
     }
 
     #[test]
     fn parses_thingiverse_urls() {
-        let want = Some(ModelRef { source: Source::Thingiverse, id: "763622".into() });
+        let want = Some(ModelRef {
+            source: Source::Thingiverse,
+            id: "763622".into(),
+        });
         assert_eq!(parse_url("https://www.thingiverse.com/thing:763622"), want);
-        assert_eq!(parse_url("https://thingiverse.com/thing:763622/files"), want);
-        assert_eq!(parse_url("https://www.thingiverse.com/thing:763622?utm=x#comments"), want);
-        assert_eq!(parse_url("https://www.thingiverse.com/creativetools/designs"), None);
+        assert_eq!(
+            parse_url("https://thingiverse.com/thing:763622/files"),
+            want
+        );
+        assert_eq!(
+            parse_url("https://www.thingiverse.com/thing:763622?utm=x#comments"),
+            want
+        );
+        assert_eq!(
+            parse_url("https://www.thingiverse.com/creativetools/designs"),
+            None
+        );
         assert_eq!(parse_url("https://www.thingiverse.com/thing:abc"), None);
     }
 
@@ -382,7 +466,9 @@ mod download_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("file.stl");
 
-        super::download_to(&reqwest::Client::new(), &url, &dest).await.unwrap();
+        super::download_to(&reqwest::Client::new(), &url, &dest)
+            .await
+            .unwrap();
 
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "solid");
         let modified = std::fs::metadata(&dest).unwrap().modified().unwrap();

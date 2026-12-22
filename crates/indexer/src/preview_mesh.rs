@@ -41,7 +41,11 @@ pub fn build(tris: &[Tri], max_triangles: usize) -> PreviewMesh {
     };
     let target = max_triangles.max(1_000);
     let span = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]);
-    let mut cell = if span.is_finite() && span > 0.0 { span / 96.0 } else { 1.0 };
+    let mut cell = if span.is_finite() && span > 0.0 {
+        span / 96.0
+    } else {
+        1.0
+    };
 
     let mut best = cluster(tris, min, cell);
     // Coarsen until it fits the budget.
@@ -154,7 +158,11 @@ fn cluster(tris: &[Tri], min: [f32; 3], cell: f32) -> PreviewMesh {
         }
     }
 
-    PreviewMesh { positions, normals, indices: index }
+    PreviewMesh {
+        positions,
+        normals,
+        indices: index,
+    }
 }
 
 /// Binary layout, little-endian: `LMP1`, vertex count `u32`, index count `u32`,
@@ -183,7 +191,11 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 #[cfg(test)]
@@ -233,7 +245,11 @@ mod tests {
     #[test]
     fn decimates_to_the_budget() {
         let mesh = build(&grid(150), 2_000);
-        assert!(mesh.triangle_count() <= 2_000, "{} triangles", mesh.triangle_count());
+        assert!(
+            mesh.triangle_count() <= 2_000,
+            "{} triangles",
+            mesh.triangle_count()
+        );
         assert!(mesh.triangle_count() > 100);
         assert_eq!(mesh.indices.len() % 3, 0);
         assert_eq!(mesh.positions.len(), mesh.normals.len());
@@ -245,8 +261,17 @@ mod tests {
         let mesh = build(&cube(), TARGET_TRIANGLES);
         let bytes = encode(&mesh);
         assert_eq!(&bytes[..4], &MAGIC);
-        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize, mesh.vertex_count());
-        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize, mesh.indices.len());
-        assert_eq!(bytes.len(), 12 + mesh.positions.len() * 4 + mesh.normals.len() * 4 + mesh.indices.len() * 4);
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize,
+            mesh.vertex_count()
+        );
+        assert_eq!(
+            u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize,
+            mesh.indices.len()
+        );
+        assert_eq!(
+            bytes.len(),
+            12 + mesh.positions.len() * 4 + mesh.normals.len() * 4 + mesh.indices.len() * 4
+        );
     }
 }

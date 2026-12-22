@@ -4,8 +4,8 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::auth::{CurrentUser, Role};
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::collections::editable;
 use crate::state::AppState;
 
@@ -16,11 +16,19 @@ const MAX_PROJECTS: usize = 2000;
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BulkAction {
     /// Add tags (created if needed).
-    AddTags { tags: Vec<String> },
+    AddTags {
+        tags: Vec<String>,
+    },
     /// Remove tags by name; the tags themselves stay.
-    RemoveTags { tags: Vec<String> },
-    AddToCollection { collection_id: String },
-    RemoveFromCollection { collection_id: String },
+    RemoveTags {
+        tags: Vec<String>,
+    },
+    AddToCollection {
+        collection_id: String,
+    },
+    RemoveFromCollection {
+        collection_id: String,
+    },
     Favourite,
     Unfavourite,
     /// Delete: to the trash when it's enabled, otherwise for good.
@@ -51,11 +59,20 @@ fn bad(msg: &'static str) -> ApiErrorResponse {
 }
 
 fn db_error(e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 fn clean_tags(tags: Vec<String>) -> Result<Vec<String>, ApiErrorResponse> {
-    let tags: Vec<String> = tags.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    let tags: Vec<String> = tags
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
     if tags.is_empty() {
         return Err(bad("tags must not be empty"));
     }
@@ -78,7 +95,11 @@ fn clean_tags(tags: Vec<String>) -> Result<Vec<String>, ApiErrorResponse> {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn bulk(State(state): State<AppState>, user: CurrentUser, Json(req): Json<BulkRequest>) -> Result<Json<BulkResponse>, ApiErrorResponse> {
+pub async fn bulk(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(req): Json<BulkRequest>,
+) -> Result<Json<BulkResponse>, ApiErrorResponse> {
     use lima_db::queries::bulk;
 
     // Favourites (the caller's own) are for every role; the rest is for members. Only a move to the trash can
@@ -100,36 +121,76 @@ pub async fn bulk(State(state): State<AppState>, user: CurrentUser, Json(req): J
     }
     let pool = state.db.pool();
     let now = crate::backups::now();
-    let collection_missing = || ApiErrorResponse::new(StatusCode::NOT_FOUND, "collection_not_found", "Collection not found");
-    let favourites = || async { lima_db::queries::collections::ensure_favourites(pool, &user.id, &now).await.map_err(db_error) };
+    let collection_missing = || {
+        ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "collection_not_found",
+            "Collection not found",
+        )
+    };
+    let favourites = || async {
+        lima_db::queries::collections::ensure_favourites(pool, &user.id, &now)
+            .await
+            .map_err(db_error)
+    };
     let viewer = user.viewer();
 
     let affected = match req.action {
-        BulkAction::AddTags { tags } => bulk::add_tags(pool, &ids, &clean_tags(tags)?, &now).await.map_err(db_error)?,
-        BulkAction::RemoveTags { tags } => bulk::remove_tags(pool, &ids, &clean_tags(tags)?).await.map_err(db_error)?,
+        BulkAction::AddTags { tags } => bulk::add_tags(pool, &ids, &clean_tags(tags)?, &now)
+            .await
+            .map_err(db_error)?,
+        BulkAction::RemoveTags { tags } => bulk::remove_tags(pool, &ids, &clean_tags(tags)?)
+            .await
+            .map_err(db_error)?,
         BulkAction::AddToCollection { collection_id } => {
             editable(pool, &viewer, &collection_id).await?;
-            bulk::add_to_collection(pool, &collection_id, &ids, &now).await.map_err(db_error)?.ok_or_else(collection_missing)?
+            bulk::add_to_collection(pool, &collection_id, &ids, &now)
+                .await
+                .map_err(db_error)?
+                .ok_or_else(collection_missing)?
         }
         BulkAction::RemoveFromCollection { collection_id } => {
             editable(pool, &viewer, &collection_id).await?;
-            bulk::remove_from_collection(pool, &collection_id, &ids, &now).await.map_err(db_error)?.ok_or_else(collection_missing)?
+            bulk::remove_from_collection(pool, &collection_id, &ids, &now)
+                .await
+                .map_err(db_error)?
+                .ok_or_else(collection_missing)?
         }
-        BulkAction::Favourite => bulk::add_to_collection(pool, &favourites().await?, &ids, &now).await.map_err(db_error)?.unwrap_or(0),
-        BulkAction::Unfavourite => bulk::remove_from_collection(pool, &favourites().await?, &ids, &now).await.map_err(db_error)?.unwrap_or(0),
+        BulkAction::Favourite => bulk::add_to_collection(pool, &favourites().await?, &ids, &now)
+            .await
+            .map_err(db_error)?
+            .unwrap_or(0),
+        BulkAction::Unfavourite => {
+            bulk::remove_from_collection(pool, &favourites().await?, &ids, &now)
+                .await
+                .map_err(db_error)?
+                .unwrap_or(0)
+        }
         BulkAction::Delete => return Ok(Json(delete_many(&state, &ids, false, &user.id).await)),
-        BulkAction::RemoveKeepFiles => return Ok(Json(delete_many(&state, &ids, true, &user.id).await)),
+        BulkAction::RemoveKeepFiles => {
+            return Ok(Json(delete_many(&state, &ids, true, &user.id).await));
+        }
     };
-    Ok(Json(BulkResponse { affected, ..Default::default() }))
+    Ok(Json(BulkResponse {
+        affected,
+        ..Default::default()
+    }))
 }
 
 /// Deletes (or removes from LiMa) one project at a time: each is a folder move plus a transaction.
-pub(crate) async fn delete_many(state: &AppState, ids: &[String], keep_files: bool, user_id: &str) -> BulkResponse {
+pub(crate) async fn delete_many(
+    state: &AppState,
+    ids: &[String],
+    keep_files: bool,
+    user_id: &str,
+) -> BulkResponse {
     use lima_db::queries::projects_delete::{delete_project, remove_project_keep_files};
     let mut out = BulkResponse::default();
     for id in ids {
         let ok = if keep_files {
-            remove_project_keep_files(state.db.pool(), id, &crate::backups::now()).await.is_ok()
+            remove_project_keep_files(state.db.pool(), id, &crate::backups::now())
+                .await
+                .is_ok()
         } else if state.trash_days > 0 {
             match crate::trash::trash_project(state, id, Some(user_id)).await {
                 Ok(trash_id) => {
@@ -142,14 +203,19 @@ pub(crate) async fn delete_many(state: &AppState, ids: &[String], keep_files: bo
                 }
             }
         } else {
-            delete_project(state.db.pool(), &state.paths, id).await.is_ok()
+            delete_project(state.db.pool(), &state.paths, id)
+                .await
+                .is_ok()
         };
         if ok {
             out.affected += 1;
             if keep_files || state.trash_days == 0 {
                 let thumbs = state.paths.thumbnails();
                 let project = id.clone();
-                let _ = tokio::task::spawn_blocking(move || lima_indexer::thumbnails::remove_project(&thumbs, &project)).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    lima_indexer::thumbnails::remove_project(&thumbs, &project)
+                })
+                .await;
             }
         } else {
             out.failed.push(id.clone());

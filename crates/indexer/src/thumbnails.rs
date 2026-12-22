@@ -50,7 +50,10 @@ pub fn needs_refresh(thumbs_root: &Path) -> bool {
 /// Records that the stored thumbnails use the current format.
 pub fn mark_refreshed(thumbs_root: &Path) -> io::Result<()> {
     fs::create_dir_all(thumbs_root)?;
-    fs::write(thumbs_root.join(VERSION_FILE), format!("{FORMAT_VERSION}\n"))
+    fs::write(
+        thumbs_root.join(VERSION_FILE),
+        format!("{FORMAT_VERSION}\n"),
+    )
 }
 
 /// Thumbnail for any asset: images are downscaled, models get a preview.
@@ -84,7 +87,11 @@ pub fn generate(source: &Path, dest: &Path) -> Result<(), String> {
     // Phone photos are often stored sideways with an EXIF orientation tag.
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let (width, height) = decoder.dimensions();
-    let scaled = if is_jpeg { shrink_large_jpeg(source, width, height) } else { None };
+    let scaled = if is_jpeg {
+        shrink_large_jpeg(source, width, height)
+    } else {
+        None
+    };
     let mut img = match scaled {
         Some(img) => img,
         None => DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?,
@@ -103,11 +110,15 @@ fn shrink_large_jpeg(source: &Path, width: u32, height: u32) -> Option<DynamicIm
     }
     let mut decoder = jpeg_decoder::Decoder::new(io::BufReader::new(fs::File::open(source).ok()?));
     // Picks the smallest scale that is still at least this big, so nothing is upscaled.
-    let (w, h) = decoder.scale(THUMB_MAX_SIZE as u16, THUMB_MAX_SIZE as u16).ok()?;
+    let (w, h) = decoder
+        .scale(THUMB_MAX_SIZE as u16, THUMB_MAX_SIZE as u16)
+        .ok()?;
     let (w, h) = (u32::from(w), u32::from(h));
     let format = decoder.info()?.pixel_format;
     let img: DynamicImage = match format {
-        jpeg_decoder::PixelFormat::RGB24 => RgbImage::from_raw(w, h, decoder.decode().ok()?)?.into(),
+        jpeg_decoder::PixelFormat::RGB24 => {
+            RgbImage::from_raw(w, h, decoder.decode().ok()?)?.into()
+        }
         jpeg_decoder::PixelFormat::L8 => GrayImage::from_raw(w, h, decoder.decode().ok()?)?.into(),
         _ => return None,
     };
@@ -176,7 +187,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lima-thumb-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let src = dir.join("big.png");
-        image::RgbaImage::from_pixel(2000, 1000, image::Rgba([200, 10, 10, 128])).save(&src).unwrap();
+        image::RgbaImage::from_pixel(2000, 1000, image::Rgba([200, 10, 10, 128]))
+            .save(&src)
+            .unwrap();
 
         let dest = thumb_path(&dir.join("thumbs"), "p1", "a1");
         generate(&src, &dest).unwrap();
@@ -211,9 +224,16 @@ mod tests {
 
             generate(&src, &dest).unwrap();
             let thumb = image::open(&dest).unwrap().to_rgb8();
-            let expected = photo.rotate90().thumbnail(THUMB_MAX_SIZE, THUMB_MAX_SIZE).to_rgb8();
+            let expected = photo
+                .rotate90()
+                .thumbnail(THUMB_MAX_SIZE, THUMB_MAX_SIZE)
+                .to_rgb8();
             assert_eq!(thumb.dimensions(), expected.dimensions());
-            let diff: u64 = thumb.iter().zip(expected.iter()).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+            let diff: u64 = thumb
+                .iter()
+                .zip(expected.iter())
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
             assert!(diff / (thumb.len() as u64) < 3, "mean difference too high");
         }
         fs::remove_dir_all(&dir).unwrap();

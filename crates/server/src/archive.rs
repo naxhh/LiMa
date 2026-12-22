@@ -19,24 +19,44 @@ pub struct ExtractSummary {
 #[derive(Debug)]
 pub enum ExtractError {
     /// The named zip is broken, too big or otherwise unreadable.
-    Archive { name: String, error: ArchiveError },
+    Archive {
+        name: String,
+        error: ArchiveError,
+    },
     Io(String),
 }
 
 /// Replaces each zip in the bundle with its contents, keeping the archive's folders. Names
 /// already used by the bundle or by `existing` (the target project's files) get a ` (2)` suffix.
 /// With `keep_zips`, the archives are imported too.
-pub async fn extract_bundle_zips(bundle_dir: &Path, existing: &[String], keep_zips: bool) -> Result<ExtractSummary, ExtractError> {
+pub async fn extract_bundle_zips(
+    bundle_dir: &Path,
+    existing: &[String],
+    keep_zips: bool,
+) -> Result<ExtractSummary, ExtractError> {
     let meta_path = bundle_dir.join("meta.json");
-    let raw = tokio::fs::read_to_string(&meta_path).await.map_err(|e| ExtractError::Io(e.to_string()))?;
-    let mut meta: BundleMeta = serde_json::from_str(&raw).map_err(|e| ExtractError::Io(e.to_string()))?;
-    let zips: Vec<String> = meta.files.iter().filter(|f| archive::is_zip(&f.name)).map(|f| f.name.clone()).collect();
+    let raw = tokio::fs::read_to_string(&meta_path)
+        .await
+        .map_err(|e| ExtractError::Io(e.to_string()))?;
+    let mut meta: BundleMeta =
+        serde_json::from_str(&raw).map_err(|e| ExtractError::Io(e.to_string()))?;
+    let zips: Vec<String> = meta
+        .files
+        .iter()
+        .filter(|f| archive::is_zip(&f.name))
+        .map(|f| f.name.clone())
+        .collect();
     let mut summary = ExtractSummary::default();
     if zips.is_empty() {
         return Ok(summary);
     }
 
-    let mut taken: HashSet<String> = meta.files.iter().map(|f| f.name.to_ascii_lowercase()).chain(existing.iter().map(|p| p.to_ascii_lowercase())).collect();
+    let mut taken: HashSet<String> = meta
+        .files
+        .iter()
+        .map(|f| f.name.to_ascii_lowercase())
+        .chain(existing.iter().map(|p| p.to_ascii_lowercase()))
+        .collect();
     taken.insert("meta.json".into());
     let mut budget = Limits::default();
     let mut done: Vec<String> = Vec::new();
@@ -67,14 +87,18 @@ pub async fn extract_bundle_zips(bundle_dir: &Path, existing: &[String], keep_zi
         written.extend(extracted.files.iter().cloned());
 
         for rel in &extracted.files {
-            let m = crate::bundles::file_meta(bundle_dir.join(rel), rel).await.map_err(|e| ExtractError::Io(e.to_string()))?;
+            let m = crate::bundles::file_meta(bundle_dir.join(rel), rel)
+                .await
+                .map_err(|e| ExtractError::Io(e.to_string()))?;
             budget.max_bytes = budget.max_bytes.saturating_sub(m.size.max(0) as u64);
             meta.files.push(m);
         }
         budget.max_files = budget.max_files.saturating_sub(extracted.files.len());
         summary.archives += 1;
         summary.files += extracted.files.len();
-        summary.skipped.extend(extracted.skipped.into_iter().map(|s| format!("{name}/{s}")));
+        summary
+            .skipped
+            .extend(extracted.skipped.into_iter().map(|s| format!("{name}/{s}")));
         done.push(name);
     }
 
@@ -87,6 +111,8 @@ pub async fn extract_bundle_zips(bundle_dir: &Path, existing: &[String], keep_zi
     }
 
     let json = serde_json::to_vec_pretty(&meta).map_err(|e| ExtractError::Io(e.to_string()))?;
-    tokio::fs::write(&meta_path, json).await.map_err(|e| ExtractError::Io(e.to_string()))?;
+    tokio::fs::write(&meta_path, json)
+        .await
+        .map_err(|e| ExtractError::Io(e.to_string()))?;
     Ok(summary)
 }

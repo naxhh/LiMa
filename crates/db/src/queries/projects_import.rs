@@ -1,8 +1,8 @@
-use sqlx::Pool;
-use tokio::fs;
-use std::path::{Path, PathBuf};
 use lima_domain::models::bundle::BundleMeta;
 use serde_json;
+use sqlx::Pool;
+use std::path::{Path, PathBuf};
+use tokio::fs;
 
 use crate::queries::projects_detail::ProjectAssetRow;
 
@@ -15,7 +15,6 @@ pub enum ImportFromBundleError {
     Conflict { name: String },
     FileSystemError(String),
     DatabaseError(sqlx::Error),
-    
 }
 
 /*impl From<sqlx::Error> for ImportFromBundleError {
@@ -31,8 +30,12 @@ impl std::fmt::Display for ImportFromBundleError {
             ImportFromBundleError::BundleNotFound => write!(f, "Bundle not found"),
             ImportFromBundleError::MetaNotFound => write!(f, "Missing meta file in bundle"),
             ImportFromBundleError::ProjectNotFound => write!(f, "Project not found"),
-            ImportFromBundleError::MissingFile { name } => write!(f, "Missing file in bundle: {}", name),
-            ImportFromBundleError::Conflict { name } => write!(f, "Conflict with existing file: {}", name),
+            ImportFromBundleError::MissingFile { name } => {
+                write!(f, "Missing file in bundle: {}", name)
+            }
+            ImportFromBundleError::Conflict { name } => {
+                write!(f, "Conflict with existing file: {}", name)
+            }
             ImportFromBundleError::DatabaseError(e) => write!(f, "Database error: {}", e),
             ImportFromBundleError::FileSystemError(e) => write!(f, "File system error: {}", e),
         }
@@ -45,7 +48,9 @@ pub async fn import_assets_from_bundle(
     project_id: &str,
     bundle_id: &str,
 ) -> Result<Vec<ProjectAssetRow>, ImportFromBundleError> {
-    let bundle_folder = paths.bundle(bundle_id).ok_or(ImportFromBundleError::BundleNotFound)?;
+    let bundle_folder = paths
+        .bundle(bundle_id)
+        .ok_or(ImportFromBundleError::BundleNotFound)?;
 
     if !fs::metadata(&bundle_folder).await.is_ok() {
         return Err(ImportFromBundleError::BundleNotFound);
@@ -61,18 +66,27 @@ pub async fn import_assets_from_bundle(
         return Ok(vec![]);
     }
 
-    let project  = match crate::queries::projects_detail::get_project(pool, project_id).await {
+    let project = match crate::queries::projects_detail::get_project(pool, project_id).await {
         Ok(proj) => proj,
-        Err(crate::queries::projects_detail::GetProjectError::NotFound) => { return Err(ImportFromBundleError::ProjectNotFound); },
-        Err(_) => return Err(ImportFromBundleError::DatabaseError(sqlx::Error::RowNotFound)),
+        Err(crate::queries::projects_detail::GetProjectError::NotFound) => {
+            return Err(ImportFromBundleError::ProjectNotFound);
+        }
+        Err(_) => {
+            return Err(ImportFromBundleError::DatabaseError(
+                sqlx::Error::RowNotFound,
+            ));
+        }
     };
-    
+
     // We assume if project exists folder structure is valid.
     let project_dir = paths.project_dir(&project.folder_path);
     let mut moved_files: Vec<PathBuf> = Vec::with_capacity(meta.files.len());
     let mut built_assets: Vec<ProjectAssetRow> = Vec::with_capacity(meta.files.len());
 
-    let mut transaction = pool.begin().await.map_err(ImportFromBundleError::DatabaseError)?;
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(ImportFromBundleError::DatabaseError)?;
 
     for file_info in &meta.files {
         // check if file exists in bundle
@@ -80,7 +94,9 @@ pub async fn import_assets_from_bundle(
         if fs::metadata(&src).await.is_err() {
             rollback_imported_files(&moved_files).await;
             let _ = transaction.rollback().await;
-            return Err(ImportFromBundleError::MissingFile { name: file_info.name.clone() });
+            return Err(ImportFromBundleError::MissingFile {
+                name: file_info.name.clone(),
+            });
         }
 
         // Ensure we don't replace existing files. We want to respect what is in the folders already.
@@ -88,7 +104,9 @@ pub async fn import_assets_from_bundle(
         if fs::metadata(&dst).await.is_ok() {
             rollback_imported_files(&moved_files).await;
             let _ = transaction.rollback().await;
-            return Err(ImportFromBundleError::Conflict { name: file_info.name.clone() } );
+            return Err(ImportFromBundleError::Conflict {
+                name: file_info.name.clone(),
+            });
         }
 
         // Extracted archives keep their folders.
@@ -146,7 +164,7 @@ pub async fn import_assets_from_bundle(
             size_bytes: file_info.size,
             file_hash: file_info.checksum.clone(),
         });
-    };
+    }
 
     if let Err(e) = transaction.commit().await {
         rollback_imported_files(&moved_files).await;
@@ -154,9 +172,7 @@ pub async fn import_assets_from_bundle(
     }
 
     // Ignore the error. Files have been imported correctly and the cron job will take care of cleaning up if needed.
-    let _ = fs::remove_dir_all(&bundle_folder)
-        .await
-        .ok();
+    let _ = fs::remove_dir_all(&bundle_folder).await.ok();
 
     Ok(built_assets)
 }

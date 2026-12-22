@@ -53,7 +53,9 @@ pub enum DeleteAssetError {
 impl std::fmt::Display for DeleteAssetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DeleteAssetError::NotFound { project_id } => write!(f, "Asset not found in project {}", project_id),
+            DeleteAssetError::NotFound { project_id } => {
+                write!(f, "Asset not found in project {}", project_id)
+            }
             DeleteAssetError::Db(e) => write!(f, "Database error: {}", e),
             DeleteAssetError::Fs(e) => write!(f, "Filesystem error: {}", e),
         }
@@ -87,23 +89,27 @@ pub async fn delete_asset(
         .await
         .map_err(DeleteAssetError::Db)?;
 
-    let result = sqlx::query(
-        r#"DELETE FROM assets WHERE id = ?1 AND project_id = ?2"#,
-    )
-    .bind(asset_id)
-    .bind(project_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(DeleteAssetError::Db)?;
+    let result = sqlx::query(r#"DELETE FROM assets WHERE id = ?1 AND project_id = ?2"#)
+        .bind(asset_id)
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(DeleteAssetError::Db)?;
 
     if result.rows_affected() == 0 {
-        return Err(DeleteAssetError::NotFound { project_id: project_id.to_string() });
+        return Err(DeleteAssetError::NotFound {
+            project_id: project_id.to_string(),
+        });
     }
 
     // delete from disk
     let full_asset_path = paths.project_dir(&project_path).join(&file_path);
     if let Err(e) = tokio::fs::remove_file(&full_asset_path).await {
-        tracing::error!("Failed to delete asset file at {:?}: {}", full_asset_path, e);
+        tracing::error!(
+            "Failed to delete asset file at {:?}: {}",
+            full_asset_path,
+            e
+        );
         tx.rollback().await.map_err(DeleteAssetError::Db)?;
         return Err(DeleteAssetError::Fs(e));
     }
@@ -119,14 +125,12 @@ pub async fn set_project_main_image(
     asset_id: &str,
     now: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        r#"UPDATE projects SET main_image_id = ?1, updated_at = ?2 WHERE id = ?3"#,
-    )
-    .bind(asset_id)
-    .bind(now)
-    .bind(project_id)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query(r#"UPDATE projects SET main_image_id = ?1, updated_at = ?2 WHERE id = ?3"#)
+        .bind(asset_id)
+        .bind(now)
+        .bind(project_id)
+        .execute(&mut **tx)
+        .await?;
 
     Ok(())
 }

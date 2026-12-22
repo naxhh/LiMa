@@ -32,7 +32,11 @@ pub async fn create(pool: &Pool<Sqlite>, s: NewSession<'_>) -> Result<(), sqlx::
 }
 
 /// The user of a live session: not expired, and not disabled.
-pub async fn find_user(pool: &Pool<Sqlite>, id: &str, now: &str) -> Result<Option<UserRow>, sqlx::Error> {
+pub async fn find_user(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    now: &str,
+) -> Result<Option<UserRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.id = ?1 AND s.expires_at > ?2 AND u.disabled = 0"
@@ -45,7 +49,13 @@ pub async fn find_user(pool: &Pool<Sqlite>, id: &str, now: &str) -> Result<Optio
 
 /// Slides the expiry forward, but only when the session wasn't seen since `seen_before`
 /// (so busy sessions don't write on every request). `true` when it was extended.
-pub async fn touch(pool: &Pool<Sqlite>, id: &str, now: &str, expires_at: &str, seen_before: &str) -> Result<bool, sqlx::Error> {
+pub async fn touch(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    now: &str,
+    expires_at: &str,
+    seen_before: &str,
+) -> Result<bool, sqlx::Error> {
     let res = sqlx::query("UPDATE sessions SET last_seen_at = ?1, expires_at = ?2 WHERE id = ?3 AND last_seen_at < ?4")
         .bind(now)
         .bind(expires_at)
@@ -57,12 +67,19 @@ pub async fn touch(pool: &Pool<Sqlite>, id: &str, now: &str, expires_at: &str, s
 }
 
 pub async fn delete(pool: &Pool<Sqlite>, id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM sessions WHERE id = ?1").bind(id).execute(pool).await?;
+    sqlx::query("DELETE FROM sessions WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
 /// Revokes every session of a user, except `keep` (the one making the request).
-pub async fn delete_for_user(pool: &Pool<Sqlite>, user_id: &str, keep: Option<&str>) -> Result<u64, sqlx::Error> {
+pub async fn delete_for_user(
+    pool: &Pool<Sqlite>,
+    user_id: &str,
+    keep: Option<&str>,
+) -> Result<u64, sqlx::Error> {
     let res = sqlx::query("DELETE FROM sessions WHERE user_id = ?1 AND id != ?2")
         .bind(user_id)
         .bind(keep.unwrap_or(""))
@@ -72,6 +89,9 @@ pub async fn delete_for_user(pool: &Pool<Sqlite>, user_id: &str, keep: Option<&s
 }
 
 pub async fn delete_expired(pool: &Pool<Sqlite>, now: &str) -> Result<u64, sqlx::Error> {
-    let res = sqlx::query("DELETE FROM sessions WHERE expires_at <= ?1").bind(now).execute(pool).await?;
+    let res = sqlx::query("DELETE FROM sessions WHERE expires_at <= ?1")
+        .bind(now)
+        .execute(pool)
+        .await?;
     Ok(res.rows_affected())
 }

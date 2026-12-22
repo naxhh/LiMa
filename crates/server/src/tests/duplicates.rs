@@ -22,7 +22,11 @@ async fn update_from_copy_merges_files_and_metadata() {
     let keep = app.project_in("keep").await;
     let copy = app.project_in("copy").await;
     let (status, _) = app
-        .request(Method::PATCH, &format!("/api/projects/{copy}"), Some(json!({ "description": "From the copy", "tags": ["from-copy"] })))
+        .request(
+            Method::PATCH,
+            &format!("/api/projects/{copy}"),
+            Some(json!({ "description": "From the copy", "tags": ["from-copy"] })),
+        )
         .await;
     assert_eq!(status, StatusCode::OK);
 
@@ -40,17 +44,38 @@ async fn update_from_copy_merges_files_and_metadata() {
 
     // Same-name file replaced only because its content differs; files only the kept
     // project had are still there; the new file was added.
-    assert_eq!(std::fs::read(app.library().join("keep/benchy.stl")).unwrap(), changed);
-    assert_eq!(std::fs::read(app.library().join("keep/keep-only.txt")).unwrap(), b"keep");
+    assert_eq!(
+        std::fs::read(app.library().join("keep/benchy.stl")).unwrap(),
+        changed
+    );
+    assert_eq!(
+        std::fs::read(app.library().join("keep/keep-only.txt")).unwrap(),
+        b"keep"
+    );
     assert!(app.library().join("keep/extra.stl").exists());
-    assert!(app.library().join("copy/benchy.stl").exists(), "keep_files leaves the copy's folder");
+    assert!(
+        app.library().join("copy/benchy.stl").exists(),
+        "keep_files leaves the copy's folder"
+    );
 
     let p = app.get(&format!("/api/projects/{keep}")).await;
     assert_eq!(p["description"], "From the copy");
-    assert!(p["tags"].as_array().unwrap().iter().any(|t| t["name"] == "from-copy"));
+    assert!(
+        p["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "from-copy")
+    );
 
-    let (status, _) = app.request(Method::GET, &format!("/api/projects/{copy}"), None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "the copy is out of the library");
+    let (status, _) = app
+        .request(Method::GET, &format!("/api/projects/{copy}"), None)
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the copy is out of the library"
+    );
 }
 
 #[tokio::test]
@@ -65,18 +90,43 @@ async fn update_from_a_bundle_replaces_only_changed_files() {
     let keep = app.project_in("keep").await;
 
     let bundle = app
-        .upload(&[("benchy.stl", &changed), ("extra.stl", &stl()), ("shared.txt", b"same")])
+        .upload(&[
+            ("benchy.stl", &changed),
+            ("extra.stl", &stl()),
+            ("shared.txt", b"same"),
+        ])
         .await;
-    let (rows, outcome) = crate::update::update_from_bundle(&app.state, &keep, &bundle).await.unwrap();
-    assert_eq!((outcome.added, outcome.replaced, outcome.unchanged), (1, 1, 1));
+    let (rows, outcome) = crate::update::update_from_bundle(&app.state, &keep, &bundle)
+        .await
+        .unwrap();
+    assert_eq!(
+        (outcome.added, outcome.replaced, outcome.unchanged),
+        (1, 1, 1)
+    );
     assert_eq!(rows.len(), 3);
-    assert_eq!(std::fs::read(app.library().join("keep/benchy.stl")).unwrap(), changed);
-    assert_eq!(std::fs::read(app.library().join("keep/keep-only.txt")).unwrap(), b"keep");
+    assert_eq!(
+        std::fs::read(app.library().join("keep/benchy.stl")).unwrap(),
+        changed
+    );
+    assert_eq!(
+        std::fs::read(app.library().join("keep/keep-only.txt")).unwrap(),
+        b"keep"
+    );
     assert!(app.library().join("keep/extra.stl").exists());
 
     let p = app.get(&format!("/api/projects/{keep}")).await;
-    let files: Vec<&str> = p["assets"].as_array().unwrap().iter().map(|a| a["file_path"].as_str().unwrap()).collect();
-    assert!(files.contains(&"benchy.stl") && files.contains(&"extra.stl") && files.contains(&"keep-only.txt"), "{files:?}");
+    let files: Vec<&str> = p["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["file_path"].as_str().unwrap())
+        .collect();
+    assert!(
+        files.contains(&"benchy.stl")
+            && files.contains(&"extra.stl")
+            && files.contains(&"keep-only.txt"),
+        "{files:?}"
+    );
 
     // What the duplicate dialog's "Update existing project" applies after the files.
     let model = lima_importers::RemoteModel {
@@ -91,16 +141,28 @@ async fn update_from_a_bundle_replaces_only_changed_files() {
         images: vec![],
         files: vec![],
     };
-    crate::update::apply_import_metadata(&app.state, &keep, Some("Fresh description"), &["fresh".into()], &model)
-        .await
-        .unwrap();
+    crate::update::apply_import_metadata(
+        &app.state,
+        &keep,
+        Some("Fresh description"),
+        &["fresh".into()],
+        &model,
+    )
+    .await
+    .unwrap();
     let p = app.get(&format!("/api/projects/{keep}")).await;
     assert_eq!(p["name"], "keep", "the project name is never replaced");
     assert_eq!(p["description"], "Fresh description");
     assert_eq!(p["source_url"], "https://www.printables.com/model/1");
     assert_eq!(p["source_author"], "someone");
     assert_eq!(p["source_license"], "CC-BY");
-    assert!(p["tags"].as_array().unwrap().iter().any(|t| t["name"] == "fresh"));
+    assert!(
+        p["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "fresh")
+    );
 }
 
 #[tokio::test]

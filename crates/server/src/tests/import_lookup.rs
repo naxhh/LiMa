@@ -7,15 +7,29 @@ use super::TestApp;
 
 async fn with_source(app: &TestApp, name: &str, url: &str) -> String {
     let id = app.project(name).await;
-    lima_db::queries::projects_source::set_project_source(app.state.db.pool(), &id, url, None, None).await.unwrap();
+    lima_db::queries::projects_source::set_project_source(
+        app.state.db.pool(),
+        &id,
+        url,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     id
 }
 
 #[tokio::test]
 async fn finds_projects_by_model_id_whatever_the_slug() {
     let app = TestApp::new().await;
-    let printables = with_source(&app, "Gridfinity", "https://www.printables.com/model/481220-gridfinity-baseplate").await;
-    let makerworld = with_source(&app, "Dragon", "https://makerworld.com/en/models/55-dragon").await;
+    let printables = with_source(
+        &app,
+        "Gridfinity",
+        "https://www.printables.com/model/481220-gridfinity-baseplate",
+    )
+    .await;
+    let makerworld =
+        with_source(&app, "Dragon", "https://makerworld.com/en/models/55-dragon").await;
     let thing = with_source(&app, "Vase", "https://www.thingiverse.com/thing:9001").await;
 
     let res = app
@@ -54,7 +68,12 @@ async fn finds_projects_by_model_id_whatever_the_slug() {
 #[tokio::test]
 async fn finds_imported_collections() {
     let app = TestApp::new().await;
-    let col = app.post("/api/collections", json!({ "name": "Workshop" })).await["id"].as_str().unwrap().to_string();
+    let col = app
+        .post("/api/collections", json!({ "name": "Workshop" }))
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     lima_db::queries::collection_sources::create(
         app.state.db.pool(),
         &lima_db::queries::collection_sources::SourceRow {
@@ -89,8 +108,16 @@ async fn finds_imported_collections() {
 #[tokio::test]
 async fn refuses_too_many_links() {
     let app = TestApp::new().await;
-    let urls: Vec<String> = (0..201).map(|i| format!("https://www.printables.com/model/{i}")).collect();
-    let (status, body) = app.request(Method::POST, "/api/imports/lookup", Some(json!({ "urls": urls }))).await;
+    let urls: Vec<String> = (0..201)
+        .map(|i| format!("https://www.printables.com/model/{i}"))
+        .collect();
+    let (status, body) = app
+        .request(
+            Method::POST,
+            "/api/imports/lookup",
+            Some(json!({ "urls": urls })),
+        )
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "too_many_urls");
 }

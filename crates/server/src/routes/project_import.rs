@@ -1,20 +1,19 @@
 use std::sync::LazyLock;
 
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
-use tokio::sync::Semaphore;
-use utoipa::ToSchema;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use lima_db::queries::projects_detail::GetProjectError;
 use lima_db::queries::projects_import::ImportFromBundleError;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::sync::Semaphore;
+use utoipa::ToSchema;
 
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
-use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
-
 
 #[derive(Debug, serde::Deserialize, ToSchema)]
 pub struct ImportProjectRequest {
@@ -37,30 +36,67 @@ pub struct ImportProjectResponse {
 }
 
 /// Extracts the bundle's zips in place, before its files are moved into the project.
-pub(crate) async fn extract_zips(state: &AppState, project_id: &str, bundle_id: &str, keep_zips: bool) -> Result<crate::archive::ExtractSummary, ApiErrorResponse> {
+pub(crate) async fn extract_zips(
+    state: &AppState,
+    project_id: &str,
+    bundle_id: &str,
+    keep_zips: bool,
+) -> Result<crate::archive::ExtractSummary, ApiErrorResponse> {
     let Some(dir) = state.paths.bundle(bundle_id) else {
-        return Err(ApiErrorResponse::new(StatusCode::NOT_FOUND, "bundle_not_found", "Bundle not found."));
+        return Err(ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "bundle_not_found",
+            "Bundle not found.",
+        ));
     };
-    let existing: Vec<String> = lima_db::queries::projects_detail::get_project_assets(state.db.pool(), project_id)
+    let existing: Vec<String> =
+        lima_db::queries::projects_detail::get_project_assets(state.db.pool(), project_id)
+            .await
+            .map_err(|e| {
+                ApiErrorResponse::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "database_error",
+                    "Failed to read the project's files.",
+                )
+                .with_cause(&e.to_string())
+            })?
+            .into_iter()
+            .map(|a| a.file_path)
+            .collect();
+    crate::archive::extract_bundle_zips(&dir, &existing, keep_zips)
         .await
-        .map_err(|e| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "database_error", "Failed to read the project's files.").with_cause(&e.to_string()))?
-        .into_iter()
-        .map(|a| a.file_path)
-        .collect();
-    crate::archive::extract_bundle_zips(&dir, &existing, keep_zips).await.map_err(|e| match e {
-        crate::archive::ExtractError::Archive { name, error: lima_indexer::archive::ArchiveError::TooLarge } => {
-            ApiErrorResponse::new(StatusCode::PAYLOAD_TOO_LARGE, "zip_too_large", "A zip file is too large to extract.").with_cause(&name)
-        }
-        crate::archive::ExtractError::Archive { name, error: lima_indexer::archive::ArchiveError::Io(e) } => {
-            ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "filesystem_error", "Extracting a zip file failed.").with_cause(&format!("{name}: {e}"))
-        }
-        crate::archive::ExtractError::Archive { name, error } => {
-            ApiErrorResponse::new(StatusCode::BAD_REQUEST, "invalid_zip", "A zip file couldn't be read.").with_cause(&format!("{name}: {error}"))
-        }
-        crate::archive::ExtractError::Io(e) => {
-            ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "filesystem_error", "Extracting zip files failed.").with_cause(&e)
-        }
-    })
+        .map_err(|e| match e {
+            crate::archive::ExtractError::Archive {
+                name,
+                error: lima_indexer::archive::ArchiveError::TooLarge,
+            } => ApiErrorResponse::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "zip_too_large",
+                "A zip file is too large to extract.",
+            )
+            .with_cause(&name),
+            crate::archive::ExtractError::Archive {
+                name,
+                error: lima_indexer::archive::ArchiveError::Io(e),
+            } => ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "filesystem_error",
+                "Extracting a zip file failed.",
+            )
+            .with_cause(&format!("{name}: {e}")),
+            crate::archive::ExtractError::Archive { name, error } => ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_zip",
+                "A zip file couldn't be read.",
+            )
+            .with_cause(&format!("{name}: {error}")),
+            crate::archive::ExtractError::Io(e) => ApiErrorResponse::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "filesystem_error",
+                "Extracting zip files failed.",
+            )
+            .with_cause(&e),
+        })
 }
 
 #[utoipa::path(
@@ -97,7 +133,9 @@ pub async fn project_import(
     let project = match lima_db::queries::projects_detail::get_project(
         app_state.db.pool(),
         &project_id,
-    ).await {
+    )
+    .await
+    {
         Ok(project) => project,
         Err(GetProjectError::NotFound) => {
             return Err(ApiErrorResponse::new(
@@ -111,12 +149,19 @@ pub async fn project_import(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "database_error",
                 "Failed to retrieve project details.",
-            ).with_cause(&e.to_string()));
+            )
+            .with_cause(&e.to_string()));
         }
     };
 
     let extracted = if payload.extract_zips {
-        extract_zips(&app_state, &project.id, &payload.bundle_id, payload.keep_zips).await?
+        extract_zips(
+            &app_state,
+            &project.id,
+            &payload.bundle_id,
+            payload.keep_zips,
+        )
+        .await?
     } else {
         crate::archive::ExtractSummary::default()
     };
@@ -126,58 +171,49 @@ pub async fn project_import(
         &app_state.paths,
         &project.id,
         &payload.bundle_id,
-    ).await.map_err(|e| { match e {
-        ImportFromBundleError::BundleNotFound => {
-            ApiErrorResponse::new(
-                StatusCode::NOT_FOUND,
-                "bundle_not_found",
-                "Bundle not found.",
-            )
-        },
-        ImportFromBundleError::ProjectNotFound => {
-            ApiErrorResponse::new(
-                StatusCode::NOT_FOUND,
-                "project_not_found",
-                "Project not found.",
-            )
-        },
-        ImportFromBundleError::MetaNotFound => {
-            ApiErrorResponse::new(
-                StatusCode::PRECONDITION_FAILED,
-                "meta_not_found",
-                "Bundle has an invalid format, meta file missing.",
-            )
-        },
-        ImportFromBundleError::MissingFile { name } => {
-            ApiErrorResponse::new(
-                StatusCode::PRECONDITION_FAILED,
-                "missing_file",
-                "Bundle has an invalid format",
-            ).with_cause(&format!("missing file: {}", name))
-        },
-        ImportFromBundleError::Conflict { name } => {
-            ApiErrorResponse::new(
-                StatusCode::CONFLICT,
-                "file_conflict",
-                "Import would overwrite existing file",
-            ).with_cause(&format!("file: {}", name))
-        },
-        ImportFromBundleError::FileSystemError(msg) => {
-            ApiErrorResponse::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "filesystem_error",
-                "A file system error occurred during import.",
-            ).with_cause(&msg)
-        },
-        ImportFromBundleError::DatabaseError(err) => {
-            ApiErrorResponse::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "database_error",
-                "A database error occurred during import.",
-            ).with_cause(&err.to_string())
-        },
-
-    }})?;
+    )
+    .await
+    .map_err(|e| match e {
+        ImportFromBundleError::BundleNotFound => ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "bundle_not_found",
+            "Bundle not found.",
+        ),
+        ImportFromBundleError::ProjectNotFound => ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "Project not found.",
+        ),
+        ImportFromBundleError::MetaNotFound => ApiErrorResponse::new(
+            StatusCode::PRECONDITION_FAILED,
+            "meta_not_found",
+            "Bundle has an invalid format, meta file missing.",
+        ),
+        ImportFromBundleError::MissingFile { name } => ApiErrorResponse::new(
+            StatusCode::PRECONDITION_FAILED,
+            "missing_file",
+            "Bundle has an invalid format",
+        )
+        .with_cause(&format!("missing file: {}", name)),
+        ImportFromBundleError::Conflict { name } => ApiErrorResponse::new(
+            StatusCode::CONFLICT,
+            "file_conflict",
+            "Import would overwrite existing file",
+        )
+        .with_cause(&format!("file: {}", name)),
+        ImportFromBundleError::FileSystemError(msg) => ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "filesystem_error",
+            "A file system error occurred during import.",
+        )
+        .with_cause(&msg),
+        ImportFromBundleError::DatabaseError(err) => ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_error",
+            "A database error occurred during import.",
+        )
+        .with_cause(&err.to_string()),
+    })?;
 
     generate_thumbnails(&app_state, &project.id, &project.folder_path, &assets).await;
 
@@ -186,9 +222,9 @@ pub async fn project_import(
             StatusCode::INTERNAL_SERVER_ERROR,
             "time_format_error",
             "Failed to format current time: {}",
-        ).with_cause(&e.to_string())
+        )
+        .with_cause(&e.to_string())
     })?;
-
 
     // update main image if given or no main image exists
     if project.main_image_id.is_none() {
@@ -199,12 +235,15 @@ pub async fn project_import(
                 &project.id,
                 &first_image.id,
                 now.as_str(),
-            ).await.map_err(|e| {
+            )
+            .await
+            .map_err(|e| {
                 ApiErrorResponse::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "database_error",
                     "Failed to set project main image.",
-                ).with_cause(&e.to_string())
+                )
+                .with_cause(&e.to_string())
             })?;
         }
     } else if let Some(ref main_image) = payload.new_main_image {
@@ -213,11 +252,11 @@ pub async fn project_import(
             Some(asset) => asset,
             None => {
                 return Err(ApiErrorResponse::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_main_image",
-                "The specified main image does not exist in the imported assets.",
-            ));
-            },
+                    StatusCode::BAD_REQUEST,
+                    "invalid_main_image",
+                    "The specified main image does not exist in the imported assets.",
+                ));
+            }
         };
 
         let _ = lima_db::queries::projects_update::set_main_image(
@@ -225,23 +264,33 @@ pub async fn project_import(
             &project.id,
             image_asset.id.as_ref(),
             now.as_str(),
-        ).await.map_err(|e| {
+        )
+        .await
+        .map_err(|e| {
             ApiErrorResponse::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "database_error",
                 "Failed to set project main image.",
-            ).with_cause(&e.to_string())
+            )
+            .with_cause(&e.to_string())
         })?;
-        
     }
 
-    Ok(Json(ImportProjectResponse { imported: assets.len(), extracted }))
+    Ok(Json(ImportProjectResponse {
+        imported: assets.len(),
+        extracted,
+    }))
 }
 
 /// Thumbnails rendering at once: one per core, shared by every import so that
 /// simultaneous ones don't multiply the CPU and memory used.
-static THUMB_PERMITS: LazyLock<Semaphore> =
-    LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2)));
+static THUMB_PERMITS: LazyLock<Semaphore> = LazyLock::new(|| {
+    Semaphore::new(
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2),
+    )
+});
 
 /// Thumbnails for freshly imported images and models. Failures are only logged: the next
 /// sync retries any image without a thumbnail.
@@ -253,7 +302,9 @@ pub(crate) async fn generate_thumbnails(
 ) {
     let jobs: Vec<(std::path::PathBuf, std::path::PathBuf)> = assets
         .iter()
-        .filter(|a| lima_indexer::thumbnails::has_thumbnail(std::path::Path::new(&a.file_path), &a.kind))
+        .filter(|a| {
+            lima_indexer::thumbnails::has_thumbnail(std::path::Path::new(&a.file_path), &a.kind)
+        })
         .map(|a| {
             (
                 state.paths.project_dir(folder_path).join(&a.file_path),

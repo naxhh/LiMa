@@ -18,7 +18,12 @@ use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
 pub(crate) fn db_error(e: impl ToString) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 #[derive(Serialize, ToSchema)]
@@ -33,13 +38,25 @@ pub struct UserResponse {
 
 impl From<&CurrentUser> for UserResponse {
     fn from(u: &CurrentUser) -> Self {
-        Self { id: u.id.clone(), username: u.username.clone(), email: u.email.clone(), role: u.role, must_change_password: u.must_change_password }
+        Self {
+            id: u.id.clone(),
+            username: u.username.clone(),
+            email: u.email.clone(),
+            role: u.role,
+            must_change_password: u.must_change_password,
+        }
     }
 }
 
 impl From<&UserRow> for UserResponse {
     fn from(u: &UserRow) -> Self {
-        Self { id: u.id.clone(), username: u.username.clone(), email: u.email.clone(), role: Role::from_db(&u.role), must_change_password: u.must_change_password }
+        Self {
+            id: u.id.clone(),
+            username: u.username.clone(),
+            email: u.email.clone(),
+            role: Role::from_db(&u.role),
+            must_change_password: u.must_change_password,
+        }
     }
 }
 
@@ -52,7 +69,9 @@ impl From<&UserRow> for UserResponse {
         (status = 401, description = "Not signed in", body = ApiErrorBody),
     )
 )]
-pub async fn me(user: Result<CurrentUser, ApiErrorResponse>) -> Result<Json<UserResponse>, ApiErrorResponse> {
+pub async fn me(
+    user: Result<CurrentUser, ApiErrorResponse>,
+) -> Result<Json<UserResponse>, ApiErrorResponse> {
     let user = user.map_err(|_| unauthenticated())?;
     Ok(Json(UserResponse::from(&user)))
 }
@@ -63,10 +82,16 @@ pub async fn me(user: Result<CurrentUser, ApiErrorResponse>) -> Result<Json<User
     tag = "Auth",
     responses((status = 204, description = "Signed out (also when there was no session)"))
 )]
-pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiErrorResponse> {
+pub async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiErrorResponse> {
     if let Some(token) = session::token_from_headers(&headers) {
-        lima_db::queries::sessions::delete(state.db.pool(), &session::token_id(&token)).await.map_err(db_error)?;
+        lima_db::queries::sessions::delete(state.db.pool(), &session::token_id(&token))
+            .await
+            .map_err(db_error)?;
     }
-    let cookie = HeaderValue::from_str(&session::clear_cookie(session::is_https(&headers))).unwrap();
+    let cookie =
+        HeaderValue::from_str(&session::clear_cookie(session::is_https(&headers))).unwrap();
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response())
 }

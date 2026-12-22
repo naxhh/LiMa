@@ -1,8 +1,11 @@
-use axum::{ http::StatusCode, extract::{Path, State} };
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+};
 use tokio::fs;
 
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
-use crate::models::http_error::{ApiErrorResponse, ApiErrorBody};
 
 #[utoipa::path(
     delete,
@@ -44,7 +47,8 @@ pub async fn bundle_delete(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "deletion_failed",
                 "Failed to delete the specified bundle",
-            ).with_cause(&e.to_string()))
+            )
+            .with_cause(&e.to_string()))
         }
     }
 }

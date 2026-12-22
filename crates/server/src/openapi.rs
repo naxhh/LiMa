@@ -39,17 +39,14 @@ use crate::{archive, collection_sync, routes};
         routes::project_bulk::bulk,
         routes::project_favourite::add_favourite,
         routes::project_favourite::remove_favourite,
-
         routes::assets::delete::asset_delete,
         routes::assets::preview::asset_preview,
-
         routes::tags::list::list_tags,
         routes::tags::create::create_tag,
         routes::tags::update::update_tag,
         routes::tags::delete::delete_tag,
         routes::tags::delete_many::delete_tags,
         routes::tags::merge::merge_tag,
-
         routes::collections::list::list_collections,
         routes::collections::create::create_collection,
         routes::collections::detail::collection_detail,
@@ -57,17 +54,14 @@ use crate::{archive, collection_sync, routes};
         routes::collections::delete::delete_collection,
         routes::collections::membership::add_project,
         routes::collections::membership::remove_project,
-
         routes::bundle_create::create_bundle,
         routes::bundle_create::create_empty_bundle,
         routes::bundle_delete::bundle_delete,
-
         routes::uploads::upload_capabilities,
         routes::uploads::create_upload,
         routes::uploads::upload_status,
         routes::uploads::upload_patch,
         routes::uploads::upload_terminate,
-
         routes::imports::import_preview,
         routes::import_lookup::import_lookup,
         routes::imports::start_import,
@@ -89,7 +83,6 @@ use crate::{archive, collection_sync, routes};
         routes::bambu::bambu_login_tfa,
         routes::bambu::bambu_set_token,
         routes::bambu::bambu_logout,
-
         routes::sync::start_sync,
         routes::sync::sync_status,
         routes::sync::list_sync_runs,
@@ -130,7 +123,6 @@ use crate::{archive, collection_sync, routes};
         routes::tokens::ListTokensResponse,
         routes::tokens::CreateTokenRequest,
         routes::tokens::CreateTokenResponse,
-
         routes::project::ListProjectsResponse,
         routes::project::ProjectListItem,
         routes::stats::LibraryStatsResponse,
@@ -176,23 +168,19 @@ use crate::{archive, collection_sync, routes};
         routes::project_create::CreateProjectResponse,
         routes::project_update::PatchProjectRequest,
         routes::project_import::ImportProjectRequest,
-
         routes::project_detail::ProjectDetailResponse,
         routes::project_detail::ProjectAssetResponse,
         routes::project_detail::ProjectTagResponse,
         routes::project_detail::ProjectCollectionResponse,
-
         routes::tags::list::ListTagsResponse,
         routes::tags::list::ListTagsParams,
         routes::tags::list::Tag,
-
         routes::tags::create::CreateTagRequest,
         routes::tags::update::PatchTagRequest,
         routes::tags::delete_many::DeleteTagsRequest,
         routes::tags::delete_many::DeleteTagsResponse,
         routes::tags::merge::MergeTagRequest,
         routes::tags::merge::MergeTagResponse,
-        
         routes::collections::Collection,
         routes::collections::CollectionCover,
         routes::collections::list::ListCollectionsResponse,
@@ -200,10 +188,8 @@ use crate::{archive, collection_sync, routes};
         routes::collections::create::CreateCollectionRequest,
         routes::collections::update::PatchCollectionRequest,
         routes::collections::membership::AddCollectionProjectRequest,
-
         routes::bundle_create::CreateBundleResponse,
         routes::bundle_create::NewBundleResponse,
-
         routes::imports::ImportPreviewRequest,
         routes::imports::ImportPreviewResponse,
         routes::imports::ImportImage,
@@ -234,7 +220,6 @@ use crate::{archive, collection_sync, routes};
         routes::bambu::BambuTfaRequest,
         routes::bambu::BambuTokenRequest,
         routes::bambu::BambuLoginResponse,
-
         routes::sync::StartSyncRequest,
         routes::sync::SyncStatusResponse,
         routes::sync::ListSyncRunsParams,
@@ -246,7 +231,6 @@ use crate::{archive, collection_sync, routes};
         lima_domain::models::sync::SyncEventRow,
         lima_domain::models::sync::SyncOptions,
         lima_domain::models::sync::WatcherStatus,
-    )),
+    ))
 )]
 pub struct ApiDoc;
-

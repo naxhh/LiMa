@@ -42,22 +42,43 @@ pub async fn update_tag(
     Json(payload): Json<PatchTagRequest>,
 ) -> Result<Json<Tag>, ApiErrorResponse> {
     if payload.name.is_none() && payload.color.is_none() {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "missing_fields", "Provide a name and/or color"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "missing_fields",
+            "Provide a name and/or color",
+        ));
     }
-    let name = payload.name.as_deref().map(|n| normalize_tag_name(n).ok_or_else(invalid_name)).transpose()?;
-    let color = payload.color.as_deref().map(|c| normalize_tag_color(c).ok_or_else(invalid_color)).transpose()?;
+    let name = payload
+        .name
+        .as_deref()
+        .map(|n| normalize_tag_name(n).ok_or_else(invalid_name))
+        .transpose()?;
+    let color = payload
+        .color
+        .as_deref()
+        .map(|c| normalize_tag_color(c).ok_or_else(invalid_color))
+        .transpose()?;
 
-    lima_db::queries::tags::update_tag(state.db.pool(), &tag_id, name.as_deref(), color.as_deref(), &now())
-        .await
-        .map(|row| Json(row.into()))
-        .map_err(|e| match e {
-            UpdateTagError::NotFound => not_found(),
-            UpdateTagError::NameTaken => name_taken(""),
-            UpdateTagError::Db(sqlx::Error::Database(d)) if d.is_unique_violation() => name_taken(""),
-            UpdateTagError::Db(e) => {
-                ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to update tag").with_cause(&e.to_string())
-            }
-        })
+    lima_db::queries::tags::update_tag(
+        state.db.pool(),
+        &tag_id,
+        name.as_deref(),
+        color.as_deref(),
+        &now(),
+    )
+    .await
+    .map(|row| Json(row.into()))
+    .map_err(|e| match e {
+        UpdateTagError::NotFound => not_found(),
+        UpdateTagError::NameTaken => name_taken(""),
+        UpdateTagError::Db(sqlx::Error::Database(d)) if d.is_unique_violation() => name_taken(""),
+        UpdateTagError::Db(e) => ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "Failed to update tag",
+        )
+        .with_cause(&e.to_string()),
+    })
 }
 
 pub(super) fn not_found() -> ApiErrorResponse {

@@ -1,10 +1,10 @@
 //! Password hashing (argon2id) and the password rules.
 
-use password_hash::rand_core::{OsRng, RngCore};
 use argon2::{
     Algorithm, Argon2, Params, Version,
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
 };
+use password_hash::rand_core::{OsRng, RngCore};
 
 /// argon2id settings from the OWASP Password Storage Cheat Sheet (minimum recommended):
 /// 19 MiB of memory, 2 iterations, 1 lane. The only place they are written down; stored
@@ -18,30 +18,40 @@ pub const MIN_LEN: usize = 10;
 pub const MAX_BYTES: usize = 1024;
 
 fn argon2() -> Argon2<'static> {
-    let params = Params::new(MEMORY_KIB, ITERATIONS, PARALLELISM, None).expect("valid argon2 parameters");
+    let params =
+        Params::new(MEMORY_KIB, ITERATIONS, PARALLELISM, None).expect("valid argon2 parameters");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
 /// A PHC string with a random salt.
 pub fn hash(password: &str) -> Result<String, String> {
     let salt = SaltString::generate(&mut OsRng);
-    argon2().hash_password(password.as_bytes(), &salt).map(|h| h.to_string()).map_err(|e| e.to_string())
+    argon2()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| e.to_string())
 }
 
 pub fn verify(password: &str, phc: &str) -> bool {
     match PasswordHash::new(phc) {
-        Ok(parsed) => argon2().verify_password(password.as_bytes(), &parsed).is_ok(),
+        Ok(parsed) => argon2()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok(),
         Err(_) => false,
     }
 }
 
 /// Hashing takes tens of milliseconds: keep it off the async workers.
 pub async fn hash_async(password: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || hash(&password)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || hash(&password))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub async fn verify_async(password: String, phc: String) -> bool {
-    tokio::task::spawn_blocking(move || verify(&password, &phc)).await.unwrap_or(false)
+    tokio::task::spawn_blocking(move || verify(&password, &phc))
+        .await
+        .unwrap_or(false)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,7 +86,10 @@ pub fn generate() -> String {
     let mut bytes = [0u8; 20];
     OsRng.fill_bytes(&mut bytes);
     // 256 is a multiple of 32, so the modulo adds no bias.
-    bytes.iter().map(|b| ALPHABET[(*b % 32) as usize] as char).collect()
+    bytes
+        .iter()
+        .map(|b| ALPHABET[(*b % 32) as usize] as char)
+        .collect()
 }
 
 #[cfg(test)]
@@ -98,7 +111,10 @@ mod tests {
         assert_eq!(validate("short"), Err(PasswordError::TooShort));
         assert_eq!(validate("123456789"), Err(PasswordError::TooShort));
         assert_eq!(validate("aaaaaaaaaa"), Ok(()));
-        assert_eq!(validate(&"x".repeat(MAX_BYTES + 1)), Err(PasswordError::TooLong));
+        assert_eq!(
+            validate(&"x".repeat(MAX_BYTES + 1)),
+            Err(PasswordError::TooLong)
+        );
     }
 
     #[test]

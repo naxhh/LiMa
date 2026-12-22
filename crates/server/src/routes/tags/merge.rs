@@ -46,11 +46,16 @@ pub async fn merge_tag(
         .map(|projects_affected| Json(MergeTagResponse { projects_affected }))
         .map_err(|e| match e {
             MergeTagError::NotFound => not_found(),
-            MergeTagError::SameTag => {
-                ApiErrorResponse::new(StatusCode::BAD_REQUEST, "same_tag", "Can't merge a tag into itself")
-            }
-            MergeTagError::Db(e) => {
-                ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Failed to merge tags").with_cause(&e.to_string())
-            }
+            MergeTagError::SameTag => ApiErrorResponse::new(
+                StatusCode::BAD_REQUEST,
+                "same_tag",
+                "Can't merge a tag into itself",
+            ),
+            MergeTagError::Db(e) => ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "Failed to merge tags",
+            )
+            .with_cause(&e.to_string()),
         })
 }

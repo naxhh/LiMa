@@ -31,7 +31,12 @@ impl NewBundle {
         let id = uuid::Uuid::new_v4().to_string();
         let dir = paths.bundle(&id).expect("generated bundle ids are UUIDs");
         fs::create_dir_all(&dir).await?;
-        Ok(Self { id, dir, files: Vec::new(), failed: Vec::new() })
+        Ok(Self {
+            id,
+            dir,
+            files: Vec::new(),
+            failed: Vec::new(),
+        })
     }
 
     /// A bundle with no files yet, for uploads that arrive one file at a time
@@ -54,7 +59,12 @@ impl NewBundle {
         };
         let path = self.dir.join(&name);
         match fs::File::create(&path).await {
-            Ok(file) => Some(FileWriter { name, path, file, size: 0 }),
+            Ok(file) => Some(FileWriter {
+                name,
+                path,
+                file,
+                size: 0,
+            }),
             Err(e) => {
                 tracing::error!("Failed to create {}: {e}", path.display());
                 self.failed.push(name);
@@ -64,8 +74,18 @@ impl NewBundle {
     }
 
     /// Records a finished file, or a failed one (its partial data is removed).
-    pub async fn end_file(&mut self, writer: FileWriter, result: Result<(), String>, original_mtime_ms: Option<u64>) {
-        let FileWriter { name, path, mut file, size } = writer;
+    pub async fn end_file(
+        &mut self,
+        writer: FileWriter,
+        result: Result<(), String>,
+        original_mtime_ms: Option<u64>,
+    ) {
+        let FileWriter {
+            name,
+            path,
+            mut file,
+            size,
+        } = writer;
         if let Err(e) = result {
             tracing::error!("Upload of {name} failed: {e}");
             drop(file);
@@ -107,7 +127,12 @@ impl FileWriter {
 
 /// A plain file name: no paths, no `..`.
 pub fn sanitize_filename(name: &str) -> Option<String> {
-    if name.is_empty() || name.contains("..") || name.contains('/') || name.contains('\\') || name.contains('\0') {
+    if name.is_empty()
+        || name.contains("..")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
         return None;
     }
     Some(name.to_string())
@@ -115,7 +140,9 @@ pub fn sanitize_filename(name: &str) -> Option<String> {
 
 pub async fn write_bundle_meta(bundle_dir: &Path, files: Vec<FileMeta>) -> Result<(), Error> {
     let meta = BundleMeta {
-        uploaded_at: OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_else(|_| "unknown".to_string()),
+        uploaded_at: OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|_| "unknown".to_string()),
         files,
     };
     let json = serde_json::to_vec_pretty(&meta).map_err(|e| Error::other(e.to_string()))?;
@@ -129,9 +156,10 @@ pub async fn write_bundle_meta(bundle_dir: &Path, files: Vec<FileMeta>) -> Resul
 pub async fn read_bundle_meta(bundle_dir: &Path) -> std::io::Result<BundleMeta> {
     match fs::read(bundle_dir.join("meta.json")).await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::other(e.to_string())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Ok(BundleMeta { uploaded_at: String::new(), files: Vec::new() })
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BundleMeta {
+            uploaded_at: String::new(),
+            files: Vec::new(),
+        }),
         Err(e) => Err(e),
     }
 }
@@ -151,7 +179,9 @@ pub async fn file_meta(path: PathBuf, name: &str) -> std::io::Result<FileMeta> {
 }
 
 pub fn guess_mime(path: &str) -> String {
-    mime_guess::MimeGuess::from_path(path).first_or_octet_stream().to_string()
+    mime_guess::MimeGuess::from_path(path)
+        .first_or_octet_stream()
+        .to_string()
 }
 
 /// Sets an uploaded file's modification date to the one the browser reported.
@@ -189,7 +219,10 @@ mod tests {
 
     #[test]
     fn only_plain_file_names() {
-        assert_eq!(sanitize_filename("benchy.stl").as_deref(), Some("benchy.stl"));
+        assert_eq!(
+            sanitize_filename("benchy.stl").as_deref(),
+            Some("benchy.stl")
+        );
         assert_eq!(sanitize_filename("../x"), None);
         assert_eq!(sanitize_filename("a/b.stl"), None);
         assert_eq!(sanitize_filename(""), None);

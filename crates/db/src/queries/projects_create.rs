@@ -1,7 +1,7 @@
 use lima_domain::config::Paths;
 
-use tokio::fs::create_dir_all;
 use sqlx::{Pool, Sqlite};
+use tokio::fs::create_dir_all;
 use uuid::Uuid;
 
 pub struct CreatedProject {
@@ -45,7 +45,6 @@ pub async fn create_project(
     .bind(created_by)
     .execute(&mut *tx)
     .await?;
-
 
     if !tags.is_empty() {
         let tag_ids = crate::queries::tags::ensure_tags(&mut tx, tags, now).await?;

@@ -19,16 +19,25 @@ use crate::state::AppState;
 const MAX_TRIANGLES: usize = lima_indexer::preview_mesh::TARGET_TRIANGLES;
 
 fn not_found() -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::NOT_FOUND, "asset_not_found", "Model not found in the specified project")
+    ApiErrorResponse::new(
+        StatusCode::NOT_FOUND,
+        "asset_not_found",
+        "Model not found in the specified project",
+    )
 }
 
 /// Cached file name for a content hash; `None` when the hash isn't a plain hex string.
 fn cache_key(hash: Option<&str>) -> Option<String> {
-    hash.filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| format!("{h}.mesh"))
+    hash.filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|h| format!("{h}.mesh"))
 }
 
 fn binary(bytes: Vec<u8>, immutable: bool) -> Response {
-    let cache = if immutable { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let cache = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -54,7 +63,14 @@ pub async fn asset_preview(
     Path((project_id, asset_id)): Path<(String, String)>,
 ) -> Result<Response, ApiErrorResponse> {
     let pool = state.db.pool();
-    let db = |e: sqlx::Error| ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string());
+    let db = |e: sqlx::Error| {
+        ApiErrorResponse::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "db_failure",
+            "Database failure",
+        )
+        .with_cause(&e.to_string())
+    };
     let row: Option<(String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.folder_path, a.file_path, a.file_hash FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ?1 AND a.project_id = ?2",
     )
@@ -65,7 +81,11 @@ pub async fn asset_preview(
     .map_err(db)?;
     let (folder, file, hash) = row.ok_or_else(not_found)?;
     if !lima_indexer::model_thumbs::is_model(FsPath::new(&file)) {
-        return Err(ApiErrorResponse::new(StatusCode::BAD_REQUEST, "not_a_model", "That file isn't an STL, OBJ or 3MF model"));
+        return Err(ApiErrorResponse::new(
+            StatusCode::BAD_REQUEST,
+            "not_a_model",
+            "That file isn't an STL, OBJ or 3MF model",
+        ));
     }
 
     let cached = cache_key(hash.as_deref()).map(|name| state.paths.preview_meshes().join(name));
@@ -92,12 +112,30 @@ pub async fn asset_preview(
             std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
             std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
         }
-        tracing::info!("preview mesh built: {} triangles, {} bytes", mesh.triangle_count(), bytes.len());
+        tracing::info!(
+            "preview mesh built: {} triangles, {} bytes",
+            mesh.triangle_count(),
+            bytes.len()
+        );
         Ok(bytes)
     })
     .await
-    .map_err(|e| ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "preview_failed", "Building the preview failed").with_cause(&e.to_string()))?
-    .map_err(|e| ApiErrorResponse::new(StatusCode::UNPROCESSABLE_ENTITY, "preview_failed", "The model couldn't be read").with_cause(&e))?;
+    .map_err(|e| {
+        ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "preview_failed",
+            "Building the preview failed",
+        )
+        .with_cause(&e.to_string())
+    })?
+    .map_err(|e| {
+        ApiErrorResponse::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "preview_failed",
+            "The model couldn't be read",
+        )
+        .with_cause(&e)
+    })?;
 
     Ok(binary(built, cached.is_some()))
 }

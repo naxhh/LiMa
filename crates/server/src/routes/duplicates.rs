@@ -121,7 +121,12 @@ pub struct DismissDuplicatesRequest {
 }
 
 fn db_error(e: sqlx::Error) -> ApiErrorResponse {
-    ApiErrorResponse::new(StatusCode::SERVICE_UNAVAILABLE, "db_failure", "Database failure").with_cause(&e.to_string())
+    ApiErrorResponse::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "db_failure",
+        "Database failure",
+    )
+    .with_cause(&e.to_string())
 }
 
 fn bad(msg: &'static str) -> ApiErrorResponse {
@@ -130,7 +135,11 @@ fn bad(msg: &'static str) -> ApiErrorResponse {
 
 /// How much the user has put into a project: what keeping it saves from being redone.
 fn curation(p: &ProjectListItem) -> usize {
-    p.tags.len() + p.collections.len() + usize::from(p.is_favourite) + usize::from(!p.project.description.trim().is_empty()) + usize::from(p.project.main_image_id.is_some())
+    p.tags.len()
+        + p.collections.len()
+        + usize::from(p.is_favourite)
+        + usize::from(!p.project.description.trim().is_empty())
+        + usize::from(p.project.main_image_id.is_some())
 }
 
 #[utoipa::path(
@@ -142,12 +151,26 @@ fn curation(p: &ProjectListItem) -> usize {
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -> Result<Json<DuplicatesResponse>, ApiErrorResponse> {
+pub async fn list_duplicates(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> Result<Json<DuplicatesResponse>, ApiErrorResponse> {
     let pool = state.db.pool();
-    let report = lima_db::queries::duplicates::find(pool).await.map_err(db_error)?;
+    let report = lima_db::queries::duplicates::find(pool)
+        .await
+        .map_err(db_error)?;
 
-    let mut ids: Vec<String> = report.project_groups.iter().flat_map(|g| g.project_ids.iter().cloned()).collect();
-    ids.extend(report.shared_files.iter().flat_map(|f| f.entries.iter().map(|e| e.project_id.clone())));
+    let mut ids: Vec<String> = report
+        .project_groups
+        .iter()
+        .flat_map(|g| g.project_ids.iter().cloned())
+        .collect();
+    ids.extend(
+        report
+            .shared_files
+            .iter()
+            .flat_map(|f| f.entries.iter().map(|e| e.project_id.clone())),
+    );
     ids.sort();
     ids.dedup();
     let ids_json = serde_json::to_string(&ids).expect("serialize ids");
@@ -166,10 +189,23 @@ pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -
         .collect::<Result<_, sqlx::Error>>()
         .map_err(db_error)?
     };
-    let sources: HashMap<String, Option<String>> = rows.iter().map(|(p, s)| (p.id.clone(), s.clone())).collect();
-    let names: HashMap<String, String> = rows.iter().map(|(p, _)| (p.id.clone(), p.name.clone())).collect();
-    let mut items: HashMap<String, ProjectListItem> =
-        with_summaries(&state, &user.viewer(), rows.into_iter().map(|(p, _)| p).collect()).await?.into_iter().map(|i| (i.project.id.clone(), i)).collect();
+    let sources: HashMap<String, Option<String>> = rows
+        .iter()
+        .map(|(p, s)| (p.id.clone(), s.clone()))
+        .collect();
+    let names: HashMap<String, String> = rows
+        .iter()
+        .map(|(p, _)| (p.id.clone(), p.name.clone()))
+        .collect();
+    let mut items: HashMap<String, ProjectListItem> = with_summaries(
+        &state,
+        &user.viewer(),
+        rows.into_iter().map(|(p, _)| p).collect(),
+    )
+    .await?
+    .into_iter()
+    .map(|i| (i.project.id.clone(), i))
+    .collect();
 
     let mut project_groups: Vec<DuplicateProjectGroup> = report
         .project_groups
@@ -179,12 +215,29 @@ pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -
                 .project_ids
                 .iter()
                 .filter_map(|id| items.remove(id))
-                .map(|item| DuplicateProject { source_url: sources.get(&item.project.id).cloned().flatten(), item })
+                .map(|item| DuplicateProject {
+                    source_url: sources.get(&item.project.id).cloned().flatten(),
+                    item,
+                })
                 .collect();
-            projects.sort_by(|a, b| curation(&b.item).cmp(&curation(&a.item)).then_with(|| a.item.project.created_at.cmp(&b.item.project.created_at)));
+            projects.sort_by(|a, b| {
+                curation(&b.item)
+                    .cmp(&curation(&a.item))
+                    .then_with(|| a.item.project.created_at.cmp(&b.item.project.created_at))
+            });
             let total: i64 = projects.iter().map(|p| p.item.total_bytes).sum();
-            let largest = projects.iter().map(|p| p.item.total_bytes).max().unwrap_or(0);
-            DuplicateProjectGroup { key: g.key, projects, shared_models: g.shared_models, identical: g.identical, reclaimable_bytes: total - largest }
+            let largest = projects
+                .iter()
+                .map(|p| p.item.total_bytes)
+                .max()
+                .unwrap_or(0);
+            DuplicateProjectGroup {
+                key: g.key,
+                projects,
+                shared_models: g.shared_models,
+                identical: g.identical,
+                reclaimable_bytes: total - largest,
+            }
         })
         .filter(|g| g.projects.len() > 1)
         .collect();
@@ -196,11 +249,20 @@ pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -
         .map(|f| SharedFileGroup {
             key: f.key,
             size_bytes: f.entries.first().map(|e| e.size_bytes).unwrap_or(0),
-            kind: f.entries.first().map(|e| e.kind.clone()).unwrap_or_default(),
+            kind: f
+                .entries
+                .first()
+                .map(|e| e.kind.clone())
+                .unwrap_or_default(),
             copies: f
                 .entries
                 .into_iter()
-                .map(|e| SharedFileCopy { project_name: names.get(&e.project_id).cloned().unwrap_or_default(), project_id: e.project_id, asset_id: e.asset_id, file_path: e.file_path })
+                .map(|e| SharedFileCopy {
+                    project_name: names.get(&e.project_id).cloned().unwrap_or_default(),
+                    project_id: e.project_id,
+                    asset_id: e.asset_id,
+                    file_path: e.file_path,
+                })
                 .collect(),
         })
         .collect();
@@ -227,7 +289,11 @@ pub async fn list_duplicates(State(state): State<AppState>, user: CurrentUser) -
         (status = 503, description = "Database failure", body = ApiErrorBody),
     )
 )]
-pub async fn resolve_duplicates(State(state): State<AppState>, user: CurrentUser, Json(req): Json<ResolveDuplicatesRequest>) -> Result<Json<ResolveDuplicatesResponse>, ApiErrorResponse> {
+pub async fn resolve_duplicates(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Json(req): Json<ResolveDuplicatesRequest>,
+) -> Result<Json<ResolveDuplicatesResponse>, ApiErrorResponse> {
     // Only a move to the trash can be undone; anything else is for admins.
     if req.remove == RemoveMode::KeepFiles || state.trash_days == 0 {
         user.require(Role::Admin)?;
@@ -248,18 +314,47 @@ pub async fn resolve_duplicates(State(state): State<AppState>, user: CurrentUser
         if !remove.iter().any(|id| id == source) {
             return Err(bad("update_from_id must be one of remove_ids"));
         }
-        let outcome = crate::update::update_from_project(&state, &req.keep_id, source).await.map_err(update_error)?;
-        Some(UpdatedFiles { added: outcome.added as u64, replaced: outcome.replaced as u64, unchanged: outcome.unchanged as u64 })
+        let outcome = crate::update::update_from_project(&state, &req.keep_id, source)
+            .await
+            .map_err(update_error)?;
+        Some(UpdatedFiles {
+            added: outcome.added as u64,
+            replaced: outcome.replaced as u64,
+            unchanged: outcome.unchanged as u64,
+        })
     } else {
         None
     };
-    let merged = lima_db::queries::duplicates::merge_into(state.db.pool(), &req.keep_id, &remove, &crate::backups::now())
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "The project to keep doesn't exist"))?;
-    let out = crate::routes::project_bulk::delete_many(&state, &remove, req.remove == RemoveMode::KeepFiles, &user.id).await;
+    let merged = lima_db::queries::duplicates::merge_into(
+        state.db.pool(),
+        &req.keep_id,
+        &remove,
+        &crate::backups::now(),
+    )
+    .await
+    .map_err(db_error)?
+    .ok_or_else(|| {
+        ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "The project to keep doesn't exist",
+        )
+    })?;
+    let out = crate::routes::project_bulk::delete_many(
+        &state,
+        &remove,
+        req.remove == RemoveMode::KeepFiles,
+        &user.id,
+    )
+    .await;
     Ok(Json(ResolveDuplicatesResponse {
-        merged: MergedMetadata { tags: merged.tags, collections: merged.collections, description: merged.description, source: merged.source, cover: merged.cover },
+        merged: MergedMetadata {
+            tags: merged.tags,
+            collections: merged.collections,
+            description: merged.description,
+            source: merged.source,
+            cover: merged.cover,
+        },
         updated,
         removed: out.affected,
         trash_ids: out.trash_ids,
@@ -269,11 +364,18 @@ pub async fn resolve_duplicates(State(state): State<AppState>, user: CurrentUser
 
 fn update_error(e: crate::update::MergeError) -> ApiErrorResponse {
     match e {
-        crate::update::MergeError::ProjectNotFound => {
-            ApiErrorResponse::new(StatusCode::NOT_FOUND, "project_not_found", "A project to update doesn't exist")
-        }
+        crate::update::MergeError::ProjectNotFound => ApiErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            "project_not_found",
+            "A project to update doesn't exist",
+        ),
         crate::update::MergeError::Db(e) => db_error(e),
-        other => ApiErrorResponse::new(StatusCode::INTERNAL_SERVER_ERROR, "update_failed", "Updating the project failed").with_cause(&other.to_string()),
+        other => ApiErrorResponse::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "update_failed",
+            "Updating the project failed",
+        )
+        .with_cause(&other.to_string()),
     }
 }
 
@@ -287,12 +389,17 @@ fn update_error(e: crate::update::MergeError) -> ApiErrorResponse {
         (status = 400, description = "Missing key", body = ApiErrorBody),
     )
 )]
-pub async fn dismiss_duplicates(State(state): State<AppState>, Json(req): Json<DismissDuplicatesRequest>) -> Result<StatusCode, ApiErrorResponse> {
+pub async fn dismiss_duplicates(
+    State(state): State<AppState>,
+    Json(req): Json<DismissDuplicatesRequest>,
+) -> Result<StatusCode, ApiErrorResponse> {
     let key = req.key.trim();
     if key.is_empty() || key.len() > 100_000 {
         return Err(bad("key is required"));
     }
-    lima_db::queries::duplicates::dismiss(state.db.pool(), key, &crate::backups::now()).await.map_err(db_error)?;
+    lima_db::queries::duplicates::dismiss(state.db.pool(), key, &crate::backups::now())
+        .await
+        .map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -302,7 +409,11 @@ pub async fn dismiss_duplicates(State(state): State<AppState>, Json(req): Json<D
     tag = "Duplicates",
     responses((status = 204, description = "Every dismissed group shows again"))
 )]
-pub async fn clear_dismissed(State(state): State<AppState>) -> Result<StatusCode, ApiErrorResponse> {
-    lima_db::queries::duplicates::clear_dismissed(state.db.pool()).await.map_err(db_error)?;
+pub async fn clear_dismissed(
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiErrorResponse> {
+    lima_db::queries::duplicates::clear_dismissed(state.db.pool())
+        .await
+        .map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
