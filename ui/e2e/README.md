@@ -17,19 +17,19 @@ pnpm test:visual:local             # quick loop on this host, not authoritative
 
 | Mode | When it runs | Engines | Widths | Tests | Baselines |
 |---|---|---|---|---|---|
-| `normal` (default) | every PR and push to `main` | Chromium | 1440, 390 | 22 | 19 |
-| `release` | tags `v*`, or manual dispatch | Chromium, Firefox | 1440, 1024, 768, 390 | 76 | 70 |
+| `normal` (default) | every PR and push to `main` | Chromium | 1440, 390 | 23 | 20 |
+| `release` | tags `v*`, or manual dispatch | Chromium, Firefox | 1440, 1024, 768, 390 | 78 | 72 |
 
 `VISUAL_MODE=release` switches [playwright.config.ts](../playwright.config.ts);
 the workflow sets it from the tag. Release baselines are committed, so the extra
 cost is paid at release time (about 30s of test runtime) and in repo size
-(~7.7 MB for all 70 PNGs).
+(~7.7 MB for all 72 PNGs).
 
 Both modes share the same project names (`chromium-1440`, `firefox-768`, …), so a
 normal run compares the same files a release run will.
 
 **The release matrix is only as fresh as its last update.** If a PR changes
-layout, updating only the `normal` baselines leaves the other 51 stale, and the
+layout, updating only the `normal` baselines leaves the other 52 stale, and the
 release job fails after the tag is pushed. Before tagging:
 
 ```bash
@@ -63,7 +63,7 @@ Keep that version in sync with `@playwright/test` in `package.json`.
 ```
 e2e/
   fixtures.ts        # the data every page renders (fixed dates, ids, sizes)
-  mocks.ts           # /api/** → fixtures, /media/** → cover.svg, anything else 404s
+  mocks.ts           # /api/** → fixtures (signed in as `me`; `signedOut` shows the login screen), /media/** → cover.svg, anything else 404s
   helpers.ts         # clock freeze, navigation, settle, screenshot
   pages.spec.ts      # every route (runs at every width)
   desktop.spec.ts    # dark mode, header region, dialogs (1440 only)

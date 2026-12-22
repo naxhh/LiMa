@@ -14,7 +14,7 @@
     "test:visual:release": "VISUAL_MODE=release ./scripts/visual.sh",
     "test:visual:release:update": "VISUAL_MODE=release ./scripts/visual.sh --update-snapshots",
     "test:visual:local": "pnpm build && playwright test",
-    "gen:api": "openapi-typescript http://localhost:6767/openapi.json -o src/gen/openapi.ts",
+    "gen:api": "openapi-typescript ${OPENAPI_JSON:-/tmp/lima-openapi.json} -o src/gen/openapi.ts",
     "sync:design": "node scripts/sync-design.mjs"
   },
   "dependencies": {

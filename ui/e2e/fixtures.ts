@@ -339,3 +339,12 @@ export const collectionSyncs: S["CollectionSyncsResponse"] = { interval_hours: 2
 export const ignoredFolders: S["ListIgnoredFoldersResponse"] = { items: [] };
 
 export const bambuStatus: S["BambuStatusResponse"] = { logged_in: false, expires_at: null };
+
+/** The signed-in user every page renders for. */
+export const me: S["UserResponse"] = {
+  id: "user-admin",
+  username: "admin",
+  email: null,
+  role: "admin",
+  must_change_password: false,
+};

@@ -26,3 +26,8 @@ test("dialog: create project", async ({ page }) => {
   await page.getByRole("dialog").waitFor();
   await expectScreenshots(page, "dialog-create-project.png", { fullPage: false });
 });
+
+test("login screen", async ({ page }) => {
+  await visit(page, "/", { theme: "light", mock: { signedOut: true }, ready: "text=Sign in" });
+  await expectScreenshots(page, "login.png", { fullPage: false });
+});
