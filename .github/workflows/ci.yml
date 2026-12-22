@@ -154,23 +154,10 @@ jobs:
             exit 1
           }
 
-  # Builds the image without pushing. The same build, from the same cache, is what publish-nightly
-  # pushes.
-  docker-build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
   # The built image, run as a real process: the smoke test (scripts/system/run.sh), then the UI
-  # flows (ui/flows) in Chromium against a second container of the same image. The image comes
-  # from the same buildx cache as docker-build.
+  # flows (ui/flows) in Chromium against a second container of the same image. Building the image
+  # is part of this job, so a Dockerfile that stops building fails it: there is no separate
+  # build-only job. publish-nightly pushes the same build from the same buildx cache.
   system:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.flows_mode == 'release' && 60 || 20 }}
@@ -275,7 +262,7 @@ jobs:
   # Visual regression workflows are separate workflows, so they are waited for explicitly.
   publish-nightly:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, docker-build, system, audit]
+    needs: [backend-static, backend-unit, backend-integration, contract, ui-static, ui-unit, system, audit]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
