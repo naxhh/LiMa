@@ -31,6 +31,7 @@ yet is marked **planned, phase Pn**.
 | Extension Chromium integration | optional | yes | yes | exists |
 | Extension visual (popup, options) | optional | Chromium | Chromium | exists |
 | Dependency audit | - | PRs that change a lockfile | rc blocks on it | exists (`audit`) |
+| Benchmarks (speed, memory) | on demand (`scripts/bench.sh`) | - | - | exists, see [below](#benchmarks) |
 | Live canary (real Printables, MakerWorld...) | - | - | rc report-only, manual dispatch | exists, see [below](#dependency-audit-and-live-canary) |
 
 Firefox has no integration test: Playwright cannot load Firefox WebExtensions (it has no supported
@@ -297,6 +298,77 @@ the parsed result has a name, an author, images and files. Run it yourself with
 repository secret `THINGIVERSE_TOKEN` (the example reads `LIMA_THINGIVERSE_TOKEN`); without it that
 model is skipped and the summary says so. Inside a release candidate it only reports: a failure
 is a warning, never a red run.
+
+## Benchmarks
+
+On-demand speed and memory benchmarks, to show that a change made something faster or lighter (or
+did not make it slower or heavier). They run **only on your machine**, through `scripts/bench.sh`:
+there is no workflow for them, not even a manual one, and CI and releases never run them. The
+`crates/bench` crate holds only `harness = false` bench targets, so `cargo test`, nextest and the
+tiers above neither build nor run them. `cargo clippy --all-targets` (the `backend-static` job)
+does compile them, so they cannot rot.
+
+```bash
+scripts/bench.sh                      # your working tree vs origin/main, 3 rounds
+scripts/bench.sh --quick              # 1 round: faster, and the speed verdicts are only indicative
+scripts/bench.sh --base v0.4.0        # compare against another ref
+scripts/bench.sh indexer/mesh         # only the cases whose id matches this regex
+scripts/bench.sh --quick 'indexer/(hash|archive)'
+```
+
+It prints markdown tables (speed, then memory) and saves them to `target/bench-results/report.md`.
+**A PR that claims a speed or memory change pastes the table in its description.** That is a
+convention; nothing in CI checks it.
+
+### Cases
+
+A case id is `<crate>/<area>/<case>`, the same for speed and memory, for example
+`indexer/thumbnail/jpeg-24mp-progressive` or `indexer/mesh/3mf-4m-tris`. The filter is a regex
+matched anywhere in the id. Today the cases cover the indexer: thumbnails (progressive and baseline
+JPEG, PNG), model meshes and previews (STL, dense 3MF at 1M and 4M triangles, OBJ), the preview mesh
+build and encode, hashing, and zip listing and extraction. The full list is in
+`crates/bench/benches/common/indexer.rs`.
+
+**Fixtures** are generated the first time they are needed, deterministically (fixed seed), into
+`target/bench-fixtures/` (about 350 MB) and reused afterwards. Nothing large is committed. Delete the
+folder to regenerate; bump `VERSION` in `crates/bench/benches/common/fixtures.rs` when a generator
+changes.
+
+**Real files**: `LIMA_BENCH_CORPUS=/path/to/folder scripts/bench.sh` also benchmarks every image,
+model, zip and file found under that folder, as `indexer/<area>/corpus:<relative path>`
+(`indexer/thumbnail/corpus:photos/a.jpg`). Files that fail are skipped. Unset, nothing changes.
+
+**Adding a case**: in `crates/bench/benches/common/`, register a `Fixture` (a name and a function
+that writes the file) and a case with `case("<crate>/<area>/<case>", &FIXTURE, setup)`, in the
+`cases()` of a module listed in `all()` (`common/mod.rs`). The setup returns the closure to measure;
+anything not worth measuring (loading an input) goes in the setup. Both targets pick it up.
+
+### How the comparison works
+
+- The base ref is built in a temporary git worktree under `target/`, which shares the cargo target
+  dir with your working tree (so dependencies are compiled once). Your working tree's
+  `crates/bench` is copied over the base, and added to its workspace if needed, so both sides run
+  the very same benchmarks even when the base predates them. The base keeps its own `Cargo.lock`.
+  The benchmarks call only public functions: if your change adds one that a benchmark needs, the
+  base will not build. The worktree is removed when the script ends. Cargo would treat a crate built
+  for one tree as built for the other, so the script cleans the release build of the workspace's own
+  crates before each side is built (dependencies stay shared) and builds your working tree last.
+- **Speed**: criterion (10 samples per case), base and head running alternately for 3 rounds (the
+  order flips every other round, so neither side always goes first). "faster" or "slower" is
+  reported only when the change is **at least 5% in every round**, all in the **same direction**. Anything else is "no significant change". With `--quick` there is one round, so
+  the verdict is indicative: repeat without `--quick` before claiming it.
+- **Memory**: each case runs once in its own process with a counting allocator, which records the
+  **peak live heap** of the run itself (heap that exists when it starts, such as an already loaded
+  mesh, is not counted) and the **number of allocations**. Both are deterministic, so one run per
+  side is enough. "more" or "less" is reported when either moved by **at least 2%** *and* by at
+  least **64 KiB** of peak heap or **100 allocations** (the floor stops tiny numbers from flagging);
+  if the two move in opposite directions the verdict is "mixed". Peak RSS (`/usr/bin/time -v`) is
+  shown for information and never decides anything.
+
+Speed is noisy, memory is not. For a speed claim: close other heavy programs (browsers, builds,
+Docker), keep a laptop plugged in and out of power saving, and do not touch the machine while it
+runs. If a verdict looks surprising, run the case again with a filter. The summary script has its own tests:
+`python3 -m unittest scripts/bench/test_summary.py` (they run in the `backend-static` job).
 
 ## Image tags
 

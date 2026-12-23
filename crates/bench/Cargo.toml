@@ -1,0 +1,23 @@
+[package]
+name = "lima-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "On-demand speed and memory benchmarks (scripts/bench.sh). Benchmark targets only."
+
+# Nothing here is ever run by `cargo test` or nextest: both targets are `harness = false`
+# benches, which cargo builds only for `cargo bench` and `cargo clippy --all-targets`.
+[[bench]]
+name = "speed"
+harness = false
+
+[[bench]]
+name = "memory"
+harness = false
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+image = "0.25.9"
+jpeg-encoder = "0.7"
+lima-indexer = { version = "0.1.0", path = "../indexer" }
+zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
