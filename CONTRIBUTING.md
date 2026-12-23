@@ -90,6 +90,10 @@ CI runs all of this on every pull request, plus the extension, the visual tests 
 [docs/TESTING.md](./docs/TESTING.md) has the test tiers, the CI job names and how to add a required
 check.
 
+A PR that claims something got faster or lighter should show it: `scripts/bench.sh` compares your
+working tree with `origin/main` on this machine (never in CI) and prints a markdown table to paste in
+the PR description. See [Benchmarks](./docs/TESTING.md#benchmarks).
+
 ## Releasing
 
 Releases are cut by pushing tags: a release candidate (`v0.5.0-rc.1`) runs the whole suite and
