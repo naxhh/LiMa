@@ -266,3 +266,240 @@ pub fn zip_2000_entries(path: &Path) {
     }
     zip.finish().unwrap().flush().unwrap();
 }
+
+// ---------- a library and a database ----------
+
+const ADJECTIVES: [&str; 20] = [
+    "articulated",
+    "tiny",
+    "modular",
+    "foldable",
+    "stackable",
+    "flexible",
+    "spiral",
+    "hollow",
+    "vintage",
+    "parametric",
+    "snap-fit",
+    "magnetic",
+    "rustic",
+    "compact",
+    "ornate",
+    "minimal",
+    "giant",
+    "wall-mounted",
+    "print-in-place",
+    "low-poly",
+];
+const NOUNS: [&str; 30] = [
+    "dragon",
+    "benchy",
+    "bracket",
+    "vase",
+    "organizer",
+    "stand",
+    "hook",
+    "gear",
+    "box",
+    "clip",
+    "holder",
+    "lamp",
+    "planter",
+    "mount",
+    "adapter",
+    "tray",
+    "knob",
+    "hinge",
+    "figure",
+    "cable",
+    "spool",
+    "case",
+    "cover",
+    "handle",
+    "wheel",
+    "gauge",
+    "bin",
+    "drawer",
+    "tool",
+    "puzzle",
+];
+
+fn project_name(rng: &mut Rng, i: usize) -> String {
+    let adjective = ADJECTIVES[rng.next_u64() as usize % ADJECTIVES.len()];
+    let noun = NOUNS[(rng.next_u64() >> 8) as usize % NOUNS.len()];
+    format!("{adjective} {noun} {i:04}")
+}
+
+pub const LIBRARY_PROJECTS: usize = 1_000;
+
+/// A library folder of 1,000 project folders with 5 small files each: two CAD models (STEP files
+/// have no preview to render, so the scan does not spend its time on what the `indexer/preview`
+/// cases measure), one in a subfolder, a cover picture and two text files. About 5 MB.
+pub fn library_1000_projects(path: &Path) {
+    let mut rng = Rng::new(0x5EED_0005);
+    for i in 0..LIBRARY_PROJECTS {
+        let name = project_name(&mut rng, i);
+        let dir = path.join(&name);
+        fs::create_dir_all(dir.join("parts")).unwrap();
+        let step =
+            format!("ISO-10303-21;\nHEADER;\nFILE_NAME('{name}');\nENDSEC;\n").repeat(10 + i % 40);
+        fs::write(dir.join(format!("{name}.step")), &step).unwrap();
+        fs::write(dir.join("parts/support.step"), &step[..step.len() / 2]).unwrap();
+        let (width, height) = (48 + (i % 16) as u32, 32);
+        image::save_buffer_with_format(
+            dir.join("cover.png"),
+            &photo(width, height),
+            width,
+            height,
+            image::ExtendedColorType::Rgb8,
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let readme =
+            format!("# {name}\n\nPrint at 0.2 mm, no supports needed.\n").repeat(1 + i % 8);
+        fs::write(dir.join("README.md"), readme).unwrap();
+        fs::write(
+            dir.join("notes.txt"),
+            format!("{name}\n").repeat(1 + i % 20),
+        )
+        .unwrap();
+    }
+}
+
+pub const DB_PROJECTS: usize = 10_000;
+
+/// A deterministic id, so the database is the same on every machine.
+fn id(kind: u8, n: usize) -> String {
+    format!("{kind:02x}000000-0000-4000-8000-{n:012x}")
+}
+
+/// A database (migrated) of 10,000 projects, each with 4 files, 1 to 4 tags out of 40 (`PLA` on
+/// every third project) and 0 to 2 of 20 shared collections (`desk` among them).
+pub fn projects_db_10k(path: &Path) {
+    super::runtime().block_on(seed_projects(path));
+}
+
+async fn seed_projects(path: &Path) {
+    let db = lima_db::Db::connect(&format!("sqlite:{}?mode=rwc", path.display()))
+        .await
+        .unwrap();
+    db.migrate().await.unwrap();
+    let pool = db.pool();
+    let owner: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let at = |secs: usize| {
+        let (day, rest) = (1 + secs / 86_400, secs % 86_400);
+        format!(
+            "2026-03-{day:02}T{:02}:{:02}:{:02}Z",
+            rest / 3600,
+            rest / 60 % 60,
+            rest % 60
+        )
+    };
+    let mut rng = Rng::new(0x5EED_0006);
+    let mut tx = pool.begin().await.unwrap();
+
+    let tags: Vec<String> = (0..40)
+        .map(|t| {
+            if t == 0 {
+                "PLA".to_string()
+            } else {
+                format!("{}-{t}", NOUNS[t % NOUNS.len()])
+            }
+        })
+        .collect();
+    for (t, name) in tags.iter().enumerate() {
+        sqlx::query("INSERT INTO tags (id, name, color, created_at, updated_at) VALUES (?1, ?2, '#3366cc', ?3, ?3)")
+            .bind(id(1, t))
+            .bind(name)
+            .bind(at(0))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let collections: Vec<String> = (0..20)
+        .map(|c| {
+            if c == 0 {
+                "desk".to_string()
+            } else {
+                format!("shelf {c}")
+            }
+        })
+        .collect();
+    for (c, name) in collections.iter().enumerate() {
+        sqlx::query("INSERT INTO collections (id, name, owner_id, visibility, created_at, updated_at) VALUES (?1, ?2, ?3, 'shared', ?4, ?4)")
+            .bind(id(2, c))
+            .bind(name)
+            .bind(&owner)
+            .bind(at(0))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+
+    for i in 0..DB_PROJECTS {
+        let name = project_name(&mut rng, i);
+        let (project, stamp) = (id(3, i), at(i * 37));
+        sqlx::query("INSERT INTO projects (id, folder_path, name, main_image_id, created_at, updated_at) VALUES (?1, ?2, ?2, ?3, ?4, ?4)")
+            .bind(&project)
+            .bind(&name)
+            .bind(id(4, i * 4))
+            .bind(&stamp)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let files = [
+            ("cover.png", "image"),
+            ("model.step", "model"),
+            ("parts/support.step", "model"),
+            ("README.md", "other"),
+        ];
+        for (f, (file, kind)) in files.into_iter().enumerate() {
+            sqlx::query("INSERT INTO assets (id, project_id, file_path, kind, size_bytes, mtime, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)")
+                .bind(id(4, i * 4 + f))
+                .bind(&project)
+                .bind(file)
+                .bind(kind)
+                .bind(1_000 + (rng.next_u64() % 5_000_000) as i64)
+                .bind(&stamp)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        let mut picked: Vec<usize> = (0..1 + rng.next_u64() as usize % 4)
+            .map(|_| rng.next_u64() as usize % tags.len())
+            .collect();
+        if i % 3 == 0 {
+            picked.push(0);
+        }
+        picked.sort();
+        picked.dedup();
+        for t in picked {
+            sqlx::query("INSERT INTO project_tags (project_id, tag_id) VALUES (?1, ?2)")
+                .bind(&project)
+                .bind(id(1, t))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        let mut held: Vec<usize> = (0..rng.next_u64() as usize % 3)
+            .map(|_| rng.next_u64() as usize % collections.len())
+            .collect();
+        held.sort();
+        held.dedup();
+        for c in held {
+            sqlx::query("INSERT INTO collection_projects (collection_id, project_id, created_at) VALUES (?1, ?2, ?3)")
+                .bind(id(2, c))
+                .bind(&project)
+                .bind(&stamp)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
+    // Closing the last connection folds the write-ahead log back into the one file.
+    pool.close().await;
+}

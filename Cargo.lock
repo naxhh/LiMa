@@ -1655,7 +1655,10 @@ dependencies = [
  "criterion",
  "image",
  "jpeg-encoder",
+ "lima-db",
  "lima-indexer",
+ "sqlx",
+ "tokio",
  "zip 9.8.1",
 ]
 
