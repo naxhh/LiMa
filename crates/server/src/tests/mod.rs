@@ -8,6 +8,7 @@ mod collections;
 mod delivery;
 mod duplicates;
 mod import_lookup;
+mod integration_tokens;
 mod library;
 mod openapi;
 mod preview;

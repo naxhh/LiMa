@@ -176,13 +176,16 @@ pub async fn project_for_url(
         .await
 }
 
+/// Stores `name`'s token for `user_id`, replacing the one they had.
 pub async fn set_token(
     pool: &Pool<Sqlite>,
+    user_id: &str,
     name: &str,
     token: &str,
     now: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO integration_tokens (name, token, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(name) DO UPDATE SET token = excluded.token, updated_at = excluded.updated_at")
+    sqlx::query("INSERT INTO integration_tokens (user_id, name, token, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(user_id, name) DO UPDATE SET token = excluded.token, updated_at = excluded.updated_at")
+        .bind(user_id)
         .bind(name)
         .bind(token)
         .bind(now)
@@ -191,11 +194,59 @@ pub async fn set_token(
     Ok(())
 }
 
-pub async fn token(pool: &Pool<Sqlite>, name: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT token FROM integration_tokens WHERE name = ?1")
+pub async fn token(
+    pool: &Pool<Sqlite>,
+    user_id: &str,
+    name: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT token FROM integration_tokens WHERE user_id = ?1 AND name = ?2")
+        .bind(user_id)
         .bind(name)
         .fetch_optional(pool)
         .await
+}
+
+pub async fn delete_token(
+    pool: &Pool<Sqlite>,
+    user_id: &str,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM integration_tokens WHERE user_id = ?1 AND name = ?2")
+        .bind(user_id)
+        .bind(name)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Deletes the stored token only if it is still `token`, so a login the user saved since
+/// isn't lost when an older, rejected one is cleaned up.
+pub async fn delete_token_if(
+    pool: &Pool<Sqlite>,
+    user_id: &str,
+    name: &str,
+    token: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM integration_tokens WHERE user_id = ?1 AND name = ?2 AND token = ?3")
+        .bind(user_id)
+        .bind(name)
+        .bind(token)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Who owns the collection, and whether their account is disabled.
+pub async fn collection_owner(
+    pool: &Pool<Sqlite>,
+    collection_id: &str,
+) -> Result<Option<(String, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.owner_id, u.disabled FROM collections c JOIN users u ON u.id = c.owner_id WHERE c.id = ?1",
+    )
+    .bind(collection_id)
+    .fetch_optional(pool)
+    .await
 }
 
 #[derive(Debug, Clone, FromRow)]

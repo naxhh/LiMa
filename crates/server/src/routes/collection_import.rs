@@ -144,13 +144,23 @@ async fn fetch(
         })
 }
 
-/// The Bambu token from this browser, checked with Bambu. `Err` asks the UI for a login.
+/// The Bambu token of this request (or the one kept for the user), checked with Bambu. `Err`
+/// asks the UI for a login.
 // reason: axum's Response error type is fixed; boxing it would change every call site.
 #[allow(clippy::result_large_err)]
-async fn bambu_token(state: &AppState, headers: &HeaderMap) -> Result<String, Response> {
-    let token = bambu::token_from_headers(headers).ok_or_else(bambu::login_required)?;
+async fn bambu_token(
+    state: &AppState,
+    user_id: &str,
+    headers: &HeaderMap,
+) -> Result<String, Response> {
+    let token = bambu::request_token(state, user_id, headers)
+        .await
+        .ok_or_else(bambu::login_required)?;
     match lima_importers::bambu::verify_token(&state.http, &token).await {
-        Ok(false) => Err(bambu::login_required()),
+        Ok(false) => {
+            bambu::forget_rejected(state, user_id, &token).await;
+            Err(bambu::login_required())
+        }
         Ok(true) => Ok(token),
         Err(e) => {
             tracing::warn!("Could not check the Bambu token: {e}");
@@ -208,7 +218,9 @@ pub async fn collection_preview(
         login_required: remote.source.downloads_need_login() || remote.source == Source::Printables,
         logged_in: match remote.source {
             Source::Printables => printables_token_from_headers(&headers).is_some(),
-            _ => bambu::token_from_headers(&headers).is_some(),
+            _ => bambu::request_token(&state, &user.id, &headers)
+                .await
+                .is_some(),
         },
     }))
 }
@@ -305,7 +317,7 @@ async fn start_inner(
 
     let selected: HashSet<String> = body.model_ids.into_iter().collect();
     let token = if remote.source == Source::Makerworld && !selected.is_empty() {
-        Some(bambu_token(&state, &headers).await?)
+        Some(bambu_token(&state, &user.id, &headers).await?)
     } else {
         None
     };
@@ -315,7 +327,7 @@ async fn start_inner(
     if body.keep_in_sync
         && let Some(t) = &token
     {
-        db::set_token(pool, BAMBU_TOKEN, t, &now)
+        db::set_token(pool, &user.id, BAMBU_TOKEN, t, &now)
             .await
             .map_err(|e| db_error(e).into_response())?;
     }
@@ -425,17 +437,32 @@ async fn source_of(
         })
 }
 
+/// Whether the user owns the collection the source fills (an admin acting on someone else's
+/// collection does not).
+// reason: axum's Response error type is fixed; boxing it would change every call site.
+#[allow(clippy::result_large_err)]
+async fn is_owner(state: &AppState, user: &CurrentUser, s: &SourceRow) -> Result<bool, Response> {
+    Ok(db::collection_owner(state.db.pool(), &s.collection_id)
+        .await
+        .map_err(|e| db_error(e).into_response())?
+        .is_some_and(|(owner, _)| owner == user.id))
+}
+
 async fn source_response(
     state: &AppState,
     user: &CurrentUser,
     s: SourceRow,
 ) -> Result<CollectionSourceResponse, ApiErrorResponse> {
     let items = db::items(state.db.pool(), &s.id).await.map_err(db_error)?;
+    // Background syncs download with the collection owner's login.
     let has_login = s.source != "makerworld"
-        || db::token(state.db.pool(), BAMBU_TOKEN)
+        || match db::collection_owner(state.db.pool(), &s.collection_id)
             .await
             .map_err(db_error)?
-            .is_some();
+        {
+            Some((owner, _)) => bambu::stored_token(state, &owner).await.is_some(),
+            None => false,
+        };
     Ok(CollectionSourceResponse {
         // Only a job the user may follow; someone else's sync of it is not shown.
         job_id: collection_sync::running_job(state, &s.collection_id)
@@ -501,11 +528,19 @@ pub async fn update_collection_source(
     let s = source_of(&state, &user, &collection_id)
         .await
         .map_err(IntoResponse::into_response)?;
-    if body.keep_in_sync && s.source == "makerworld" {
-        let token = bambu_token(&state, &headers).await?;
-        db::set_token(state.db.pool(), BAMBU_TOKEN, &token, &now_rfc3339())
-            .await
-            .map_err(|e| db_error(e).into_response())?;
+    // Syncs use the owner's login: it is the owner who saves it here. An admin turning sync
+    // on for someone else's collection leaves the owner's login (or lack of one) as it is.
+    if body.keep_in_sync && s.source == "makerworld" && is_owner(&state, &user, &s).await? {
+        let token = bambu_token(&state, &user.id, &headers).await?;
+        db::set_token(
+            state.db.pool(),
+            &user.id,
+            BAMBU_TOKEN,
+            &token,
+            &now_rfc3339(),
+        )
+        .await
+        .map_err(|e| db_error(e).into_response())?;
     }
     db::set_keep_in_sync(state.db.pool(), &s.id, body.keep_in_sync)
         .await
@@ -549,20 +584,25 @@ pub async fn sync_collection_now(
             "Another user is already syncing this collection",
         ));
     }
-    // This browser's login first (and refresh the stored one with it), else the stored one.
+    // The owner's login: this browser's first when the owner is syncing (refreshing the stored
+    // one with it), else the stored one. Nobody else's login is used for someone's collection.
     let token = if s.source == "makerworld" {
-        match bambu::token_from_headers(&headers) {
+        let (owner, _) = db::collection_owner(state.db.pool(), &s.collection_id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| {
+                ApiErrorResponse::new(StatusCode::NOT_FOUND, "no_source", "Collection not found")
+            })?;
+        match bambu::token_from_headers(&headers).filter(|_| owner == user.id) {
             Some(t) => {
                 if s.keep_in_sync {
-                    db::set_token(state.db.pool(), BAMBU_TOKEN, &t, &now_rfc3339())
+                    db::set_token(state.db.pool(), &owner, BAMBU_TOKEN, &t, &now_rfc3339())
                         .await
                         .map_err(db_error)?;
                 }
                 Some(t)
             }
-            None => db::token(state.db.pool(), BAMBU_TOKEN)
-                .await
-                .map_err(db_error)?,
+            None => bambu::stored_token(&state, &owner).await,
         }
     } else {
         None
