@@ -69,12 +69,15 @@ If a new collection ends up empty because every model failed, LiMa deletes it ag
 
 Some sites need credentials:
 
-- **Thingiverse** needs an app token in `LIMA_THINGIVERSE_TOKEN`. Create one at
-  <https://www.thingiverse.com/apps/create>.
+- **Thingiverse** needs an app token, which each user adds on their own Profile page (Site logins).
+  Create one at <https://www.thingiverse.com/apps/create>.
 - **MakerWorld** downloads may need a Bambu account. Sign in from the import dialog or paste the
   `token` cookie from makerworld.com.
 - **Printables** files need a Printables login, which the browser extension sends for you (see
   below).
+
+Each user can keep their own logins for these sites on their Profile page (Site logins). Their
+imports use them when the request carries none, and so do background syncs of their collections.
 
 ### Importing from the browser
 
@@ -144,7 +147,6 @@ All settings are environment variables. The defaults are fine for a first run.
 | `LIMA_BACKUP_KEEP` | `7` | Number of backup files to keep. |
 | `LIMA_TRASH_DAYS` | `30` | Days deleted projects stay in `<library>/.lima-trash/`. `0` makes deletes final. |
 | `LIMA_COLLECTION_SYNC_HOURS` | `12` | Hours between checks of imported collections. `0` only syncs when you press Sync. |
-| `LIMA_THINGIVERSE_TOKEN` | empty | Thingiverse app token, needed for Thingiverse imports. |
 | `LIMA_ADMIN_PASSWORD` | empty | First password of the `admin` user, at least 10 characters. Read only the first time the password is set, never logged. |
 
 ## Signing in

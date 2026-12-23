@@ -352,6 +352,13 @@ export const ignoredFolders: S["ListIgnoredFoldersResponse"] = { items: [] };
 
 export const bambuStatus: S["BambuStatusResponse"] = { logged_in: false, expires_at: null };
 
+/** The site logins on the Profile page: one kept, one expired, one not set. */
+export const integrations: S["IntegrationsResponse"] = {
+  bambu: { configured: false, expires_at: null, expired: false, hint: null },
+  thingiverse: { configured: true, expires_at: null, expired: false, hint: "9f3a" },
+  printables: { configured: true, expires_at: 1767225600, expired: true, hint: "x7Qz" },
+};
+
 /** The signed-in user every page renders for. */
 export const me: S["UserResponse"] = {
   id: "user-admin",

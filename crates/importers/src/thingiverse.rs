@@ -107,6 +107,16 @@ fn is_challenge(res: &reqwest::Response) -> bool {
             .is_some_and(|v| v.starts_with("text/html"))
 }
 
+/// Whether Thingiverse accepts this token: `Ok(false)` when it refuses it, `Err` when the site
+/// can't be asked (down, or behind Cloudflare's check).
+pub async fn verify_token(client: &reqwest::Client, token: &str) -> Result<bool> {
+    match get::<serde_json::Value>(client, token, "/popular?per_page=1").await {
+        Ok(_) => Ok(true),
+        Err(ImportError::TokenRejected) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 pub async fn fetch(client: &reqwest::Client, id: &str, token: Option<&str>) -> Result<RemoteModel> {
     let token = token.ok_or(ImportError::TokenMissing)?;
     let thing: Thing = get(client, token, &format!("/things/{id}")).await?;

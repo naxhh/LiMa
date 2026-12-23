@@ -7,6 +7,7 @@ import { ROLES } from "@/lib/users";
 import { RoleBadge } from "@/components/role-badge";
 import { Avatar } from "@/components/user-menu";
 import { ApiTokensCard } from "@/components/api-tokens";
+import { IntegrationsCard } from "@/components/integrations-card";
 import { Field } from "@/components/auth-screens";
 import { PageBody, PageHero } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ export function ProfilePage() {
           <IdentityCard />
           <ChangePasswordCard />
           <ApiTokensCard />
+          <IntegrationsCard />
         </div>
       </PageBody>
     </div>

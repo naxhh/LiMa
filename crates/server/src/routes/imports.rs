@@ -24,8 +24,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
+use crate::collection_sync::BAMBU_TOKEN;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::bambu;
+use crate::routes::integrations::{self, TokenSet};
 use crate::state::AppState;
 
 /// Finished jobs are forgotten after this long.
@@ -167,12 +169,12 @@ pub(crate) fn fetch_error(e: ImportError) -> ApiErrorResponse {
         ImportError::TokenMissing => ApiErrorResponse::new(
             StatusCode::PRECONDITION_FAILED,
             "thingiverse_token_missing",
-            "Thingiverse imports need an app token. Create one at thingiverse.com/apps/create and set LIMA_THINGIVERSE_TOKEN on the server.",
+            "Thingiverse imports need your own app token. Create one at thingiverse.com/apps/create and add it on your Profile page.",
         ),
         ImportError::TokenRejected => ApiErrorResponse::new(
             StatusCode::PRECONDITION_FAILED,
             "thingiverse_token_rejected",
-            "Thingiverse rejected the app token in LIMA_THINGIVERSE_TOKEN.",
+            "Thingiverse rejected your app token. Add a new one on your Profile page.",
         ),
         ImportError::NotFound => ApiErrorResponse::new(
             StatusCode::NOT_FOUND,
@@ -193,7 +195,11 @@ pub(crate) fn fetch_error(e: ImportError) -> ApiErrorResponse {
     }
 }
 
-async fn fetch(state: &AppState, url: &str) -> Result<RemoteModel, ApiErrorResponse> {
+async fn fetch(
+    state: &AppState,
+    user_id: &str,
+    url: &str,
+) -> Result<RemoteModel, ApiErrorResponse> {
     let Some(model_ref) = lima_importers::parse_url(url) else {
         if lima_importers::collections::parse_collection_url(url).is_some() {
             return Err(ApiErrorResponse::new(
@@ -204,13 +210,22 @@ async fn fetch(state: &AppState, url: &str) -> Result<RemoteModel, ApiErrorRespo
         }
         return Err(fetch_error(ImportError::UnsupportedUrl));
     };
+    // Thingiverse needs the user's own app token.
+    let thingiverse = integrations::stored(state, user_id, integrations::THINGIVERSE_TOKEN).await;
     let tokens = lima_importers::Tokens {
-        thingiverse: state.thingiverse_token.as_deref(),
+        thingiverse: thingiverse.as_deref(),
         ..Default::default()
     };
-    lima_importers::fetch_model(&state.http, &model_ref, tokens)
-        .await
-        .map_err(fetch_error)
+    match lima_importers::fetch_model(&state.http, &model_ref, tokens).await {
+        Ok(model) => Ok(model),
+        Err(e) => {
+            if let (ImportError::TokenRejected, Some(t)) = (&e, &thingiverse) {
+                integrations::forget_rejected(state, user_id, integrations::THINGIVERSE_TOKEN, t)
+                    .await;
+            }
+            Err(fetch_error(e))
+        }
+    }
 }
 
 #[utoipa::path(
@@ -230,7 +245,7 @@ pub async fn import_preview(
     headers: HeaderMap,
     Json(body): Json<ImportPreviewRequest>,
 ) -> Result<Json<ImportPreviewResponse>, ApiErrorResponse> {
-    let m = fetch(&state, &body.url).await?;
+    let m = fetch(&state, &user.id, &body.url).await?;
     Ok(Json(ImportPreviewResponse {
         source: source_name(&m).into(),
         source_id: m.source_id,
@@ -262,7 +277,11 @@ pub async fn import_preview(
         login_required: m.source.downloads_need_login()
             || m.source == lima_importers::Source::Printables,
         logged_in: match m.source {
-            lima_importers::Source::Printables => printables_token_from_headers(&headers).is_some(),
+            lima_importers::Source::Printables => {
+                integrations::request_printables_token(&state, &user.id, &headers)
+                    .await
+                    .is_some()
+            }
             _ => bambu::request_token(&state, &user.id, &headers)
                 .await
                 .is_some(),
@@ -327,7 +346,7 @@ async fn start_inner(
         return resume_import(state, &user, body, &job_id).await;
     }
 
-    let model = fetch(&state, &body.url)
+    let model = fetch(&state, &user.id, &body.url)
         .await
         .map_err(IntoResponse::into_response)?;
 
@@ -395,7 +414,12 @@ async fn start_inner(
     };
 
     let printables_token = if model.source == lima_importers::Source::Printables {
-        printables_token_from_headers(&headers)
+        integrations::request_printables_token(&state, &user.id, &headers).await
+    } else {
+        None
+    };
+    let thingiverse_token = if model.source == lima_importers::Source::Thingiverse {
+        integrations::stored(&state, &user.id, integrations::THINGIVERSE_TOKEN).await
     } else {
         None
     };
@@ -430,6 +454,8 @@ async fn start_inner(
         files,
         token,
         printables_token,
+        thingiverse_token,
+        token_owner: Some(user.id.clone()),
         extract_zips: body.extract_zips,
         keep_zips: body.keep_zips,
         cover_name,
@@ -519,6 +545,8 @@ async fn resume_import(
         files: vec![],
         token: None,
         printables_token: None,
+        thingiverse_token: None,
+        token_owner: None,
         extract_zips: pending.extract_zips,
         keep_zips: pending.keep_zips,
         cover_name: pending.cover_name,
@@ -810,6 +838,10 @@ struct ImportTask {
     token: Option<String>,
     /// The user's printables.com token, for Printables downloads.
     printables_token: Option<String>,
+    /// The user's Thingiverse app token, for Thingiverse downloads.
+    thingiverse_token: Option<String>,
+    /// Whose stored tokens these are: one a site refuses is dropped from their account.
+    token_owner: Option<String>,
     extract_zips: bool,
     keep_zips: bool,
     /// Image file to use as the cover; `None` keeps the first one.
@@ -840,8 +872,7 @@ pub(crate) async fn import_model_now(
     state: &AppState,
     model: RemoteModel,
     files: Vec<RemoteFile>,
-    bambu_token: Option<String>,
-    printables_token: Option<String>,
+    tokens: TokenSet,
     created_by: Option<&str>,
 ) -> Result<String, ModelImportError> {
     let now = now_rfc3339();
@@ -911,8 +942,10 @@ pub(crate) async fn import_model_now(
         images: model.images.clone(),
         model,
         files,
-        token: bambu_token,
-        printables_token,
+        token: tokens.bambu,
+        printables_token: tokens.printables,
+        thingiverse_token: tokens.thingiverse,
+        token_owner: tokens.owner,
         extract_zips: false,
         keep_zips: false,
         cover_name: None,
@@ -1102,7 +1135,7 @@ impl ImportTask {
                 let tokens = lima_importers::Tokens {
                     bambu: self.token.as_deref(),
                     printables: self.printables_token.as_deref(),
-                    thingiverse: self.state.thingiverse_token.as_deref(),
+                    thingiverse: self.thingiverse_token.as_deref(),
                 };
                 let res = lima_importers::download_file(http, &self.model, file, tokens, dir).await;
                 if self.collect(&file.name, res, &mut metas).await? {
@@ -1275,6 +1308,13 @@ impl ImportTask {
         Ok(ImportOutcome::Done)
     }
 
+    /// Drops the owner's stored token `name` when it is the one a site just refused.
+    async fn forget(&self, name: &str, used: &Option<String>) {
+        if let (Some(owner), Some(token)) = (&self.token_owner, used) {
+            integrations::forget_rejected(&self.state, owner, name, token).await;
+        }
+    }
+
     /// Records one download. `Ok(true)` when it succeeded, `Ok(false)` when it
     /// failed but the import can go on; `Err` when the whole import must stop.
     async fn collect(
@@ -1287,12 +1327,15 @@ impl ImportTask {
         let path = match res {
             Ok(path) => path,
             Err(ImportError::LoginRequired) => {
+                self.forget(BAMBU_TOKEN, &self.token).await;
                 return Err(Fatal {
                     code: "bambu_login_required",
                     message: "Bambu rejected the login. Log in again and retry.".into(),
                 });
             }
             Err(ImportError::PrintablesLoginRequired) => {
+                self.forget(integrations::PRINTABLES_TOKEN, &self.printables_token)
+                    .await;
                 return Err(Fatal {
                     code: "printables_login_required",
                     message: "Printables only gives files to signed-in users. Log in on printables.com in this browser and retry.".into(),

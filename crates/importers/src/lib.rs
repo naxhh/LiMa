@@ -107,9 +107,9 @@ pub enum ImportError {
         "unsupported URL: only Printables, MakerWorld and Thingiverse model links are supported"
     )]
     UnsupportedUrl,
-    #[error("Thingiverse imports need an app token (LIMA_THINGIVERSE_TOKEN)")]
+    #[error("Thingiverse imports need your Thingiverse app token")]
     TokenMissing,
-    #[error("the site rejected the configured token")]
+    #[error("the site rejected the token")]
     TokenRejected,
     #[error("model not found")]
     NotFound,
@@ -149,7 +149,7 @@ pub struct Tokens<'a> {
     pub bambu: Option<&'a str>,
     /// Printables access token (the `auth.access_token` cookie), for Printables downloads.
     pub printables: Option<&'a str>,
-    /// Thingiverse app token, for everything on Thingiverse (server configuration).
+    /// Thingiverse app token, for everything on Thingiverse (the user's own).
     pub thingiverse: Option<&'a str>,
 }
 

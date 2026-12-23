@@ -1881,6 +1881,57 @@
         ],
         "type": "object"
       },
+      "IntegrationStatus": {
+        "properties": {
+          "configured": {
+            "description": "The server keeps a token for you.",
+            "type": "boolean"
+          },
+          "expired": {
+            "description": "The token's expiry has passed: it won't work until you add a new one.",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "When the token expires (unix seconds), if it says.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hint": {
+            "description": "The token's last characters, to tell which one is saved. Never the token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "configured",
+          "expired"
+        ],
+        "type": "object"
+      },
+      "IntegrationsResponse": {
+        "properties": {
+          "bambu": {
+            "$ref": "#/components/schemas/IntegrationStatus"
+          },
+          "printables": {
+            "$ref": "#/components/schemas/IntegrationStatus"
+          },
+          "thingiverse": {
+            "$ref": "#/components/schemas/IntegrationStatus"
+          }
+        },
+        "required": [
+          "bambu",
+          "thingiverse",
+          "printables"
+        ],
+        "type": "object"
+      },
       "LibraryStatsResponse": {
         "properties": {
           "assets": {
@@ -3071,6 +3122,18 @@
           "viewer"
         ],
         "type": "string"
+      },
+      "SetTokenRequest": {
+        "properties": {
+          "token": {
+            "description": "The Thingiverse app token, or the Printables `auth.access_token` cookie value.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
       },
       "SharedFileCopy": {
         "properties": {
@@ -5548,6 +5611,26 @@
         ]
       }
     },
+    "/api/integrations": {
+      "get": {
+        "operationId": "list_integrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationsResponse"
+                }
+              }
+            },
+            "description": "Which tokens the server keeps for you"
+          }
+        },
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
     "/api/integrations/bambu/login": {
       "post": {
         "operationId": "bambu_login",
@@ -5761,6 +5844,46 @@
         ]
       }
     },
+    "/api/integrations/bambu/save": {
+      "post": {
+        "operationId": "save_bambu_login",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationStatus"
+                }
+              }
+            },
+            "description": "This browser's Bambu login is now kept for your imports and syncs"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "This browser has no Bambu login (code bambu_login_required)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Bambu rejected this browser's login (code bambu_login_required)"
+          }
+        },
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
     "/api/integrations/bambu/status": {
       "get": {
         "operationId": "bambu_status",
@@ -5782,6 +5905,17 @@
       }
     },
     "/api/integrations/bambu/token": {
+      "delete": {
+        "operationId": "delete_bambu_token",
+        "responses": {
+          "204": {
+            "description": "Removed, and this browser's Bambu cookie cleared"
+          }
+        },
+        "tags": [
+          "Integrations"
+        ]
+      },
       "post": {
         "operationId": "bambu_set_token",
         "requestBody": {
@@ -5828,6 +5962,108 @@
         },
         "tags": [
           "routes::bambu"
+        ]
+      }
+    },
+    "/api/integrations/printables/token": {
+      "delete": {
+        "operationId": "delete_printables_token",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          }
+        },
+        "tags": [
+          "Integrations"
+        ]
+      },
+      "put": {
+        "operationId": "set_printables_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationStatus"
+                }
+              }
+            },
+            "description": "Saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Malformed or already expired token"
+          }
+        },
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
+    "/api/integrations/thingiverse/token": {
+      "delete": {
+        "operationId": "delete_thingiverse_token",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          }
+        },
+        "tags": [
+          "Integrations"
+        ]
+      },
+      "put": {
+        "operationId": "set_thingiverse_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationStatus"
+                }
+              }
+            },
+            "description": "Saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Malformed token, or Thingiverse rejected it (code thingiverse_token_rejected)"
+          }
+        },
+        "tags": [
+          "Integrations"
         ]
       }
     },

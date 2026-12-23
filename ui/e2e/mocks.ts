@@ -32,6 +32,7 @@ export type MockOptions = Partial<
     | "ignoredFolders"
     | "backups"
     | "bambuStatus"
+    | "integrations"
     | "me"
     | "users"
     | "createdUser"
@@ -70,6 +71,7 @@ function resolve(pathname: string, f: Fixtures): unknown {
   if (pathname === "/api/ignored-folders") return f.ignoredFolders;
   if (pathname === "/api/metadata/backups") return f.backups;
   if (pathname === "/api/integrations/bambu/status") return f.bambuStatus;
+  if (pathname === "/api/integrations") return f.integrations;
 
   if (/^\/api\/projects\/[^/]+$/.test(pathname)) return f.projectDetail;
   if (/^\/api\/collections\/[^/]+$/.test(pathname)) return f.collectionDetail;

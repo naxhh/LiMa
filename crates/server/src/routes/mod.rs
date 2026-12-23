@@ -24,6 +24,7 @@ pub mod duplicates;
 pub mod ignored_folders;
 pub mod import_lookup;
 pub mod imports;
+pub mod integrations;
 pub mod metadata;
 pub mod project_bulk;
 pub mod project_download;
