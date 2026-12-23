@@ -1338,7 +1338,7 @@ impl ImportTask {
                     .await;
                 return Err(Fatal {
                     code: "printables_login_required",
-                    message: "Printables only gives files to signed-in users. Log in on printables.com in this browser and retry.".into(),
+                    message: "Printables only gives files to signed-in users. Add your Printables login in Profile → Site logins, or import with the browser extension while you are logged in on printables.com.".into(),
                 });
             }
             Err(ImportError::CaptchaRequired) => {

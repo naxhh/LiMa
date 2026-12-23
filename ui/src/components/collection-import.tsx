@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DialogFooter } from "@/components/ui/dialog";
 import { BambuLogin } from "@/components/bambu-login";
+import { PrintablesLoginNotice } from "@/components/printables-login-notice";
 
 type Preview = components["schemas"]["CollectionPreviewResponse"];
 type StartResponse = components["schemas"]["StartCollectionImportResponse"];
@@ -38,7 +39,7 @@ export function CollectionImport({ url, onClose, onDone }: { url: string; onClos
   // Everything not already in the library is ticked to start with.
   const chosen = selected ?? new Set((preview?.models ?? []).map((m) => m.id));
   const toImport = (preview?.models ?? []).filter((m) => chosen.has(m.id) && !m.project_id).length;
-  // `login_required` also covers Printables, whose sign-in only the browser extension can send.
+  // `login_required` also covers Printables, which has no login form here: see PrintablesLoginNotice.
   const needsLogin = !!preview?.login_required && preview.source === "makerworld" && toImport > 0;
   const bambuQ = useBambuStatus(needsLogin);
   const loginBlocking = needsLogin && (showLogin || (bambuQ.isSuccess && !bambuQ.data.logged_in));
@@ -202,6 +203,7 @@ export function CollectionImport({ url, onClose, onDone }: { url: string; onClos
       </label>
 
       {loginBlocking && !jobId ? <BambuLogin onLoggedIn={() => setShowLogin(false)} /> : null}
+      {preview.source === "printables" && !preview.logged_in && toImport > 0 && !jobId ? <PrintablesLoginNotice /> : null}
       {startM.isError && apiErrorCode(startM.error) !== "bambu_login_required" ? (
         apiErrorCode(startM.error) === "makerworld_captcha" ? (
           <div className="space-y-1 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm">

@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { BambuLogin } from "@/components/bambu-login";
+import { PrintablesLoginNotice } from "@/components/printables-login-notice";
 import { ZipExtractOptions } from "@/components/zip-extract-options";
 import { CollectionImport } from "@/components/collection-import";
 import { useZipPrefs, zipFields } from "@/lib/zip-prefs";
@@ -146,7 +147,7 @@ export function ImportUrlDialog({
     },
   });
 
-  // `login_required` also covers Printables, whose sign-in only the browser extension can send.
+  // `login_required` also covers Printables, which has no login form here: see PrintablesLoginNotice.
   const needsLogin = !!preview?.login_required && preview.source === "makerworld" && selected.size > 0;
   const bambuQ = useBambuStatus(isOpen && needsLogin);
   const loggedIn = bambuQ.data?.logged_in ?? false;
@@ -415,6 +416,8 @@ export function ImportUrlDialog({
             <ZipExtractOptions count={zipCount} value={zipPrefs} onChange={setZipPrefs} />
 
             {loginBlocking ? <BambuLogin onLoggedIn={() => setShowLogin(false)} /> : null}
+
+            {preview.source === "printables" && !preview.logged_in && selected.size > 0 ? <PrintablesLoginNotice /> : null}
 
             {duplicate ? <DuplicateNotice duplicate={duplicate} /> : null}
 

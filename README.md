@@ -73,8 +73,9 @@ Some sites need credentials:
   Create one at <https://www.thingiverse.com/apps/create>.
 - **MakerWorld** downloads may need a Bambu account. Sign in from the import dialog or paste the
   `token` cookie from makerworld.com.
-- **Printables** files need a Printables login, which the browser extension sends for you (see
-  below).
+- **Printables** files need a Printables login. The browser extension sends yours for you (see
+  below), or you can save it on your Profile page (Site logins). Being logged in on printables.com
+  is not enough for LiMa's own import dialog.
 
 Each user can keep their own logins for these sites on their Profile page (Site logins). Their
 imports use them when the request carries none, and so do background syncs of their collections.
@@ -91,9 +92,10 @@ also carry the zips, and its README shows how to load them by hand. It needs a L
 Since LiMa has accounts, the extension signs in with an **API token**: create one on your **Profile**
 page and paste it in the extension's options (see [API tokens](#api-tokens)).
 
-The extension is also the way to download **Printables** files: Printables only gives them to signed-in
-users, so the extension reads your printables.com login from your browser and sends it along. LiMa's own
-import dialog can fetch Printables previews and images, but not the files.
+The extension is also the easiest way to download **Printables** files: Printables only gives them to
+signed-in users, so the extension reads your printables.com login from your browser and sends it along.
+LiMa's own import dialog can't see that login: without one saved on your Profile page it fetches
+Printables previews and images, but not the files.
 
 ## Run it with Docker
 

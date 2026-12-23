@@ -28,6 +28,16 @@ describe("IntegrationsCard", () => {
     expect(screen.getByRole("button", { name: "Add MakerWorld (Bambu Lab) login" })).toBeInTheDocument();
   });
 
+  it("says when the MakerWorld login is only in this browser", async () => {
+    mockApi({
+      "GET /api/integrations": nothingKept,
+      "GET /api/integrations/bambu/status": { logged_in: true, expires_at: null },
+    });
+    renderApp(<IntegrationsCard />);
+    expect(await screen.findByText("Signed in on this browser only")).toBeInTheDocument();
+    expect(screen.getAllByText("Not connected")).toHaveLength(2);
+  });
+
   it("saves a pasted Thingiverse token and clears the field", async () => {
     let kept = nothingKept;
     const api = mockApi({
