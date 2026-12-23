@@ -100,7 +100,7 @@ async fn search_projects_from_start(
         ORDER BY rank ASC, p.updated_at DESC, p.id DESC
         LIMIT ?2
         "#,
-        filter = filter_sql(3)
+        filter = filter_sql(3, filter)
     );
     let rows = sqlx::query_as::<_, SearchRow>(&sql)
         .bind(query)
@@ -146,7 +146,7 @@ async fn search_projects_from_cursor(
         ORDER BY rank ASC, updated_at DESC, id DESC
         LIMIT ?5
         "#,
-        filter = filter_sql(6)
+        filter = filter_sql(6, filter)
     );
     let rows = sqlx::query_as::<_, SearchRow>(&sql)
         .bind(query)
