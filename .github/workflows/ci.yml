@@ -154,11 +154,48 @@ jobs:
             exit 1
           }
 
-  # The built image, run as a real process: the smoke test (scripts/system/run.sh), then the UI
-  # flows (ui/flows) in Chromium against a second container of the same image. Building the image
-  # is part of this job, so a Dockerfile that stops building fails it: there is no separate
-  # build-only job. publish-nightly pushes the same build from the same buildx cache.
-  system:
+  # The built image, run as a real process. `system-image` builds it once and hands it to the
+  # smoke test (scripts/system/run.sh) and to the UI flows (ui/flows, Chromium against a container
+  # of the same image), which run side by side. Building is part of this, so a Dockerfile that
+  # stops building fails it: there is no separate build-only job. publish-nightly pushes the same
+  # build from the same buildx cache. `system` is the one required check for all three.
+  system-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          tags: lima:ci
+          outputs: type=docker,dest=${{ runner.temp }}/lima-image.tar
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lima-image
+          path: ${{ runner.temp }}/lima-image.tar
+          # The image layers are already compressed.
+          compression-level: 0
+          retention-days: 1
+
+  system-smoke:
+    needs: system-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lima-image
+          path: ${{ runner.temp }}
+      - run: docker load --input "$RUNNER_TEMP/lima-image.tar"
+      - name: Smoke test
+        run: scripts/system/run.sh lima:ci
+
+  system-flows:
+    needs: system-image
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.flows_mode == 'release' && 60 || 20 }}
     env:
@@ -170,17 +207,11 @@ jobs:
       LIMA_ADMIN_PASSWORD: flows-first-password
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/download-artifact@v4
         with:
-          context: .
-          load: true
-          tags: ${{ env.LIMA_IMAGE }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Smoke test
-        run: scripts/system/run.sh "$LIMA_IMAGE"
+          name: lima-image
+          path: ${{ runner.temp }}
+      - run: docker load --input "$RUNNER_TEMP/lima-image.tar"
 
       - uses: pnpm/action-setup@v4
         with:
@@ -227,6 +258,21 @@ jobs:
             ui/test-results-flows
           if-no-files-found: ignore
           retention-days: 7
+
+  # The required check. It runs even when a job above failed or was cancelled, and fails then.
+  system:
+    needs: [system-image, system-smoke, system-flows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All three passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "system-image, system-smoke, system-flows: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
 
   # Known-vulnerable dependencies (docs/TESTING.md). It always runs, with no path filter: a skipped
   # required check blocks merges. On a PR or a push it looks inside the job at whether a lockfile
