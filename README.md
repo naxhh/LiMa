@@ -135,6 +135,7 @@ All settings are environment variables. The defaults are fine for a first run.
 | `LIMA_UI_DIR` | `ui/dist` | Built web UI to serve at `/`. |
 | `LIMA_UPLOAD_MAX_BYTES` | `21474836480` (20 GiB) | Largest accepted resumable upload. |
 | `LIMA_WATCHER` | `true` | Watch the library and sync changes automatically. Set `false` to disable. |
+| `LIMA_THUMBNAIL_MEMORY_MB` | `512` | Memory the thumbnails made at once may use together. A big model is estimated from its file size; one that needs more than this runs alone. Raise it on a large server to render big models faster, lower it on a small one. |
 | `LIMA_BACKUP_DIR` | `$LIMA_STATE_DIR/backups` | Where metadata backups are written. |
 | `LIMA_BACKUP_INTERVAL_HOURS` | `24` | Hours between automatic backups. `0` disables them. |
 | `LIMA_BACKUP_KEEP` | `7` | Number of backup files to keep. |

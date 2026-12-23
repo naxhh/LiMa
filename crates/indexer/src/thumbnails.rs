@@ -6,6 +6,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
@@ -19,6 +20,87 @@ const JPEG_QUALITY: u8 = 88;
 /// Bumped when the size or encoding changes, so a sync regenerates older thumbnails.
 const FORMAT_VERSION: u32 = 2;
 const VERSION_FILE: &str = ".format-version";
+
+/// Memory the thumbnails being made at once may use together, in MiB, unless `LIMA_THUMBNAIL_MEMORY_MB`
+/// says otherwise. One job may need more than this (a huge model): it then runs alone.
+const DEFAULT_MEMORY_MIB: u32 = 512;
+
+/// How much work thumbnails may do at once, shared by every scan and import in the process: one
+/// job per core, and the jobs together within a memory budget. Cores alone are not enough: a
+/// dense 3MF takes 100 to 250 MB to render, so a core's worth of them at once exhausts a small
+/// server (12 such models scanned together peaked at 1.8 GB).
+pub struct Limiter {
+    workers: tokio::sync::Semaphore,
+    /// One permit per MiB.
+    memory: tokio::sync::Semaphore,
+    budget_mib: u32,
+}
+
+static LIMITER: LazyLock<Limiter> = LazyLock::new(|| {
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let budget = std::env::var("LIMA_THUMBNAIL_MEMORY_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|mb| *mb > 0)
+        .unwrap_or(DEFAULT_MEMORY_MIB);
+    Limiter::new(workers, budget)
+});
+
+impl Limiter {
+    pub fn new(workers: usize, budget_mib: u32) -> Self {
+        Self {
+            workers: tokio::sync::Semaphore::new(workers.max(1)),
+            memory: tokio::sync::Semaphore::new(budget_mib as usize),
+            budget_mib,
+        }
+    }
+
+    /// Runs `job` on a blocking thread once there are a free worker and enough of the memory
+    /// budget for it to hold `bytes`. The memory is taken first, so a job waiting for it does not
+    /// keep a worker idle.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        bytes: u64,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, tokio::task::JoinError> {
+        let mib = (bytes / (1024 * 1024)).clamp(1, u64::from(self.budget_mib)) as u32;
+        let _memory = self.memory.acquire_many(mib).await;
+        let _worker = self.workers.acquire().await;
+        tokio::task::spawn_blocking(job).await
+    }
+}
+
+/// [`Limiter::run`] on the process-wide limiter. `bytes` is [`estimated_memory`] of the file.
+pub async fn run_limited<T: Send + 'static>(
+    bytes: u64,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    LIMITER.run(bytes, job).await
+}
+
+/// What making the thumbnail of `source` holds in memory at its peak, a little over. Measured
+/// with the `indexer/thumbnail` and `indexer/preview` benchmarks, as a multiple of the file (a
+/// mesh is held as triangles, and a 3MF is XML, so the file is the only cheap size to go by) or
+/// of its pixels (4 bytes each: a progressive JPEG took 4.2, a PNG 3.3).
+///
+/// | file | heap at the peak | taken as |
+/// |------|------------------|----------|
+/// | binary STL, 48 MB | 98 MB | 3 x |
+/// | OBJ, 34 MB | 100 MB | 3 x |
+/// | 3MF, 16 MB (1M triangles) / 66 MB (4M) | 100 MB / 251 MB | 6 x |
+pub fn estimated_memory(source: &Path) -> u64 {
+    let size = fs::metadata(source).map_or(0, |m| m.len());
+    let extension = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("3mf") => size * 6,
+        Some("stl" | "obj") => size * 3,
+        _ => image::image_dimensions(source)
+            .map_or(size * 8, |(w, h)| u64::from(w) * u64::from(h) * 4),
+    }
+}
 
 pub fn thumb_path(thumbs_root: &Path, project_id: &str, asset_id: &str) -> PathBuf {
     thumbs_root.join(project_id).join(format!("{asset_id}.jpg"))
@@ -258,5 +340,79 @@ mod tests {
         fs::write(&src, "not an image").unwrap();
         assert!(generate(&src, &dir.join("out.jpg")).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn estimates_what_a_thumbnail_needs() {
+        let dir = std::env::temp_dir().join(format!("lima-thumb-est-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.3mf"), vec![0u8; 1000]).unwrap();
+        fs::write(dir.join("a.stl"), vec![0u8; 1000]).unwrap();
+        assert_eq!(estimated_memory(&dir.join("a.3mf")), 6000);
+        assert_eq!(estimated_memory(&dir.join("a.stl")), 3000);
+        image::RgbImage::new(200, 100)
+            .save(dir.join("p.png"))
+            .unwrap();
+        assert_eq!(estimated_memory(&dir.join("p.png")), 200 * 100 * 4);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn jobs_that_do_not_fit_together_take_turns() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        // Four workers, but a budget that holds one 80 MiB job at a time.
+        let limiter = Arc::new(Limiter::new(4, 100));
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let tasks: Vec<_> = (0..6)
+            .map(|_| {
+                let (limiter, running, most) = (limiter.clone(), running.clone(), most.clone());
+                tokio::spawn(async move {
+                    limiter
+                        .run(80 * 1024 * 1024, move || {
+                            let now = running.fetch_add(1, SeqCst) + 1;
+                            most.fetch_max(now, SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                            running.fetch_sub(1, SeqCst);
+                        })
+                        .await
+                        .unwrap();
+                })
+            })
+            .collect();
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(most.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn small_jobs_run_side_by_side_and_a_huge_one_still_runs() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let limiter = Arc::new(Limiter::new(3, 100));
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let tasks: Vec<_> = (0..3)
+            .map(|_| {
+                let (limiter, running, most) = (limiter.clone(), running.clone(), most.clone());
+                tokio::spawn(async move {
+                    limiter
+                        .run(10 * 1024 * 1024, move || {
+                            let now = running.fetch_add(1, SeqCst) + 1;
+                            most.fetch_max(now, SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            running.fetch_sub(1, SeqCst);
+                        })
+                        .await
+                        .unwrap();
+                })
+            })
+            .collect();
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(most.load(SeqCst), 3);
+        // Bigger than the whole budget: it is cut to the budget instead of waiting forever.
+        assert_eq!(limiter.run(u64::MAX, || 7).await.unwrap(), 7);
     }
 }

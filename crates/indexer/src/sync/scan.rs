@@ -3,14 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use lima_db::queries::{library_index as idx, sync as runs};
 use lima_domain::models::asset::asset_kind;
 use lima_domain::models::sync::SyncStats;
 use serde_json::json;
 use sqlx::{Pool, Sqlite};
-use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use super::fs_walk::{self, FsFile};
@@ -91,7 +89,6 @@ pub(crate) struct Scanner<'a> {
     stats: SyncStats,
     /// Thumbnails render in the background while the scan moves on.
     thumb_tasks: JoinSet<ThumbOutcome>,
-    thumb_permits: Arc<Semaphore>,
 }
 
 /// `None` when the thumbnail already existed and nothing was done.
@@ -114,9 +111,6 @@ impl<'a> Scanner<'a> {
         mode: SyncMode,
         scope: Option<HashSet<String>>,
     ) -> Self {
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2);
         Self {
             pool,
             root,
@@ -127,7 +121,6 @@ impl<'a> Scanner<'a> {
             refresh_thumbs: thumbnails::needs_refresh(thumbs_root),
             stats: SyncStats::default(),
             thumb_tasks: JoinSet::new(),
-            thumb_permits: Arc::new(Semaphore::new(workers)),
         }
     }
 
@@ -504,18 +497,28 @@ impl<'a> Scanner<'a> {
     fn generate_thumbs(&mut self, project_id: &str, jobs: Vec<ThumbJob>) {
         for job in jobs {
             let dest = thumbnails::thumb_path(self.thumbs_root, project_id, &job.asset_id);
-            let permits = self.thumb_permits.clone();
             let refresh = self.refresh_thumbs;
             self.thumb_tasks.spawn(async move {
-                let _permit = permits.acquire_owned().await;
                 let source = job.source.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    if !job.force && !refresh && thumbnails::is_done(&dest) {
+                // An up to date thumbnail needs no worker and none of the memory budget. The
+                // file is looked at once, for that and for how much memory its thumbnail takes.
+                let (path, check) = (job.source.clone(), dest.clone());
+                let needs = tokio::task::spawn_blocking(move || {
+                    if !job.force && !refresh && thumbnails::is_done(&check) {
                         return None;
                     }
-                    Some(thumbnails::generate_any(&job.source, &dest))
+                    Some(thumbnails::estimated_memory(&path))
                 })
                 .await
+                .unwrap_or(Some(0));
+                let Some(bytes) = needs else {
+                    return (source, None);
+                };
+                let result = thumbnails::run_limited(bytes, move || {
+                    thumbnails::generate_any(&job.source, &dest)
+                })
+                .await
+                .map(Some)
                 .unwrap_or_else(|e| Some(Err(format!("Thumbnail task crashed: {e}"))));
                 (source, result)
             });

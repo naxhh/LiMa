@@ -1,5 +1,3 @@
-use std::sync::LazyLock;
-
 use axum::{
     Json,
     extract::{Path, State},
@@ -9,7 +7,6 @@ use lima_db::queries::projects_detail::GetProjectError;
 use lima_db::queries::projects_import::ImportFromBundleError;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
@@ -282,16 +279,6 @@ pub async fn project_import(
     }))
 }
 
-/// Thumbnails rendering at once: one per core, shared by every import so that
-/// simultaneous ones don't multiply the CPU and memory used.
-static THUMB_PERMITS: LazyLock<Semaphore> = LazyLock::new(|| {
-    Semaphore::new(
-        std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2),
-    )
-});
-
 /// Thumbnails for freshly imported images and models. Failures are only logged: the next
 /// sync retries any image without a thumbnail.
 pub(crate) async fn generate_thumbnails(
@@ -321,8 +308,14 @@ pub(crate) async fn generate_thumbnails(
         .into_iter()
         .map(|(source, dest)| {
             tokio::spawn(async move {
-                let _permit = THUMB_PERMITS.acquire().await;
-                tokio::task::spawn_blocking(move || {
+                // The same limits as a scan, shared with it: cores, and a memory budget.
+                let path = source.clone();
+                let bytes = tokio::task::spawn_blocking(move || {
+                    lima_indexer::thumbnails::estimated_memory(&path)
+                })
+                .await
+                .unwrap_or(0);
+                lima_indexer::thumbnails::run_limited(bytes, move || {
                     if let Err(e) = lima_indexer::thumbnails::generate_any(&source, &dest) {
                         tracing::warn!("Thumbnail generation failed for {}: {e}", source.display());
                     }
