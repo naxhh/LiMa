@@ -226,6 +226,7 @@ async fn fetch(state: &AppState, url: &str) -> Result<RemoteModel, ApiErrorRespo
 )]
 pub async fn import_preview(
     State(state): State<AppState>,
+    user: CurrentUser,
     headers: HeaderMap,
     Json(body): Json<ImportPreviewRequest>,
 ) -> Result<Json<ImportPreviewResponse>, ApiErrorResponse> {
@@ -262,7 +263,9 @@ pub async fn import_preview(
             || m.source == lima_importers::Source::Printables,
         logged_in: match m.source {
             lima_importers::Source::Printables => printables_token_from_headers(&headers).is_some(),
-            _ => bambu::token_from_headers(&headers).is_some(),
+            _ => bambu::request_token(&state, &user.id, &headers)
+                .await
+                .is_some(),
         },
     }))
 }
@@ -372,12 +375,15 @@ async fn start_inner(
 
     // Check the token before creating anything, so the UI can ask for a login and retry.
     let token = if model.source.downloads_need_login() && !files.is_empty() {
-        let Some(token) = bambu::token_from_headers(&headers) else {
+        let Some(token) = bambu::request_token(&state, &user.id, &headers).await else {
             return Err(bambu::login_required());
         };
         match lima_importers::bambu::verify_token(&state.http, &token).await {
             Ok(true) => Some(token),
-            Ok(false) => return Err(bambu::login_required()),
+            Ok(false) => {
+                bambu::forget_rejected(&state, &user.id, &token).await;
+                return Err(bambu::login_required());
+            }
             // Bambu unreachable for the check; let the download itself decide.
             Err(e) => {
                 tracing::warn!("Could not check Bambu token before import: {e}");

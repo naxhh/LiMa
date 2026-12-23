@@ -1,8 +1,9 @@
 //! Bambu account login for MakerWorld downloads.
 //!
-//! Lima has no users, so the Bambu token is never stored server-side: after a
-//! login it is handed to the browser as an HttpOnly cookie scoped to `/api`, and
-//! read back from that cookie when an import needs it.
+//! After a login the token is handed to the browser as an HttpOnly cookie scoped to `/api`,
+//! and read back from that cookie when an import needs it. The server only keeps a copy for a
+//! user whose collection is kept in sync (see `collection_sync`), under that user, so
+//! background syncs download with their own account.
 
 use axum::{
     Json,
@@ -10,10 +11,13 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use lima_db::queries::collection_sources as db;
 use lima_importers::bambu::{self, AuthError, LoginOutcome};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::auth::CurrentUser;
+use crate::collection_sync::BAMBU_TOKEN;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
 
@@ -82,6 +86,31 @@ pub fn token_from_headers(headers: &HeaderMap) -> Option<String> {
         .filter(|v| !v.is_empty())
         .map(str::to_string);
     from_header.or_else(|| token_from_cookie(headers))
+}
+
+/// The Bambu token a user's request goes by: the one it carries, else the one the server
+/// keeps for them.
+pub async fn request_token(state: &AppState, user_id: &str, headers: &HeaderMap) -> Option<String> {
+    match token_from_headers(headers) {
+        Some(t) => Some(t),
+        None => stored_token(state, user_id).await,
+    }
+}
+
+/// The Bambu token the server keeps for this user.
+pub async fn stored_token(state: &AppState, user_id: &str) -> Option<String> {
+    db::token(state.db.pool(), user_id, BAMBU_TOKEN)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Drops the stored token once Bambu has rejected it, so nothing keeps trying it and the UI
+/// asks for a new login. A token the user saved since is left alone.
+pub async fn forget_rejected(state: &AppState, user_id: &str, token: &str) {
+    if let Err(e) = db::delete_token_if(state.db.pool(), user_id, BAMBU_TOKEN, token).await {
+        tracing::warn!("Could not drop the rejected Bambu token: {e}");
+    }
 }
 
 fn token_from_cookie(headers: &HeaderMap) -> Option<String> {
@@ -402,12 +431,25 @@ pub async fn bambu_set_token(
 #[utoipa::path(
     post,
     path = "/api/integrations/bambu/logout",
-    responses((status = 204, description = "Cookie removed")),
+    responses((status = 204, description = "Cookie removed, and the token the server keeps for this user")),
 )]
-pub async fn bambu_logout() -> Response {
+pub async fn bambu_logout(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> Result<Response, ApiErrorResponse> {
+    db::delete_token(state.db.pool(), &user.id, BAMBU_TOKEN)
+        .await
+        .map_err(|e| {
+            ApiErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "db_failure",
+                "Database failure",
+            )
+            .with_cause(&e.to_string())
+        })?;
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().append(header::SET_COOKIE, clear_cookie());
-    res
+    Ok(res)
 }
 
 #[cfg(test)]

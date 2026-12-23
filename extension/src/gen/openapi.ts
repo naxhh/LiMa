@@ -3951,7 +3951,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Cookie removed */
+            /** @description Cookie removed, and the token the server keeps for this user */
             204: {
                 headers: {
                     [name: string]: unknown;

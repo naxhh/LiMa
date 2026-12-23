@@ -5753,7 +5753,7 @@
         "operationId": "bambu_logout",
         "responses": {
           "204": {
-            "description": "Cookie removed"
+            "description": "Cookie removed, and the token the server keeps for this user"
           }
         },
         "tags": [

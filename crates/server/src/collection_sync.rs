@@ -26,7 +26,7 @@ use crate::routes::imports::{ModelImportError, import_model_now, now_rfc3339};
 use crate::state::AppState;
 
 pub const DEFAULT_HOURS: u64 = 12;
-/// `integration_tokens` name of the Bambu token used by synced MakerWorld collections.
+/// `integration_tokens` name of a user's Bambu token, used by their synced MakerWorld collections.
 pub const BAMBU_TOKEN: &str = "bambu";
 const KEEP_FINISHED_SECS: i64 = 3600;
 
@@ -448,6 +448,13 @@ async fn run(
                 });
             }
             Err(ModelImportError::LoginRequired) => {
+                // Bambu refused the login the run had: drop the owner's copy so nothing keeps
+                // trying it and the collection asks for a new login.
+                if let Some(t) = &bambu_token
+                    && let Ok(Some((owner, _))) = db::collection_owner(pool, &s.collection_id).await
+                {
+                    crate::routes::bambu::forget_rejected(state, &owner, t).await;
+                }
                 return Err(RunError::new(
                     "bambu_login_required",
                     "MakerWorld needs a Bambu login to download files. Log in and sync again.",
@@ -547,6 +554,32 @@ pub fn next_sync_at(last_synced_at: Option<&str>, hours: u64) -> OffsetDateTime 
         .unwrap_or_else(OffsetDateTime::now_utc)
 }
 
+/// The Bambu token a scheduled run of `s` goes by: its owner's. `None` skips the run, because
+/// the owner is disabled (it stays due and resumes if they come back); `Some(None)` runs
+/// without one, so what needs a login fails with a message saying so.
+pub(crate) async fn scheduled_token(state: &AppState, s: &SourceRow) -> Option<Option<String>> {
+    let (owner, disabled) = match db::collection_owner(state.db.pool(), &s.collection_id).await {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::warn!("Could not look up the owner of {}: {e}", s.collection_id);
+            return None;
+        }
+    };
+    if disabled {
+        tracing::debug!(
+            "Not syncing collection {}: its owner is disabled",
+            s.collection_id
+        );
+        return None;
+    }
+    if s.source == "makerworld" {
+        Some(crate::routes::bambu::stored_token(state, &owner).await)
+    } else {
+        Some(None)
+    }
+}
+
 /// Every few minutes, syncs the collections that are due (`hours` after their last check).
 pub fn spawn_scheduler(state: AppState, hours: u64) {
     tokio::spawn(async move {
@@ -568,10 +601,8 @@ pub fn spawn_scheduler(state: AppState, hours: u64) {
                 .collect();
             due.sort_by_key(|s| next_sync_at(s.last_synced_at.as_deref(), hours));
             for s in due {
-                let token = if s.source == "makerworld" {
-                    db::token(state.db.pool(), BAMBU_TOKEN).await.ok().flatten()
-                } else {
-                    None
+                let Some(token) = scheduled_token(&state, &s).await else {
+                    continue;
                 };
                 let collection = s.collection_id.clone();
                 let job_id = start(&state, s, None, token, None, "scheduled", None).await;
