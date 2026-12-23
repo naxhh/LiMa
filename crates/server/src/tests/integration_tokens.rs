@@ -429,6 +429,33 @@ async fn saving_a_bambu_login_needs_one_in_this_browser() {
 }
 
 #[tokio::test]
+async fn the_bambu_status_counts_the_login_kept_for_you() {
+    let mut w = World::new().await;
+    // Bambu is unreachable, so a login that exists counts as working.
+    w.app.state.http = lima_importers::HttpClient::builder()
+        .resolve("api.bambulab.com", "127.0.0.1:1".parse().unwrap())
+        .build()
+        .unwrap();
+    w.app.router = crate::app::router(w.app.state.clone());
+    w.store(&w.ana_id, "anas").await;
+    w.store(&w.ben_id, "bens").await;
+
+    let uri = "/api/integrations/bambu/status";
+    let (status, body) = w.call(&w.ana, Method::GET, uri, None).await;
+    assert_eq!(
+        (status, &body["logged_in"]),
+        (StatusCode::OK, &json!(true)),
+        "ana has no Bambu cookie, only a saved login"
+    );
+    let (_, body) = w.call(&w.ada, Method::GET, uri, None).await;
+    assert_eq!(
+        body["logged_in"], false,
+        "other people's logins don't count"
+    );
+    assert_eq!(w.stored(&w.ana_id).await.as_deref(), Some("anas"));
+}
+
+#[tokio::test]
 async fn thingiverse_needs_your_own_token_not_the_servers() {
     let w = World::new().await;
     w.store_as(&w.ben_id, THINGIVERSE_TOKEN, "bens").await;

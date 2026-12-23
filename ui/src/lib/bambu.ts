@@ -7,7 +7,7 @@ type BambuStatus = components["schemas"]["BambuStatusResponse"];
 
 export const BAMBU_STATUS_KEY = ["bambu", "status"] as const;
 
-/** Whether this browser holds a working Bambu token (checked with Bambu). */
+/** Whether imports have a working Bambu token: this browser's, else the one kept on your account (checked with Bambu). */
 export function useBambuStatus(enabled: boolean) {
   return useQuery({
     queryKey: BAMBU_STATUS_KEY,

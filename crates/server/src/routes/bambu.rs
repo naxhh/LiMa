@@ -222,42 +222,56 @@ fn logged_in(token: String, request: &HeaderMap) -> Result<Response, ApiErrorRes
     get,
     path = "/api/integrations/bambu/status",
     responses(
-        (status = 200, description = "Whether this browser holds a working Bambu token", body = BambuStatusResponse),
+        (status = 200, description = "Whether your MakerWorld imports have a working Bambu token: this browser's, else the one kept for you", body = BambuStatusResponse),
     )
 )]
-pub async fn bambu_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Some(token) = token_from_headers(&headers) else {
-        return Json(BambuStatusResponse {
-            logged_in: false,
-            expires_at: None,
-        })
-        .into_response();
-    };
-    match bambu::verify_token(&state.http, &token).await {
-        Ok(true) => Json(BambuStatusResponse {
-            logged_in: true,
-            expires_at: bambu::token_expiry(&token),
-        })
-        .into_response(),
-        Ok(false) => {
-            let mut res = Json(BambuStatusResponse {
-                logged_in: false,
-                expires_at: None,
-            })
-            .into_response();
-            res.headers_mut().append(header::SET_COOKIE, clear_cookie());
-            res
-        }
-        // Bambu unreachable: keep the cookie and report what we know.
-        Err(e) => {
-            tracing::warn!("Could not check Bambu token: {e}");
-            Json(BambuStatusResponse {
-                logged_in: true,
-                expires_at: bambu::token_expiry(&token),
-            })
-            .into_response()
+pub async fn bambu_status(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    headers: HeaderMap,
+) -> Response {
+    let logins = [
+        token_from_headers(&headers),
+        stored_token(&state, &user.id).await,
+    ];
+    let (working, rejected) = first_working(logins.into_iter().flatten(), |token| {
+        let http = state.http.clone();
+        async move { bambu::verify_token(&http, &token).await }
+    })
+    .await;
+    for token in &rejected {
+        forget_rejected(&state, &user.id, token).await;
+    }
+    let mut res = Json(BambuStatusResponse {
+        logged_in: working.is_some(),
+        expires_at: working.as_deref().and_then(bambu::token_expiry),
+    })
+    .into_response();
+    // Imports try this browser's login first, so a rejected one must not hide a stored one.
+    if !rejected.is_empty() {
+        res.headers_mut().append(header::SET_COOKIE, clear_cookie());
+    }
+    res
+}
+
+/// The first of `tokens` Bambu accepts, and the ones it rejected before it. One that can't be
+/// checked (Bambu unreachable) counts as working: the download itself will tell.
+async fn first_working<F: Future<Output = lima_importers::Result<bool>>>(
+    tokens: impl Iterator<Item = String>,
+    verify: impl Fn(String) -> F,
+) -> (Option<String>, Vec<String>) {
+    let mut rejected = vec![];
+    for token in tokens {
+        match verify(token.clone()).await {
+            Ok(false) => rejected.push(token),
+            Ok(true) => return (Some(token), rejected),
+            Err(e) => {
+                tracing::warn!("Could not check Bambu token: {e}");
+                return (Some(token), rejected);
+            }
         }
     }
+    (None, rejected)
 }
 
 #[utoipa::path(
@@ -534,5 +548,31 @@ mod tests {
         assert!(!valid_token("a b"));
         assert!(!valid_token("a;b"));
         assert!(!valid_token(""));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_login_does_not_hide_the_next_one() {
+        let check = async |tokens: &[&str]| {
+            let tokens = tokens.iter().map(|t| t.to_string());
+            first_working(tokens, |t| async move {
+                match t.as_str() {
+                    "offline" => Err(lima_importers::ImportError::Upstream {
+                        site: "bambu",
+                        message: "down".into(),
+                    }),
+                    t => Ok(t.starts_with("good")),
+                }
+            })
+            .await
+        };
+        let some = |t: &str| Some(t.to_string());
+        assert_eq!(check(&["good", "good2"]).await, (some("good"), vec![]));
+        assert_eq!(
+            check(&["stale", "good"]).await,
+            (some("good"), vec!["stale".to_string()])
+        );
+        assert_eq!(check(&["offline", "good"]).await, (some("offline"), vec![]));
+        assert_eq!(check(&["stale"]).await, (None, vec!["stale".to_string()]));
+        assert_eq!(check(&[]).await, (None, vec![]));
     }
 }
