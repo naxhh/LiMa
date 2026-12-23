@@ -324,22 +324,33 @@ convention; nothing in CI checks it.
 
 A case id is `<crate>/<area>/<case>`, the same for speed and memory, for example
 `indexer/thumbnail/jpeg-24mp-progressive` or `indexer/mesh/3mf-4m-tris`. The filter is a regex
-matched anywhere in the id. Today the cases cover the indexer: thumbnails (progressive and baseline
-JPEG, PNG), model meshes and previews (STL, dense 3MF at 1M and 4M triangles, OBJ), the preview mesh
-build and encode, hashing, and zip listing and extraction. The full list is in
-`crates/bench/benches/common/indexer.rs`.
+matched anywhere in the id. Today the cases cover:
+
+- the indexer, in `common/indexer.rs`: thumbnails (progressive and baseline JPEG, PNG), model meshes
+  and previews (STL, dense 3MF at 1M and 4M triangles, OBJ), the preview mesh build and encode,
+  hashing, and zip listing and extraction;
+- the library scan, in `common/scan.rs` (`indexer/scan/...`): the first scan of a library of 1,000
+  projects with 5 small files each, into an empty database, and a rescan of it with nothing changed.
+  The models are STEP files, which have no preview to render, so the scan is not dominated by what
+  the `indexer/preview` cases already measure. Each run copies an empty migrated database and opens
+  it, which is part of what is measured;
+- the library queries, in `common/db.rs` (`db/query/...`): `list_projects` (a plain page, and
+  filtered by a tag and a collection) and `search_projects` (a text search), over a database of
+  10,000 projects with tags and collections. The setup opens a copy and warms the connection, so a
+  run is just the query.
 
 **Fixtures** are generated the first time they are needed, deterministically (fixed seed), into
-`target/bench-fixtures/` (about 350 MB) and reused afterwards. Nothing large is committed. Delete the
-folder to regenerate; bump `VERSION` in `crates/bench/benches/common/fixtures.rs` when a generator
-changes.
+`target/bench-fixtures/` (about 400 MB) and reused afterwards. A fixture is a file, or a folder (the
+library). Nothing large is committed. Delete the folder to regenerate; bump `VERSION` in
+`crates/bench/benches/common/fixtures.rs` when a generator changes, or when a migration changes the
+tables the database fixture fills (its schema is the one that was current when it was generated).
 
 **Real files**: `LIMA_BENCH_CORPUS=/path/to/folder scripts/bench.sh` also benchmarks every image,
 model, zip and file found under that folder, as `indexer/<area>/corpus:<relative path>`
 (`indexer/thumbnail/corpus:photos/a.jpg`). Files that fail are skipped. Unset, nothing changes.
 
 **Adding a case**: in `crates/bench/benches/common/`, register a `Fixture` (a name and a function
-that writes the file) and a case with `case("<crate>/<area>/<case>", &FIXTURE, setup)`, in the
+that writes the file or folder) and a case with `case("<crate>/<area>/<case>", &FIXTURE, setup)`, in the
 `cases()` of a module listed in `all()` (`common/mod.rs`). The setup returns the closure to measure;
 anything not worth measuring (loading an input) goes in the setup. Both targets pick it up.
 

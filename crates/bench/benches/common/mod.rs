@@ -6,27 +6,29 @@
 
 #![allow(dead_code)] // each target uses a different part of this
 
+mod db;
 mod fixtures;
 mod indexer;
+mod scan;
 
 use std::any::Any;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A file the cases read, generated deterministically (fixed seed) into the fixtures folder the
-/// first time it is needed and reused afterwards.
+/// A file or folder the cases read, generated deterministically (fixed seed) into the fixtures
+/// folder the first time it is needed and reused afterwards.
 pub struct Fixture {
-    /// File name inside the fixtures folder.
+    /// Name inside the fixtures folder.
     pub name: &'static str,
-    /// Writes the file at the given path.
+    /// Writes the file, or creates the folder and fills it, at the given path.
     pub build: fn(&Path),
 }
 
 /// What a case's setup gets.
 pub struct Env {
-    /// The fixture (or corpus file) the case reads.
-    pub file: PathBuf,
+    /// The fixture (or corpus file) the case reads: a file, or a folder for a library fixture.
+    pub path: PathBuf,
     /// An empty folder for whatever the case writes, removed afterwards.
     pub scratch: PathBuf,
     /// Fixtures must work, so errors panic. Files from `LIMA_BENCH_CORPUS` may be anything, so
@@ -62,11 +64,21 @@ pub fn case(id: &str, fixture: &'static Fixture, setup: fn(&Env) -> Run) -> Case
     }
 }
 
-/// Every case. A new group of cases (library scan, database...) is one more line here.
+/// Every case. A new group of cases is one more line here.
 pub fn all() -> Vec<Case> {
     let mut cases = Vec::new();
     cases.extend(indexer::cases());
+    cases.extend(scan::cases());
+    cases.extend(db::cases());
     cases
+}
+
+/// A current-thread runtime, built in a case's setup so it is not part of what is measured.
+pub fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 /// Runs `r`; a fixture that fails is a broken benchmark, a corpus file that fails is just skipped.
@@ -93,7 +105,7 @@ impl Case {
         let scratch = std::env::temp_dir().join(format!("lima-bench-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         let env = Env {
-            file: self.prepare(),
+            path: self.prepare(),
             scratch: scratch.clone(),
             strict: matches!(self.input, Input::Fixture(_)),
         };

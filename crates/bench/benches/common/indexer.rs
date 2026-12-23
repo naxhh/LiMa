@@ -89,23 +89,23 @@ pub fn cases() -> Vec<Case> {
 }
 
 fn thumbnail(env: &Env) -> Run {
-    let (source, dest, strict) = (env.file.clone(), env.scratch.join("thumb.jpg"), env.strict);
+    let (source, dest, strict) = (env.path.clone(), env.scratch.join("thumb.jpg"), env.strict);
     Box::new(move || Box::new(check(strict, thumbnails::generate(&source, &dest))))
 }
 
 fn mesh(env: &Env) -> Run {
-    let (source, strict) = (env.file.clone(), env.strict);
+    let (source, strict) = (env.path.clone(), env.strict);
     Box::new(move || Box::new(check(strict, model_thumbs::mesh(&source))))
 }
 
 fn preview(env: &Env) -> Run {
-    let (source, strict) = (env.file.clone(), env.strict);
+    let (source, strict) = (env.path.clone(), env.strict);
     Box::new(move || Box::new(check(strict, model_thumbs::preview(&source))))
 }
 
 /// The triangles of a model, read once in the setup.
 fn load_mesh(env: &Env) -> Vec<model_thumbs::Tri> {
-    model_thumbs::mesh(&env.file).unwrap()
+    model_thumbs::mesh(&env.path).unwrap()
 }
 
 fn preview_mesh_build(env: &Env) -> Run {
@@ -119,12 +119,12 @@ fn preview_mesh_encode(env: &Env) -> Run {
 }
 
 fn hash_file(env: &Env) -> Run {
-    let (path, strict) = (env.file.clone(), env.strict);
+    let (path, strict) = (env.path.clone(), env.strict);
     Box::new(move || Box::new(check(strict, hash::hash_file(&path))))
 }
 
 fn archive_list(env: &Env) -> Run {
-    let (path, strict) = (env.file.clone(), env.strict);
+    let (path, strict) = (env.path.clone(), env.strict);
     Box::new(move || Box::new(check(strict, archive::list(&path))))
 }
 
@@ -138,7 +138,7 @@ impl Drop for Extracted {
 }
 
 fn archive_extract(env: &Env) -> Run {
-    let (path, scratch, strict) = (env.file.clone(), env.scratch.clone(), env.strict);
+    let (path, scratch, strict) = (env.path.clone(), env.scratch.clone(), env.strict);
     let mut n = 0;
     Box::new(move || -> Output {
         n += 1;
