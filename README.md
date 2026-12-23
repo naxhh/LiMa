@@ -25,7 +25,9 @@ feed of Printables, Thingiverse or MakerWorld.
 - **Tags, collections and favourites.** Organise models the way you think about them.
 - **Uploads that survive big files.** Drag and drop files or folders. Large uploads are
   resumable, and zip files can be extracted while keeping their folders.
-- **3D previews and thumbnails.** STL, OBJ and 3MF models get a preview. Images and models are
+- **3D previews and thumbnails.** STL, OBJ and 3MF models get a preview, and multi-colour 3MFs
+  (painted or per-part filaments from Bambu Studio, OrcaSlicer and PrusaSlicer, or 3MF material
+  colours) show their colours in the viewer. Images and models are
   shown as cards, and models can be opened in Bambu Studio, OrcaSlicer or PrusaSlicer.
 - **Import from public sites.** Paste a model page from Printables, MakerWorld or Thingiverse
   and LiMa reads its name, description, tags, images and files. Pick what to download and it
@@ -79,9 +81,10 @@ Some sites need credentials:
 The [browser extension](./extension/README.md) (Chrome and Firefox) sends the model or collection page
 you are looking at to your LiMa. It offers a popup with the same preview, a **Send to LiMa** button on the
 model page, a right-click menu on links, and a notification when an import ends. It also offers **Update
-existing project** for models you already have. Download the zips from the
-[extension releases](https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true) and see its README
-to install them. It needs a LiMa that reports the `printables_token_header` feature in `/api/health`.
+existing project** for models you already have. Install it from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/lima-importer/eoakcjopngjkamibaecopbcaigafclib); the Firefox
+version is in review at addons.mozilla.org. The [extension releases](https://github.com/naxhh/LiMa/releases?q=%22Lima+extension%22&expanded=true)
+also carry the zips, and its README shows how to load them by hand. It needs a LiMa that reports the `printables_token_header` feature in `/api/health`.
 Since LiMa has accounts, the extension signs in with an **API token**: create one on your **Profile**
 page and paste it in the extension's options (see [API tokens](#api-tokens)).
 

@@ -9,7 +9,7 @@ spec.loader.exec_module(checklist)
 
 TEXT = "If this changes `extension/**`: I tried the login-dependent import flows by hand in a real browser."
 TICKED, OPEN = f"- [x] {TEXT}", f"- [ ] {TEXT}"
-EXT, OTHER = ["extension/src/lib/lima.ts"], ["docs/TESTING.md", "crates/server/src/lib.rs"]
+EXT, OTHER = ["extension/src/lib/lima.ts"], ["docs/TESTING.md", "crates/server/src/lib.rs", "extension/README.md"]
 
 
 class Checklist(unittest.TestCase):
@@ -31,7 +31,39 @@ class Checklist(unittest.TestCase):
         self.assertFalse(self.ok("no checklist here", EXT))
 
     def test_renamed_out_of_extension_counts(self):
-        self.assertFalse(self.ok(OPEN, ["docs/x.md", "extension/old.ts"]))
+        self.assertFalse(self.ok(OPEN, ["docs/x.md", "extension/src/lib/old.ts"]))
+
+    def test_only_extension_code_needs_the_box(self):
+        for code in [
+            "extension/src/lib/lima.ts",
+            "extension/src/entrypoints/popup/Popup.tsx",
+            "extension/src/entrypoints/content/printables.ts",
+            "extension/wxt.config.ts",
+        ]:
+            self.assertFalse(self.ok(OPEN, [code]), code)
+        for other in [
+            "extension/README.md",
+            "extension/PRIVACY.md",
+            "extension/src/lib/lima.test.ts",
+            "extension/src/lib/real-server.test.ts",
+            "extension/src/ui/Panel.spec.tsx",
+            "extension/src/gen/openapi.ts",
+            "extension/src/ui/styles.css",
+            "extension/test/setup.ts",
+            "extension/e2e/popup.spec.ts",
+            "extension/scripts/build-store.mjs",
+            "extension/store/listing.md",
+            "extension/public/icon.png",
+            "extension/package.json",
+            "extension/pnpm-lock.yaml",
+            "extension/eslint.config.js",
+            "extension/vitest.config.ts",
+            "docs/extension.ts",
+            "src/extension/src/x.ts",
+        ]:
+            self.assertTrue(self.ok(OPEN, [other]), other)
+        # One code file among the rest is enough.
+        self.assertFalse(self.ok(OPEN, ["extension/README.md", "extension/src/lib/files.ts"]))
 
     def test_similar_text_does_not_count(self):
         for body in [

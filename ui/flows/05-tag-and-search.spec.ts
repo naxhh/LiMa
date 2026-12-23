@@ -16,8 +16,7 @@ test("tagging a project and finding it by the tag", async ({ page }, testInfo) =
   await page.getByRole("button", { name: "Add tag" }).click();
   const picker = page.getByRole("dialog", { name: "Tags" });
   await picker.getByPlaceholder("Search or create a tag…").fill(tag);
-  // Typing a new name selects "Create ..." (cmdk renders that row hidden, so it is not clicked).
-  await page.keyboard.press("Enter");
+  await picker.getByRole("option", { name: `Create “${tag}”` }).click();
   await expect(picker.getByRole("option", { name: new RegExp(tag) })).toHaveAttribute("data-checked", "true");
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();

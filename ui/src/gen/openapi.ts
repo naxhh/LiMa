@@ -4678,7 +4678,10 @@ export interface operations {
     };
     asset_preview: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only answer when the model has colours */
+                colour?: boolean;
+            };
             header?: never;
             path: {
                 project_id: string;
@@ -4688,8 +4691,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Decimated binary mesh: `LMP1`, vertex count (u32 LE), index count (u32 LE), positions (f32x3), normals (f32x3), indices (u32). */
+            /** @description Decimated binary mesh: `LMP1`, vertex count (u32 LE), index count (u32 LE), positions (f32x3), normals (f32x3), indices (u32). A coloured model is `LMP2`: the same, with a colour per vertex (u8x4, RGBA) between the normals and the indices. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `colour=true` and the model has no colours */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -29,6 +29,7 @@ export function ModelViewer({
   sizeBytes,
   posterUrl,
   previewUrl,
+  colourUrl,
 }: {
   url: string;
   format: ViewerFormat;
@@ -37,6 +38,8 @@ export function ModelViewer({
   posterUrl?: string;
   /** Server-decimated mesh: cheap enough to load without asking, whatever the file size. */
   previewUrl?: string;
+  /** Server mesh that is used only if the model has colours the browser can't read itself (3MF). */
+  colourUrl?: string;
 }) {
   const [confirmed, setConfirmed] = React.useState(!!previewUrl || autoloads(format, sizeBytes));
 
@@ -81,7 +84,7 @@ export function ModelViewer({
         </>
       }
     >
-      <ModelViewerCanvas key={url} url={url} format={format} previewUrl={previewUrl} posterUrl={posterUrl} />
+      <ModelViewerCanvas key={url} url={url} format={format} previewUrl={previewUrl} colourUrl={colourUrl} posterUrl={posterUrl} />
     </React.Suspense>
   );
 }

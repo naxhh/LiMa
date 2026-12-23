@@ -135,7 +135,7 @@ LIMA_URL=http://127.0.0.1:6767 LIMA_ADMIN_PASSWORD=flows-first-password pnpm tes
 **System smoke** (`scripts/system/run.sh <image> [smoke|seed|verify]`, bash and curl). `smoke` starts
 the image on empty volumes and checks: `/api/health` and the served UI; signing in as the admin with
 `LIMA_ADMIN_PASSWORD` and the forced password change; creating a project and uploading two files with
-tus; a collection; a container restart on the same volumes (the data and the new password survive,
+tus; a collection; a container restart on the same volumes (the server shuts down on SIGTERM with exit code 0 within seconds, not killed; the data and the new password survive,
 the files are served byte for byte, the project has a thumbnail); a folder dropped into the library
 being picked up by the watcher, and its model getting a rendered thumbnail. `seed` and `verify` are
 the first and the middle part of that, with fixed names (documented at the top of the script) so the
@@ -255,7 +255,7 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 | `system` | `ci.yml` | Aggregate of `system-image` (builds the image once; a Dockerfile that stops building fails here, so there is no separate build-only job), `system-smoke` (`scripts/system/run.sh` on that image) and `system-flows` (a container of it plus `pnpm test:flows` in Chromium). The last two run in parallel. Only `system` is a required check; it fails if any of the three did |
 | `build` | `extension.yml` | Extension typecheck, eslint, `web-ext lint` on the Firefox build, unit and component tests, and both zips (the job is named `build`, so that is its check name) |
 | `extension-integration` | `extension.yml` | Extension Chromium integration and popup/options visual regression, in the pinned Playwright image |
-| `extension-pr-checklist` | `extension.yml` | On a PR that changes `extension/**`, the description must have the login-flow box ticked; passes on everything else (see below) |
+| `extension-pr-checklist` | `extension.yml` | On a PR that changes the extension's code, the description must have the login-flow box ticked; passes on everything else (see below) |
 | `visual` | `visual.yml` | Visual regression, Chromium at 1440 and 390 |
 | `audit` | `ci.yml` | Dependency audit of the lockfiles the PR changes (see below); passes at once when it changes none |
 
@@ -265,9 +265,12 @@ CI is a handful of workflows. Each row is a job and, once the PR is open, a stat
 
     - [ ] If this changes `extension/**`: I tried the login-dependent import flows by hand in a real browser.
 
-`extension-pr-checklist` lists the files of the PR through the API and, if any is under `extension/`
-(or was moved out of it), requires that exact line to be ticked in the description. It always runs
-(no path filter) and passes trivially when `extension/` is untouched and on pushes. The line is matched
+`extension-pr-checklist` lists the files of the PR through the API and, if any is extension code
+(or was moved out of it), requires that exact line to be ticked in the description. Extension code
+is the TypeScript and JavaScript under `extension/src/` and `extension/wxt.config.ts` (it writes the
+manifest). Tests (`*.test.*`, `*.spec.*`), the generated `src/gen/` types, styles, and everything
+outside `src/` (README, scripts, e2e, store listing, lockfile) do not count. It always runs
+(no path filter) and passes trivially when no extension code changed and on pushes. The line is matched
 whole and must appear exactly once outside code blocks and HTML comments, so other text in the
 description cannot satisfy it (`scripts/ci/extension-checklist.py`; its tests are
 `python3 -m unittest scripts/ci/test_extension_checklist.py`). The job re-runs when the description
