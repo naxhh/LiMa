@@ -9,6 +9,7 @@ import {
   type PastedProvider,
   type Provider,
 } from "@/lib/integrations";
+import { useBambuStatus } from "@/lib/bambu";
 import { apiErrorMessage } from "@/lib/tags";
 import { BambuLogin } from "@/components/bambu-login";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,8 @@ export function IntegrationsCard() {
   const canImport = role !== "viewer";
   const integrationsQ = useIntegrations(canImport);
   const actions = useIntegrationActions();
+  // Logging in from the import dialog only leaves a cookie in this browser: imports work, syncs don't.
+  const bambuQ = useBambuStatus(integrationsQ.data?.bambu.configured === false);
   const [editing, setEditing] = React.useState<Provider | null>(null);
 
   if (!canImport) return null;
@@ -78,7 +81,7 @@ export function IntegrationsCard() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <h3 className="text-sm font-medium">{p.name}</h3>
-                    <StatusLine status={data[p.id]} />
+                    <StatusLine status={data[p.id]} browserOnly={p.id === "bambu" && bambuQ.data?.logged_in === true} />
                   </div>
                   <p className="mt-1 max-w-xl text-xs text-muted-foreground">{p.what}</p>
                 </div>
@@ -128,8 +131,10 @@ export function IntegrationsCard() {
   );
 }
 
-function StatusLine({ status }: { status: IntegrationStatus }) {
-  if (!status.configured) return <span className="text-xs text-muted-foreground">Not connected</span>;
+function StatusLine({ status, browserOnly }: { status: IntegrationStatus; browserOnly: boolean }) {
+  if (!status.configured) {
+    return <span className="text-xs text-muted-foreground">{browserOnly ? "Signed in on this browser only" : "Not connected"}</span>;
+  }
   const { expired } = status;
   return (
     <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
