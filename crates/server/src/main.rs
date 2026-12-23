@@ -59,16 +59,63 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = state::Settings::from_env();
     let state = state::AppState::new(db, paths, &settings).await?;
     start_background_tasks(&state, &settings).await;
+    let pool = state.db.pool().clone();
 
     let addr: SocketAddr = format!("0.0.0.0:{server_port}").parse()?;
     tracing::info!("LIMA server started in port {server_port}");
     let listener = TcpListener::bind(addr).await?;
-    axum::serve(
+
+    // On SIGTERM or Ctrl-C the server stops accepting connections and lets in-flight requests
+    // finish, but for at most SHUTDOWN_GRACE (a container engine kills after 10s by default).
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let serve = axum::serve(
         listener,
         app::router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .await?;
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        let _ = stop_tx.send(());
+    });
+    tokio::select! {
+        result = serve => result?,
+        _ = async {
+            let _ = stop_rx.await;
+            tokio::time::sleep(SHUTDOWN_GRACE).await;
+        } => tracing::warn!("Requests still running after {SHUTDOWN_GRACE:?}, stopping anyway"),
+    }
+
+    // The background tasks die with the runtime. Closing the pool checkpoints the SQLite WAL.
+    pool.close().await;
+    tracing::info!("LIMA server stopped");
     Ok(())
+}
+
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Resolves on SIGTERM (`docker stop`) or Ctrl-C.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                sigterm.recv().await;
+            }
+            Err(e) => {
+                tracing::warn!("Cannot listen for SIGTERM: {e}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("Shutdown signal received, finishing requests");
 }
 
 /// `lima-server reset-password <username>`: prints a new random password, once.
