@@ -58,7 +58,7 @@ export function TagPickerDialog({
       <CommandList>
         <CommandEmpty>{typed ? "No matching tags." : "No tags yet. Type a name to create one."}</CommandEmpty>
         {typed && !exists ? (
-          <CommandGroup heading="New">
+          <CommandGroup heading="New" forceMount>
             <CommandItem
               value={`__create__ ${typed}`}
               onSelect={() => {
