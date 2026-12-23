@@ -10,6 +10,7 @@ mod duplicates;
 mod import_lookup;
 mod integration_tokens;
 mod library;
+mod mcp;
 mod openapi;
 mod preview;
 mod projects;

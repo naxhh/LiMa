@@ -67,7 +67,7 @@ disabled user's tokens stop working. Details:
 - Tokens are stored hashed and shown once, when they are created. They can't create, list or
   revoke tokens: `/tokens` needs a browser session (`403` `session_required` for a token).
 - The same `password_change_required` rule applies to a token's user.
-- `/media/*`, `/docs` and `/openapi.json` accept tokens too (the last two for an admin's).
+- `/media/*`, `/mcp`, `/docs` and `/openapi.json` accept tokens too (the last two for an admin's).
 - `GET /health` lists the feature `auth_required` (every request but `/health` and `/auth/*`
   needs a credential) and `api_tokens`. A server without `auth_required` has no accounts and
   needs none: that is how a client such as the extension tells an old server from a new one.
@@ -82,7 +82,7 @@ request. A request that needs a higher role gets `403` with code `insufficient_r
 
 | Role needed | Routes |
 |-------------|--------|
-| any signed-in user | `GET /health`, `/auth/*`, `/tokens*` (from a session), `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`. `POST /projects/bulk` with `favourite` or `unfavourite` |
+| any signed-in user | `GET /health`, `/auth/*`, `/tokens*` (from a session), `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`, `/mcp` (each tool needs the role of the route it reads). `POST /projects/bulk` with `favourite` or `unfavourite` |
 | member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `/integrations*` (the caller's own site logins: they set or clear the caller's browser cookie or their own stored tokens), `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
 | admin | `/users*` (including `GET /users/{id}/tokens`), `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/docs`, `/openapi.json` |
 
@@ -351,6 +351,14 @@ survive a rebuilt database). `created_by` and `deleted_by` are not part of backu
 | POST | `/metadata/backups` | Write a backup now |
 | GET | `/metadata/backups/{name}` | Download a stored backup |
 | POST | `/metadata/backups/{name}/restore` | Restore a stored backup (`?dry_run=true` previews) |
+
+### MCP
+
+Served outside `/api`, for AI assistants (see the [README](../README.md#use-lima-from-an-ai-assistant-mcp)).
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/mcp` | One JSON-RPC 2.0 message of the [Model Context Protocol](https://modelcontextprotocol.io) (streamable HTTP transport). Read-only tools that call the routes above as the token's user. Answers with JSON, or `202` for a notification; there are no sessions and no event stream |
 
 ### Files
 

@@ -152,12 +152,11 @@ The compose file mounts `./data/library` and `./data/state`.
 
 | Path | What lives there |
 |------|------------------|
-| `crates/server` | Axum HTTP API, routes, sessions and sign-in, static media. |
+| `crates/server` | Axum HTTP API, routes, sessions and sign-in, static media, the MCP server (`/mcp`). |
 | `crates/db` | SQL queries and database models. |
 | `crates/indexer` | Filesystem sync, hashing, thumbnails and preview meshes. |
 | `crates/domain` | Shared models and configuration. |
 | `crates/importers` | Printables, MakerWorld and Thingiverse imports. |
-| `crates/mcp` | Read-only MCP server (stdio) that calls the HTTP API with an API token. |
 | `ui` | React + TypeScript single-page UI. |
 | `extension` | Chrome and Firefox extension that imports the current model page ([README](./extension/README.md)). |
 | `migrations` | SQLx migrations. |

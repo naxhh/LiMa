@@ -1,6 +1,6 @@
 //! The tools: what each one asks LiMa and how the answer is shortened for a model.
 
-use crate::api::Api;
+use super::api::Api;
 use serde_json::{Value, json};
 
 const NAMES: &[&str] = &[
@@ -92,7 +92,7 @@ filter (-#gift); quotes keep spaces (#\"silk pla\", in:\"living room\"). Without
         tool(
             "list_duplicates",
             "Groups of projects whose model files are the same or mostly the same, and files shared between \
-projects, with the space that merging them would free. Needs a member or admin token. Nothing is changed.",
+projects, with the space that merging them would free. Needs the member or admin role. Nothing is changed.",
             json!({}),
             &[],
         ),

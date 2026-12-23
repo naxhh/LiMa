@@ -335,7 +335,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route_layer(middleware::from_fn(auth::roles::admin));
 
-    let api = everyone.merge(members).merge(admins);
+    let api: Router = everyone.merge(members).merge(admins).with_state(state);
 
     // The API docs show every route, so they are for admins.
     let docs: Router = SwaggerUi::new("/docs")
@@ -344,8 +344,8 @@ pub fn router(state: AppState) -> Router {
     let docs = docs.route_layer(middleware::from_fn(auth::roles::admin));
 
     Router::new()
+        .merge(crate::mcp::router(api.clone()))
         .nest("/api", api)
-        .with_state(state)
         .merge(docs)
         .layer(ServiceBuilder::new().layer(CatchPanicLayer::new()))
         .fallback_service(get_service(ui_dir).handle_error(|_| async { StatusCode::NOT_FOUND }))

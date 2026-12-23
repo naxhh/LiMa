@@ -8,6 +8,7 @@ mod auth;
 mod backups;
 mod bundles;
 mod collection_sync;
+mod mcp;
 mod models;
 mod openapi;
 mod routes;
