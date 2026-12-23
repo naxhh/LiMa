@@ -37,6 +37,14 @@ impl ProjectSort {
         }
     }
 
+    /// Whether the sort value is worked out from the project's files, one query per project.
+    fn counts_files(&self) -> bool {
+        matches!(
+            self,
+            ProjectSort::Modified | ProjectSort::Size | ProjectSort::Files
+        )
+    }
+
     /// Size and file count sort by number; the rest by text.
     fn is_numeric(&self) -> bool {
         matches!(self, ProjectSort::Size | ProjectSort::Files)
@@ -98,51 +106,117 @@ impl ProjectFilter {
     }
 }
 
-/// `AND …` clause over a `projects p` row; every filter comes from one JSON bind parameter `?{j}`.
-pub(crate) fn filter_sql(j: usize) -> String {
+/// `AND …` clauses over a `projects p` row, one per filter that is set; every filter comes from
+/// one JSON bind parameter `?{j}`. A filter that is not set leaves its clause out: it would be
+/// true for every project, but SQLite would still read the JSON again for each row to find out,
+/// which costs far more than the sort of a library page (see `db/query/list-sort-*` in the
+/// benchmarks).
+pub(crate) fn filter_sql(j: usize, filter: &ProjectFilter) -> String {
     let visible = crate::queries::collections::visible_sql(
         "c",
         &format!("json_extract(?{j}, '$.viewer.id')"),
         &format!("json_extract(?{j}, '$.viewer.admin')"),
     );
-    format!(
-        r#"
-        AND (json_array_length(?{j}, '$.tag_ids') = 0 OR (
+    let mut sql = String::new();
+    let mut clause = |active: bool, text: String| {
+        if active {
+            sql.push_str("\n        AND ");
+            sql.push_str(&text);
+        }
+    };
+    clause(
+        !filter.tag_ids.is_empty(),
+        format!(
+            "((
             SELECT COUNT(DISTINCT pt.tag_id) FROM project_tags pt
             WHERE pt.project_id = p.id AND pt.tag_id IN (SELECT value FROM json_each(?{j}, '$.tag_ids'))
-        ) = json_array_length(?{j}, '$.tag_ids'))
-        AND (json_array_length(?{j}, '$.formats') = 0 OR EXISTS (
+        ) = json_array_length(?{j}, '$.tag_ids'))"
+        ),
+    );
+    clause(
+        !filter.formats.is_empty(),
+        format!(
+            "EXISTS (
             SELECT 1 FROM assets a, json_each(?{j}, '$.formats') fmt
             WHERE a.project_id = p.id AND a.kind = 'model' AND a.file_path LIKE '%.' || fmt.value
-        ))
-        AND (json_extract(?{j}, '$.no_image') = 0 OR NOT EXISTS (SELECT 1 FROM assets a WHERE a.project_id = p.id AND a.kind = 'image'))
-        AND (json_extract(?{j}, '$.has_image') IS NULL
-             OR json_extract(?{j}, '$.has_image') = EXISTS (SELECT 1 FROM assets a WHERE a.project_id = p.id AND a.kind = 'image'))
-        AND NOT EXISTS (
+        )"
+        ),
+    );
+    clause(
+        filter.no_image,
+        "NOT EXISTS (SELECT 1 FROM assets a WHERE a.project_id = p.id AND a.kind = 'image')"
+            .to_string(),
+    );
+    clause(
+        filter.has_image.is_some(),
+        format!(
+            "json_extract(?{j}, '$.has_image') = EXISTS (SELECT 1 FROM assets a WHERE a.project_id = p.id AND a.kind = 'image')"
+        ),
+    );
+    clause(
+        !filter.tag_names.is_empty(),
+        format!(
+            "NOT EXISTS (
             SELECT 1 FROM json_each(?{j}, '$.tag_names') n WHERE NOT EXISTS (
-                SELECT 1 FROM project_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.project_id = p.id AND lower(t.name) = n.value))
-        AND NOT EXISTS (
+                SELECT 1 FROM project_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.project_id = p.id AND lower(t.name) = n.value))"
+        ),
+    );
+    clause(
+        !filter.not_tag_names.is_empty(),
+        format!(
+            "NOT EXISTS (
             SELECT 1 FROM project_tags pt JOIN tags t ON t.id = pt.tag_id, json_each(?{j}, '$.not_tag_names') n
-            WHERE pt.project_id = p.id AND lower(t.name) = n.value)
-        AND NOT EXISTS (
+            WHERE pt.project_id = p.id AND lower(t.name) = n.value)"
+        ),
+    );
+    clause(
+        !filter.collections.is_empty(),
+        format!(
+            "NOT EXISTS (
             SELECT 1 FROM json_each(?{j}, '$.collections') n WHERE NOT EXISTS (
                 SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id
-                WHERE cp.project_id = p.id AND {visible} AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites')))))
-        AND NOT EXISTS (
+                WHERE cp.project_id = p.id AND {visible} AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites')))))"
+        ),
+    );
+    clause(
+        !filter.not_collections.is_empty(),
+        format!(
+            "NOT EXISTS (
             SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id, json_each(?{j}, '$.not_collections') n
-            WHERE cp.project_id = p.id AND {visible} AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites'))))
-        AND (json_extract(?{j}, '$.favourite') IS NULL OR json_extract(?{j}, '$.favourite') = EXISTS (
+            WHERE cp.project_id = p.id AND {visible} AND (lower(c.name) = n.value OR (c.system_key = 'favourites' AND n.value IN ('favourites', 'favorites'))))"
+        ),
+    );
+    clause(
+        filter.favourite.is_some(),
+        format!(
+            "json_extract(?{j}, '$.favourite') = EXISTS (
             SELECT 1 FROM collection_projects cp JOIN collections c ON c.id = cp.collection_id
-            WHERE cp.project_id = p.id AND c.system_key = 'favourites' AND c.owner_id = json_extract(?{j}, '$.viewer.id')))
-        AND (json_array_length(?{j}, '$.sources') = 0 OR EXISTS (
-            SELECT 1 FROM json_each(?{j}, '$.sources') s WHERE instr(lower(COALESCE(p.source_url, '')), s.value) > 0))
-        AND NOT EXISTS (
-            SELECT 1 FROM json_each(?{j}, '$.authors') n WHERE instr(lower(COALESCE(p.source_author, '')), n.value) = 0)
-        AND NOT EXISTS (
+            WHERE cp.project_id = p.id AND c.system_key = 'favourites' AND c.owner_id = json_extract(?{j}, '$.viewer.id'))"
+        ),
+    );
+    clause(
+        !filter.sources.is_empty(),
+        format!(
+            "EXISTS (
+            SELECT 1 FROM json_each(?{j}, '$.sources') s WHERE instr(lower(COALESCE(p.source_url, '')), s.value) > 0)"
+        ),
+    );
+    clause(
+        !filter.authors.is_empty(),
+        format!(
+            "NOT EXISTS (
+            SELECT 1 FROM json_each(?{j}, '$.authors') n WHERE instr(lower(COALESCE(p.source_author, '')), n.value) = 0)"
+        ),
+    );
+    clause(
+        !filter.files.is_empty(),
+        format!(
+            "NOT EXISTS (
             SELECT 1 FROM json_each(?{j}, '$.files') n WHERE NOT EXISTS (
-                SELECT 1 FROM assets a WHERE a.project_id = p.id AND instr(lower(a.file_path), n.value) > 0))
-        "#
-    )
+                SELECT 1 FROM assets a WHERE a.project_id = p.id AND instr(lower(a.file_path), n.value) > 0))"
+        ),
+    );
+    sql
 }
 
 /// Lists projects in `sort` order. `after` is the previous page's last `(sort value, id)`.
@@ -162,13 +236,22 @@ pub async fn list_projects(
     } else {
         (">", "ASC")
     };
+    // A sort value that costs a query per project is worked out only for the projects that pass the
+    // filter, which SQLite does not do by itself (it took 80 ms instead of 32 ms for a size sort
+    // filtered by a tag, in the `db/query/list-sort-size-tagged` benchmark).
+    let filter = filter_sql(4, filter);
+    let candidates = if sort.counts_files() && !filter.is_empty() {
+        format!("p.id IN (SELECT p.id FROM projects p WHERE 1 = 1 {filter})")
+    } else {
+        format!("1 = 1 {filter}")
+    };
     let sql = format!(
         r#"
         WITH s AS (
             SELECT p.id, p.folder_path, p.name, p.description, p.main_image_id, p.created_at, p.updated_at, p.last_scanned_at,
                    {expr} AS sort_value
             FROM projects p
-            WHERE 1 = 1 {filter}
+            WHERE {candidates}
         )
         SELECT * FROM s
         WHERE (?1 IS NULL OR (sort_value, id) {cmp} (?1, ?2))
@@ -176,7 +259,6 @@ pub async fn list_projects(
         LIMIT ?3
         "#,
         expr = sort.sql_expr(),
-        filter = filter_sql(4),
     );
 
     let numeric = sort.is_numeric();
@@ -254,6 +336,55 @@ mod tests {
 
     fn names(rows: Vec<ProjectRow>) -> Vec<String> {
         rows.into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn only_the_filters_that_are_set_reach_the_sql() {
+        assert!(filter_sql(4, &ProjectFilter::default()).trim().is_empty());
+        let tagged = ProjectFilter {
+            tag_names: vec!["pla".into()],
+            ..Default::default()
+        };
+        let sql = filter_sql(4, &tagged);
+        assert!(sql.contains("$.tag_names"));
+        assert!(!sql.contains("$.formats") && !sql.contains("$.files"));
+    }
+
+    #[tokio::test]
+    async fn every_filter_at_once_is_valid_sql() {
+        let dir = std::env::temp_dir().join(format!("lima-db-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::connect(&format!("sqlite:{}?mode=rwc", dir.join("t.db").display()))
+            .await
+            .unwrap();
+        db.migrate().await.unwrap();
+        project(
+            db.pool(),
+            "dragon",
+            "2026-01-05T00:00:00Z",
+            &[("d.stl", "model")],
+            &["PLA"],
+        )
+        .await;
+        let s = |v: &str| vec![v.to_string()];
+        let filter = ProjectFilter {
+            tag_ids: s("none"),
+            formats: s("STL"),
+            no_image: true,
+            tag_names: s("pla"),
+            not_tag_names: s("gift"),
+            collections: s("desk"),
+            not_collections: s("garage"),
+            favourite: Some(false),
+            has_image: Some(false),
+            sources: s("printables"),
+            authors: s("prusa"),
+            files: s("d.stl"),
+            ..Default::default()
+        };
+        let rows = list_projects(db.pool(), 10, None, ProjectSort::Size, true, &filter).await;
+        assert!(rows.unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
