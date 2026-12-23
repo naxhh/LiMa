@@ -4113,7 +4113,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Whether this browser holds a working Bambu token */
+            /** @description Whether your MakerWorld imports have a working Bambu token: this browser's, else the one kept for you */
             200: {
                 headers: {
                     [name: string]: unknown;
