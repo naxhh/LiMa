@@ -135,7 +135,7 @@ LIMA_URL=http://127.0.0.1:6767 LIMA_ADMIN_PASSWORD=flows-first-password pnpm tes
 **System smoke** (`scripts/system/run.sh <image> [smoke|seed|verify]`, bash and curl). `smoke` starts
 the image on empty volumes and checks: `/api/health` and the served UI; signing in as the admin with
 `LIMA_ADMIN_PASSWORD` and the forced password change; creating a project and uploading two files with
-tus; a collection; a container restart on the same volumes (the data and the new password survive,
+tus; a collection; a container restart on the same volumes (the server shuts down on SIGTERM with exit code 0 within seconds, not killed; the data and the new password survive,
 the files are served byte for byte, the project has a thumbnail); a folder dropped into the library
 being picked up by the watcher, and its model getting a rendered thumbnail. `seed` and `verify` are
 the first and the middle part of that, with fixed names (documented at the top of the script) so the
