@@ -431,7 +431,7 @@ pub async fn bambu_set_token(
 #[utoipa::path(
     post,
     path = "/api/integrations/bambu/logout",
-    responses((status = 204, description = "Cookie removed, and the token the server keeps for this user")),
+    responses((status = 204, description = "Cookie removed")),
 )]
 pub async fn bambu_logout(
     State(state): State<AppState>,
