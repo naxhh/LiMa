@@ -14,9 +14,16 @@ export function thumbUrl(projectId: string, assetId: string) {
   return `/media/thumbs/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}.jpg?v=${THUMB_FORMAT}`;
 }
 
+/** Bumped with the server's preview mesh format (see `crates/indexer/src/preview_mesh.rs`).
+ *  The server lets browsers keep a mesh for a year, so a new query string is what makes them
+ *  fetch meshes built with the newer format (v2: colours). */
+export const PREVIEW_FORMAT = 2;
+
 /** Decimated mesh built by the server for the 3D viewer (see `crates/indexer/src/preview_mesh.rs`). */
-export function previewMeshUrl(projectId: string, assetId: string) {
-  return `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/preview`;
+export function previewMeshUrl(projectId: string, assetId: string, opts: { colourOnly?: boolean } = {}) {
+  const url = `/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/preview?v=${PREVIEW_FORMAT}`;
+  // `colour=true`: the server answers 204 when the model has no colours.
+  return opts.colourOnly ? `${url}&colour=true` : url;
 }
 
 export function libraryUrl(projectFolderPath: string, filePath: string) {
