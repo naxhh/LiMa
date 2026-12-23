@@ -19,7 +19,7 @@ static LIBRARY: Fixture = Fixture {
 };
 
 static MESHES: Fixture = Fixture {
-    name: "library-16-dense-3mf",
+    name: "library-8-dense-3mf",
     build: fx::library_mesh_heavy,
 };
 
@@ -28,7 +28,7 @@ pub fn cases() -> Vec<Case> {
         case("indexer/scan/library-1000x5", &LIBRARY, scan_new),
         case("indexer/scan/rescan-unchanged-1000x5", &LIBRARY, rescan),
         // Many big models at once: the scan renders a preview of each, several at a time.
-        case("indexer/scan/library-16-dense-3mf", &MESHES, scan_meshes),
+        case("indexer/scan/library-8x2m-tri-3mf", &MESHES, scan_meshes),
     ]
 }
 

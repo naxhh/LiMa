@@ -366,17 +366,17 @@ pub fn library_1000_projects(path: &Path) {
     }
 }
 
-/// Projects in [`library_mesh_heavy`]: more than the scan has thumbnail workers on most machines.
-pub const MESH_LIBRARY_PROJECTS: usize = 16;
+/// Projects in [`library_mesh_heavy`].
+pub const MESH_LIBRARY_PROJECTS: usize = 8;
 
-/// A library of 16 projects that each hold one dense 3MF (1M triangles, the way a slicer writes
-/// it), so the scan renders many big meshes at the same time. The projects share one file by
-/// hard link, so the folder costs 16 MB, not 256.
+/// A library of 8 projects that each hold one dense 3MF (2M triangles, the way a slicer writes
+/// it, 33 MB), so the scan renders many big meshes at the same time. The projects share one file
+/// by hard link, so the folder costs 33 MB, not 264.
 pub fn library_mesh_heavy(path: &Path) {
     fs::create_dir_all(path).unwrap();
     // Hidden, so the scan does not take it for a project.
     let source = path.join(".source.3mf");
-    threemf(&source, 1_000_000);
+    threemf(&source, 2_000_000);
     for i in 0..MESH_LIBRARY_PROJECTS {
         let dir = path.join(format!("dense model {i:02}"));
         fs::create_dir_all(&dir).unwrap();

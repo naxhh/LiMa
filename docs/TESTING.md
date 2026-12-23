@@ -333,8 +333,8 @@ matched anywhere in the id. Today the cases cover:
   projects with 5 small files each, into an empty database, and a rescan of it with nothing changed.
   The models are STEP files, which have no preview to render, so the scan is not dominated by what
   the `indexer/preview` cases already measure. Each run copies an empty migrated database and opens
-  it, which is part of what is measured. `indexer/scan/library-16-dense-3mf` scans 16 projects that
-  each hold a dense 3MF (1M triangles), so the previews of many big models are rendered at once: it
+  it, which is part of what is measured. `indexer/scan/library-8x2m-tri-3mf` scans 8 projects that
+  each hold a dense 3MF (2M triangles), so the previews of many big models are rendered at once: it
   is the one that shows how much memory a scan needs;
 - the library queries, in `common/db.rs` (`db/query/...`), over a database of 10,000 projects with
   tags and collections: `list_projects` (a plain page, filtered by a tag and a collection, and one
