@@ -24,8 +24,6 @@ pub struct AppState {
     pub backup_keep: usize,
     /// Days deleted projects stay in the trash; 0 = no trash, deletes are final.
     pub trash_days: u64,
-    /// Thingiverse app token (`LIMA_THINGIVERSE_TOKEN`); Thingiverse imports need it.
-    pub thingiverse_token: Option<String>,
     /// Largest resumable upload accepted, in bytes (`LIMA_UPLOAD_MAX_BYTES`).
     pub upload_max_bytes: u64,
     /// Serializes the `meta.json` read-modify-write when uploads finish in parallel.
@@ -41,7 +39,6 @@ pub struct Settings {
     pub collection_sync_hours: u64,
     pub auto_backup: Option<crate::backups::AutoBackup>,
     pub backup_keep: usize,
-    pub thingiverse_token: Option<String>,
     /// Watch the library for changes (`LIMA_WATCHER`, on by default).
     pub watcher: bool,
     /// Cap for one resumable upload (`LIMA_UPLOAD_MAX_BYTES`).
@@ -50,6 +47,12 @@ pub struct Settings {
 
 impl Settings {
     pub fn from_env() -> Self {
+        // Thingiverse tokens used to be one for the whole server. Now each user adds their own.
+        if std::env::var("LIMA_THINGIVERSE_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
+            tracing::warn!(
+                "LIMA_THINGIVERSE_TOKEN is no longer used: each user adds their own Thingiverse token on their Profile page"
+            );
+        }
         let auto_backup = crate::backups::AutoBackup::from_env();
         Self {
             trash_days: crate::trash::days_from_env(),
@@ -58,10 +61,6 @@ impl Settings {
                 .map(|a| a.keep)
                 .unwrap_or(crate::backups::DEFAULT_KEEP),
             auto_backup,
-            thingiverse_token: std::env::var("LIMA_THINGIVERSE_TOKEN")
-                .ok()
-                .map(|t| t.trim().to_string())
-                .filter(|t| !t.is_empty()),
             watcher: !matches!(
                 std::env::var("LIMA_WATCHER")
                     .unwrap_or_default()
@@ -94,7 +93,6 @@ impl AppState {
             auto_backup: settings.auto_backup,
             backup_keep: settings.backup_keep,
             trash_days: settings.trash_days,
-            thingiverse_token: settings.thingiverse_token.clone(),
             upload_max_bytes: settings.upload_max_bytes,
             bundle_meta_lock: Default::default(),
             upload_patches: Default::default(),

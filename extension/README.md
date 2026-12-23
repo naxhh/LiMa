@@ -100,8 +100,9 @@ pnpm test           # unit and component tests (vitest, jsdom, Testing Library)
   ```
 
   The sites sit behind bot protection, so Lima has to be the one that fetches them. Thingiverse
-  needs `LIMA_THINGIVERSE_TOKEN` on that Lima; without it the recorded preview is the refusal, which
-  the popup test accepts as well (re-recording with a token turns it into a normal preview).
+  needs a Thingiverse token on the Profile page of the user whose API token you record with; without
+  it the recorded preview is the refusal, which the popup test accepts as well (re-recording with a
+  token turns it into a normal preview).
 - **Chromium integration** (`pnpm test:e2e`, `e2e/`): Playwright loads the built extension in Chromium,
   serves the three sites from the fixtures and talks to the mock Lima over a local port. Run
   `pnpm exec playwright install chromium` once. See [docs/TESTING.md](../docs/TESTING.md#extension-integration).

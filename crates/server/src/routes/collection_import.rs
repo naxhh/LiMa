@@ -19,6 +19,7 @@ use crate::collection_sync::{self, BAMBU_TOKEN, CollectionJob, source_name};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::routes::bambu;
 use crate::routes::imports::{fetch_error, now_rfc3339, printables_token_from_headers};
+use crate::routes::integrations::{self, TokenSet};
 use crate::state::AppState;
 
 #[derive(Deserialize, ToSchema)]
@@ -126,22 +127,32 @@ fn parse(url: &str) -> Result<CollectionRef, ApiErrorResponse> {
 
 async fn fetch(
     state: &AppState,
+    user_id: &str,
     c: &CollectionRef,
 ) -> Result<lima_importers::collections::RemoteCollection, ApiErrorResponse> {
+    // Thingiverse needs the user's own app token.
+    let thingiverse = integrations::stored(state, user_id, integrations::THINGIVERSE_TOKEN).await;
     let tokens = Tokens {
-        thingiverse: state.thingiverse_token.as_deref(),
+        thingiverse: thingiverse.as_deref(),
         ..Default::default()
     };
-    lima_importers::collections::fetch_collection(&state.http, c, tokens)
-        .await
-        .map_err(|e| match e {
-            ImportError::NotFound => ApiErrorResponse::new(
-                StatusCode::NOT_FOUND,
-                "collection_not_found",
-                "No collection found at that link.",
-            ),
-            e => fetch_error(e),
-        })
+    match lima_importers::collections::fetch_collection(&state.http, c, tokens).await {
+        Ok(remote) => Ok(remote),
+        Err(e) => {
+            if let (ImportError::TokenRejected, Some(t)) = (&e, &thingiverse) {
+                integrations::forget_rejected(state, user_id, integrations::THINGIVERSE_TOKEN, t)
+                    .await;
+            }
+            Err(match e {
+                ImportError::NotFound => ApiErrorResponse::new(
+                    StatusCode::NOT_FOUND,
+                    "collection_not_found",
+                    "No collection found at that link.",
+                ),
+                e => fetch_error(e),
+            })
+        }
+    }
 }
 
 /// The Bambu token of this request (or the one kept for the user), checked with Bambu. `Err`
@@ -188,7 +199,7 @@ pub async fn collection_preview(
     Json(body): Json<CollectionPreviewRequest>,
 ) -> Result<Json<CollectionPreviewResponse>, ApiErrorResponse> {
     let c = parse(&body.url)?;
-    let remote = fetch(&state, &c).await?;
+    let remote = fetch(&state, &user.id, &c).await?;
     let pool = state.db.pool();
     let mut models = Vec::with_capacity(remote.models.len());
     for m in remote.models {
@@ -217,7 +228,11 @@ pub async fn collection_preview(
         collection_id: linked.map(|l| l.collection_id),
         login_required: remote.source.downloads_need_login() || remote.source == Source::Printables,
         logged_in: match remote.source {
-            Source::Printables => printables_token_from_headers(&headers).is_some(),
+            Source::Printables => {
+                integrations::request_printables_token(&state, &user.id, &headers)
+                    .await
+                    .is_some()
+            }
             _ => bambu::request_token(&state, &user.id, &headers)
                 .await
                 .is_some(),
@@ -290,7 +305,7 @@ async fn start_inner(
     body: StartCollectionImportRequest,
 ) -> Result<StartCollectionImportResponse, Response> {
     let c = parse(&body.url).map_err(IntoResponse::into_response)?;
-    let remote = fetch(&state, &c)
+    let remote = fetch(&state, &user.id, &c)
         .await
         .map_err(IntoResponse::into_response)?;
     let pool = state.db.pool();
@@ -321,15 +336,23 @@ async fn start_inner(
     } else {
         None
     };
-    let printables_token =
-        printables_token_from_headers(&headers).filter(|_| remote.source == Source::Printables);
+    let printables_token = if remote.source == Source::Printables {
+        integrations::request_printables_token(&state, &user.id, &headers).await
+    } else {
+        None
+    };
     let now = now_rfc3339();
-    if body.keep_in_sync
-        && let Some(t) = &token
-    {
-        db::set_token(pool, &user.id, BAMBU_TOKEN, t, &now)
-            .await
-            .map_err(|e| db_error(e).into_response())?;
+    if body.keep_in_sync {
+        for (name, t) in [
+            (BAMBU_TOKEN, &token),
+            (integrations::PRINTABLES_TOKEN, &printables_token),
+        ] {
+            if let Some(t) = t {
+                db::set_token(pool, &user.id, name, t, &now)
+                    .await
+                    .map_err(|e| db_error(e).into_response())?;
+            }
+        }
     }
 
     let base = body
@@ -366,8 +389,11 @@ async fn start_inner(
         &state,
         row,
         Some(selected),
-        token,
-        printables_token,
+        TokenSet {
+            bambu: token,
+            printables: printables_token,
+            ..Default::default()
+        },
         "import",
         Some(&user.id),
     )
@@ -542,6 +568,23 @@ pub async fn update_collection_source(
         .await
         .map_err(|e| db_error(e).into_response())?;
     }
+    // Printables needs none to turn sync on, but the owner's, when they have one in hand, is kept
+    // so scheduled syncs can download.
+    if body.keep_in_sync
+        && s.source == "printables"
+        && let Some(t) = printables_token_from_headers(&headers)
+        && is_owner(&state, &user, &s).await?
+    {
+        db::set_token(
+            state.db.pool(),
+            &user.id,
+            integrations::PRINTABLES_TOKEN,
+            &t,
+            &now_rfc3339(),
+        )
+        .await
+        .map_err(|e| db_error(e).into_response())?;
+    }
     db::set_keep_in_sync(state.db.pool(), &s.id, body.keep_in_sync)
         .await
         .map_err(|e| db_error(e).into_response())?;
@@ -584,40 +627,41 @@ pub async fn sync_collection_now(
             "Another user is already syncing this collection",
         ));
     }
-    // The owner's login: this browser's first when the owner is syncing (refreshing the stored
-    // one with it), else the stored one. Nobody else's login is used for someone's collection.
-    let token = if s.source == "makerworld" {
+    // The owner's logins: this browser's first when the owner is syncing (refreshing the stored
+    // ones with it), else the stored ones. Nobody else's login is used for someone's collection.
+    let mut tokens = TokenSet::default();
+    if s.source == "makerworld" || s.source == "printables" {
         let (owner, _) = db::collection_owner(state.db.pool(), &s.collection_id)
             .await
             .map_err(db_error)?
             .ok_or_else(|| {
                 ApiErrorResponse::new(StatusCode::NOT_FOUND, "no_source", "Collection not found")
             })?;
-        match bambu::token_from_headers(&headers).filter(|_| owner == user.id) {
+        let (name, from_browser) = if s.source == "makerworld" {
+            (BAMBU_TOKEN, bambu::token_from_headers(&headers))
+        } else {
+            (
+                integrations::PRINTABLES_TOKEN,
+                printables_token_from_headers(&headers),
+            )
+        };
+        let token = match from_browser.filter(|_| owner == user.id) {
             Some(t) => {
                 if s.keep_in_sync {
-                    db::set_token(state.db.pool(), &owner, BAMBU_TOKEN, &t, &now_rfc3339())
+                    db::set_token(state.db.pool(), &owner, name, &t, &now_rfc3339())
                         .await
                         .map_err(db_error)?;
                 }
                 Some(t)
             }
-            None => bambu::stored_token(&state, &owner).await,
+            None => integrations::stored(&state, &owner, name).await,
+        };
+        if s.source == "makerworld" {
+            tokens.bambu = token;
+        } else {
+            tokens.printables = token;
         }
-    } else {
-        None
-    };
-    let printables_token =
-        printables_token_from_headers(&headers).filter(|_| s.source == "printables");
-    let job_id = collection_sync::start(
-        &state,
-        s,
-        None,
-        token,
-        printables_token,
-        "manual",
-        Some(&user.id),
-    )
-    .await;
+    }
+    let job_id = collection_sync::start(&state, s, None, tokens, "manual", Some(&user.id)).await;
     Ok((StatusCode::ACCEPTED, Json(StartSyncResponse { job_id })))
 }

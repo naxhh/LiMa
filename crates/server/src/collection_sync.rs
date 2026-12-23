@@ -16,13 +16,14 @@ use std::time::Duration;
 
 use lima_db::queries::collection_sources::{self as db, ItemRow, SourceRow};
 use lima_importers::collections::{CollectionRef, RemoteCollection};
-use lima_importers::{ModelRef, Source, Tokens};
+use lima_importers::{ImportError, ModelRef, Source, Tokens};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
 use crate::routes::imports::{ModelImportError, import_model_now, now_rfc3339};
+use crate::routes::integrations::{self, TokenSet};
 use crate::state::AppState;
 
 pub const DEFAULT_HOURS: u64 = 12;
@@ -126,8 +127,7 @@ pub async fn start(
     state: &AppState,
     source: SourceRow,
     selected: Option<HashSet<String>>,
-    bambu_token: Option<String>,
-    printables_token: Option<String>,
+    tokens: TokenSet,
     reason: &str,
     owner: Option<&str>,
 ) -> String {
@@ -144,7 +144,16 @@ pub async fn start(
             .flatten()
             .map(|(name, owner)| (name, Some(owner)))
             .unwrap_or_default();
-    let owner_id = owner.map(str::to_string).or(collection_owner);
+    let owner_id = owner.map(str::to_string).or(collection_owner.clone());
+    // The collection's owner's tokens: Thingiverse has no per-request token, and a token a site
+    // refuses is dropped from the owner's account.
+    let mut tokens = tokens;
+    tokens.owner = collection_owner.clone();
+    if source.source == "thingiverse"
+        && let Some(o) = &collection_owner
+    {
+        tokens.thingiverse = integrations::stored(state, o, integrations::THINGIVERSE_TOKEN).await;
+    }
     if let Err(e) = db::create_run(
         state.db.pool(),
         &id,
@@ -195,8 +204,7 @@ pub async fn start(
             &source,
             &job_id,
             selected,
-            bambu_token,
-            printables_token,
+            tokens,
             owner_id.as_deref(),
         )
         .await;
@@ -280,21 +288,47 @@ impl RunError {
     }
 }
 
-async fn fetch(state: &AppState, source: Source, id: &str) -> Result<RemoteCollection, RunError> {
-    let tokens = Tokens {
-        thingiverse: state.thingiverse_token.as_deref(),
-        ..Default::default()
-    };
+async fn fetch(
+    state: &AppState,
+    source: Source,
+    id: &str,
+    tokens: &TokenSet,
+) -> Result<RemoteCollection, RunError> {
     lima_importers::collections::fetch_collection(
         &state.http,
         &CollectionRef {
             source,
             id: id.to_string(),
         },
-        tokens,
+        Tokens {
+            thingiverse: tokens.thingiverse.as_deref(),
+            ..Default::default()
+        },
     )
     .await
-    .map_err(|e| RunError::new("fetch_failed", format!("Couldn't read the collection: {e}")))
+    .map_err(|e| {
+        RunError::new(
+            "fetch_failed",
+            match e {
+                ImportError::TokenMissing => {
+                    "Thingiverse needs your Thingiverse token: add it on your Profile page."
+                        .to_string()
+                }
+                ImportError::TokenRejected => {
+                    "Thingiverse rejected your token: add a new one on your Profile page."
+                        .to_string()
+                }
+                e => format!("Couldn't read the collection: {e}"),
+            },
+        )
+    })
+}
+
+/// Drops the owner's Thingiverse token once Thingiverse has refused it.
+async fn forget_thingiverse(state: &AppState, tokens: &TokenSet) {
+    if let (Some(owner), Some(token)) = (&tokens.owner, &tokens.thingiverse) {
+        integrations::forget_rejected(state, owner, integrations::THINGIVERSE_TOKEN, token).await;
+    }
 }
 
 async fn project_exists(state: &AppState, id: &str) -> bool {
@@ -325,14 +359,13 @@ async fn run(
     s: &SourceRow,
     job_id: &str,
     selected: Option<HashSet<String>>,
-    bambu_token: Option<String>,
-    printables_token: Option<String>,
+    tokens: TokenSet,
     user_id: Option<&str>,
 ) -> Result<(), RunError> {
     let pool = state.db.pool();
     let source = parse_source(&s.source)
         .ok_or_else(|| RunError::new("unsupported", format!("Unknown source {}", s.source)))?;
-    let remote = fetch(state, source, &s.source_id).await?;
+    let remote = fetch(state, source, &s.source_id, &tokens).await?;
     let db_err = |e: sqlx::Error| RunError::new("db_failure", e.to_string());
     let known: HashMap<String, ItemRow> = db::items(pool, &s.id)
         .await
@@ -412,27 +445,36 @@ async fn run(
                     id: m.id.clone(),
                 },
                 Tokens {
-                    thingiverse: state.thingiverse_token.as_deref(),
+                    thingiverse: tokens.thingiverse.as_deref(),
                     ..Default::default()
                 },
             )
-            .await
-            .map_err(|e| ModelImportError::Other(e.to_string()))?;
+            .await;
+            let model = match model {
+                Ok(m) => m,
+                Err(e) => {
+                    if matches!(e, ImportError::TokenRejected) {
+                        forget_thingiverse(state, &tokens).await;
+                    }
+                    return Err(ModelImportError::Other(e.to_string()));
+                }
+            };
             let files = lima_importers::collections::default_files(&model);
             let token = if source.downloads_need_login() && !files.is_empty() {
-                Some(bambu_token.clone().ok_or(ModelImportError::LoginRequired)?)
+                Some(
+                    tokens
+                        .bambu
+                        .clone()
+                        .ok_or(ModelImportError::LoginRequired)?,
+                )
             } else {
                 None
             };
-            import_model_now(
-                state,
-                model,
-                files,
-                token,
-                printables_token.clone(),
-                user_id,
-            )
-            .await
+            let tokens = TokenSet {
+                bambu: token,
+                ..tokens.clone()
+            };
+            import_model_now(state, model, files, tokens, user_id).await
         }
         .await;
 
@@ -448,13 +490,8 @@ async fn run(
                 });
             }
             Err(ModelImportError::LoginRequired) => {
-                // Bambu refused the login the run had: drop the owner's copy so nothing keeps
-                // trying it and the collection asks for a new login.
-                if let Some(t) = &bambu_token
-                    && let Ok(Some((owner, _))) = db::collection_owner(pool, &s.collection_id).await
-                {
-                    crate::routes::bambu::forget_rejected(state, &owner, t).await;
-                }
+                // A login a site refused was already dropped from the owner's account (see
+                // `ImportTask::forget`), so the collection asks for a new one.
                 return Err(RunError::new(
                     "bambu_login_required",
                     "MakerWorld needs a Bambu login to download files. Log in and sync again.",
@@ -554,10 +591,10 @@ pub fn next_sync_at(last_synced_at: Option<&str>, hours: u64) -> OffsetDateTime 
         .unwrap_or_else(OffsetDateTime::now_utc)
 }
 
-/// The Bambu token a scheduled run of `s` goes by: its owner's. `None` skips the run, because
-/// the owner is disabled (it stays due and resumes if they come back); `Some(None)` runs
-/// without one, so what needs a login fails with a message saying so.
-pub(crate) async fn scheduled_token(state: &AppState, s: &SourceRow) -> Option<Option<String>> {
+/// The tokens a scheduled run of `s` goes by: its owner's. `None` skips the run, because the
+/// owner is disabled (it stays due and resumes if they come back). An owner with no token
+/// still runs, so what needs a login fails with a message saying so.
+pub(crate) async fn scheduled_tokens(state: &AppState, s: &SourceRow) -> Option<TokenSet> {
     let (owner, disabled) = match db::collection_owner(state.db.pool(), &s.collection_id).await {
         Ok(Some(owner)) => owner,
         Ok(None) => return None,
@@ -573,11 +610,16 @@ pub(crate) async fn scheduled_token(state: &AppState, s: &SourceRow) -> Option<O
         );
         return None;
     }
-    if s.source == "makerworld" {
-        Some(crate::routes::bambu::stored_token(state, &owner).await)
-    } else {
-        Some(None)
+    let mut tokens = TokenSet::default();
+    match s.source.as_str() {
+        "makerworld" => tokens.bambu = crate::routes::bambu::stored_token(state, &owner).await,
+        "printables" => {
+            tokens.printables =
+                integrations::stored(state, &owner, integrations::PRINTABLES_TOKEN).await
+        }
+        _ => {}
     }
+    Some(tokens)
 }
 
 /// Every few minutes, syncs the collections that are due (`hours` after their last check).
@@ -601,11 +643,11 @@ pub fn spawn_scheduler(state: AppState, hours: u64) {
                 .collect();
             due.sort_by_key(|s| next_sync_at(s.last_synced_at.as_deref(), hours));
             for s in due {
-                let Some(token) = scheduled_token(&state, &s).await else {
+                let Some(tokens) = scheduled_tokens(&state, &s).await else {
                     continue;
                 };
                 let collection = s.collection_id.clone();
-                let job_id = start(&state, s, None, token, None, "scheduled", None).await;
+                let job_id = start(&state, s, None, tokens, "scheduled", None).await;
                 // One at a time, so the sites aren't hammered.
                 while job(&state, &job_id).is_some_and(|j| j.status == "running") {
                     tokio::time::sleep(Duration::from_secs(5)).await;

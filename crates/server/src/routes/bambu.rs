@@ -99,18 +99,12 @@ pub async fn request_token(state: &AppState, user_id: &str, headers: &HeaderMap)
 
 /// The Bambu token the server keeps for this user.
 pub async fn stored_token(state: &AppState, user_id: &str) -> Option<String> {
-    db::token(state.db.pool(), user_id, BAMBU_TOKEN)
-        .await
-        .ok()
-        .flatten()
+    crate::routes::integrations::stored(state, user_id, BAMBU_TOKEN).await
 }
 
-/// Drops the stored token once Bambu has rejected it, so nothing keeps trying it and the UI
-/// asks for a new login. A token the user saved since is left alone.
+/// Drops the stored token once Bambu has rejected it.
 pub async fn forget_rejected(state: &AppState, user_id: &str, token: &str) {
-    if let Err(e) = db::delete_token_if(state.db.pool(), user_id, BAMBU_TOKEN, token).await {
-        tracing::warn!("Could not drop the rejected Bambu token: {e}");
-    }
+    crate::routes::integrations::forget_rejected(state, user_id, BAMBU_TOKEN, token).await;
 }
 
 fn token_from_cookie(headers: &HeaderMap) -> Option<String> {
@@ -156,7 +150,7 @@ pub fn clear_cookie() -> HeaderValue {
 }
 
 /// Tokens go into a cookie as-is, so they must be plain cookie-safe ASCII.
-fn valid_token(token: &str) -> bool {
+pub(crate) fn valid_token(token: &str) -> bool {
     !token.is_empty()
         && token.len() <= 8192
         && token

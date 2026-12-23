@@ -453,6 +453,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/bambu/login": {
         parameters: {
             query?: never;
@@ -533,6 +549,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations/bambu/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["save_bambu_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/bambu/status": {
         parameters: {
             query?: never;
@@ -559,7 +591,39 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["bambu_set_token"];
-        delete?: never;
+        delete: operations["delete_bambu_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/printables/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_printables_token"];
+        post?: never;
+        delete: operations["delete_printables_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/thingiverse/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_thingiverse_token"];
+        post?: never;
+        delete: operations["delete_thingiverse_token"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1749,6 +1813,24 @@ export interface components {
             /** @description Files added to the project. */
             imported: number;
         };
+        IntegrationStatus: {
+            /** @description The server keeps a token for you. */
+            configured: boolean;
+            /** @description The token's expiry has passed: it won't work until you add a new one. */
+            expired: boolean;
+            /**
+             * Format: int64
+             * @description When the token expires (unix seconds), if it says.
+             */
+            expires_at?: number | null;
+            /** @description The token's last characters, to tell which one is saved. Never the token. */
+            hint?: string | null;
+        };
+        IntegrationsResponse: {
+            bambu: components["schemas"]["IntegrationStatus"];
+            printables: components["schemas"]["IntegrationStatus"];
+            thingiverse: components["schemas"]["IntegrationStatus"];
+        };
         LibraryStatsResponse: {
             /** Format: int64 */
             assets: number;
@@ -2079,6 +2161,10 @@ export interface components {
         };
         /** @enum {string} */
         Role: "admin" | "member" | "viewer";
+        SetTokenRequest: {
+            /** @description The Thingiverse app token, or the Printables `auth.access_token` cookie value. */
+            token: string;
+        };
         SharedFileCopy: {
             asset_id: string;
             /** @description Relative to the project folder. */
@@ -3774,6 +3860,26 @@ export interface operations {
             };
         };
     };
+    list_integrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Which tokens the server keeps for you */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationsResponse"];
+                };
+            };
+        };
+    };
     bambu_login: {
         parameters: {
             query?: never;
@@ -3960,6 +4066,44 @@ export interface operations {
             };
         };
     };
+    save_bambu_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This browser's Bambu login is now kept for your imports and syncs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationStatus"];
+                };
+            };
+            /** @description This browser has no Bambu login (code bambu_login_required) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Bambu rejected this browser's login (code bambu_login_required) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
     bambu_status: {
         parameters: {
             query?: never;
@@ -4019,6 +4163,126 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
+            };
+        };
+    };
+    delete_bambu_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, and this browser's Bambu cookie cleared */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_printables_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationStatus"];
+                };
+            };
+            /** @description Malformed or already expired token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    delete_printables_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_thingiverse_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationStatus"];
+                };
+            };
+            /** @description Malformed token, or Thingiverse rejected it (code thingiverse_token_rejected) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    delete_thingiverse_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

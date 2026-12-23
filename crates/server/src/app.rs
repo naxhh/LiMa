@@ -224,11 +224,30 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/integrations/bambu/token",
-            post(routes::bambu::bambu_set_token),
+            post(routes::bambu::bambu_set_token).delete(routes::integrations::delete_bambu_token),
+        )
+        .route(
+            "/integrations/bambu/save",
+            post(routes::integrations::save_bambu_login),
         )
         .route(
             "/integrations/bambu/logout",
             post(routes::bambu::bambu_logout),
+        )
+        // The tokens the server keeps for the caller. They are the caller's own, so members manage theirs.
+        .route(
+            "/integrations",
+            get(routes::integrations::list_integrations),
+        )
+        .route(
+            "/integrations/thingiverse/token",
+            put(routes::integrations::set_thingiverse_token)
+                .delete(routes::integrations::delete_thingiverse_token),
+        )
+        .route(
+            "/integrations/printables/token",
+            put(routes::integrations::set_printables_token)
+                .delete(routes::integrations::delete_printables_token),
         )
         .route("/trash", get(routes::trash::list_trash))
         .route(

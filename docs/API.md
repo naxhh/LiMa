@@ -83,7 +83,7 @@ request. A request that needs a higher role gets `403` with code `insufficient_r
 | Role needed | Routes |
 |-------------|--------|
 | any signed-in user | `GET /health`, `/auth/*`, `/tokens*` (from a session), `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`. `POST /projects/bulk` with `favourite` or `unfavourite` |
-| member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `/integrations/bambu/*` (they only set or clear the caller's own browser cookie), `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
+| member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `/integrations*` (the caller's own site logins: they set or clear the caller's browser cookie or their own stored tokens), `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
 | admin | `/users*` (including `GET /users/{id}/tokens`), `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/docs`, `/openapi.json` |
 
 A delete that can't be undone needs an admin even on a member route: `DELETE /projects/{id}`
@@ -241,7 +241,7 @@ Every response carries `Tus-Resumable: 1.0.0`. The largest upload is
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/imports/preview` | Read a model page (`{url}`): name, description, tags, images, files. Downloads nothing |
-| POST | `/imports` | Create the project now and download the chosen `file_ids` (+ images) in the background. `401 bambu_login_required` when a MakerWorld download has no working Bambu token. The Bambu token is read from the `X-Bambu-Token` header (the browser extension sends it), else from the login cookie, else the one the server keeps for you (see collection imports). The same applies to the other import routes and `/integrations/bambu/status`. Printables files need a signed-in user too (it refuses anonymous downloads): send the `auth.access_token` cookie value in `X-Printables-Token`; without it the job fails with `printables_login_required`. Collection imports take it the same way (first import and manual sync; scheduled syncs have none) |
+| POST | `/imports` | Create the project now and download the chosen `file_ids` (+ images) in the background. `401 bambu_login_required` when a MakerWorld download has no working Bambu token. The Bambu token is read from the `X-Bambu-Token` header (the browser extension sends it), else from the login cookie, else the one the server keeps for you (see collection imports). The same applies to the other import routes and `/integrations/bambu/status`. Printables files need a signed-in user too (it refuses anonymous downloads): send the `auth.access_token` cookie value in `X-Printables-Token`, else the one the server keeps for you; without either the job fails with `printables_login_required`. Thingiverse needs the Thingiverse app token you keep on the server (`412 thingiverse_token_missing` without one; there is no server-wide token). Collection imports take them the same way (first import and manual sync; scheduled syncs use the collection owner's stored ones) |
 | POST | `/imports/lookup` | `{urls}` (max 200) → one entry per link: `kind` (`model`, `collection`, `unsupported`), `source`, `source_id`, and the library's `project` or `collection` for it when it has one. Matches on the model id, so a renamed model or another language prefix still matches. Fetches nothing from the sites |
 | GET | `/imports/{job_id}` | Import progress (`downloading`, `importing`, `complete`, `failed`). A failed import removes its project. Jobs live in memory for an hour after they finish |
 | GET | `/integrations/bambu/status` | Whether this browser's Bambu token works |
@@ -251,6 +251,14 @@ Every response carries `Tus-Resumable: 1.0.0`. The largest upload is
 | POST | `/integrations/bambu/login/tfa` | Finish with an authenticator code (`{tfa_key, code}`) |
 | POST | `/integrations/bambu/token` | Use a token pasted from makerworld.com's `token` cookie |
 | POST | `/integrations/bambu/logout` | Drop the token cookie, and the token the server keeps for you |
+| DELETE | `/integrations/bambu/token` | Same as logout |
+| POST | `/integrations/bambu/save` | Keep this browser's Bambu login (cookie or `X-Bambu-Token`, checked with Bambu: `400` without one, `401` `bambu_login_required` when Bambu rejects it) on your account, for your imports and your collections' syncs → `IntegrationStatus` |
+| GET | `/integrations` | Which site tokens the server keeps for you: `{bambu, thingiverse, printables}`, each `{configured, expires_at, expired, hint}`. `hint` is the token's last 4 characters; the token itself is never returned |
+| PUT | `/integrations/thingiverse/token` | `{token}`: a Thingiverse app token, checked with Thingiverse (`400 thingiverse_token_rejected`) |
+| PUT | `/integrations/printables/token` | `{token}`: the `auth.access_token` cookie of a logged-in printables.com tab (`400 printables_token_expired` when its expiry has passed) |
+| DELETE | `/integrations/{thingiverse\|printables}/token` | Forget that token (`204`) |
+
+Tokens are per user (`integration_tokens` is keyed by user and site) and are used only for that user's imports and for syncs of the collections they own. A token a site refuses is deleted, so `configured` turns false until a new one is added.
 
 ### Sync / Maintenance
 

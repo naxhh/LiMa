@@ -5,8 +5,9 @@ use lima_db::queries::collection_sources::{self as db, SourceRow};
 use serde_json::{Value, json};
 
 use super::TestApp;
-use crate::collection_sync::{BAMBU_TOKEN, scheduled_token};
+use crate::collection_sync::{BAMBU_TOKEN, scheduled_tokens};
 use crate::routes::bambu;
+use crate::routes::integrations::{PRINTABLES_TOKEN, THINGIVERSE_TOKEN};
 
 const T: &str = "2026-01-01T00:00:00Z";
 
@@ -76,7 +77,17 @@ impl World {
     }
 
     async fn stored(&self, user_id: &str) -> Option<String> {
-        db::token(self.app.state.db.pool(), user_id, BAMBU_TOKEN)
+        self.stored_as(user_id, BAMBU_TOKEN).await
+    }
+
+    async fn store_as(&self, user_id: &str, name: &str, token: &str) {
+        db::set_token(self.app.state.db.pool(), user_id, name, token, T)
+            .await
+            .unwrap();
+    }
+
+    async fn stored_as(&self, user_id: &str, name: &str) -> Option<String> {
+        db::token(self.app.state.db.pool(), user_id, name)
             .await
             .unwrap()
     }
@@ -220,30 +231,42 @@ async fn an_admin_turning_sync_on_leaves_the_owners_login_alone() {
     assert_eq!(w.stored(&w.ana_id).await, None);
 }
 
+/// What a scheduled run of `s` would go by: its Bambu and Printables tokens, or `None` when skipped.
+async fn scheduled(w: &World, s: &SourceRow) -> Option<(Option<String>, Option<String>)> {
+    scheduled_tokens(&w.app.state, s)
+        .await
+        .map(|t| (t.bambu, t.printables))
+}
+
 #[tokio::test]
 async fn scheduled_syncs_use_the_owners_token() {
     let w = World::new().await;
     let mw = w.source("makerworld", true).await;
-    let state = &w.app.state;
 
     assert_eq!(
-        scheduled_token(state, &mw).await,
-        Some(None),
+        scheduled(&w, &mw).await,
+        Some((None, None)),
         "an owner with no login still runs"
     );
 
     w.store(&w.ben_id, "bens").await;
     w.store(&w.ada_id, "adas").await;
-    assert_eq!(scheduled_token(state, &mw).await, Some(None));
+    assert_eq!(scheduled(&w, &mw).await, Some((None, None)));
 
     w.store(&w.ana_id, "anas").await;
-    assert_eq!(scheduled_token(state, &mw).await, Some(Some("anas".into())));
+    assert_eq!(scheduled(&w, &mw).await, Some((Some("anas".into()), None)));
 
     let printables = w.source("printables", true).await;
     assert_eq!(
-        scheduled_token(state, &printables).await,
-        Some(None),
+        scheduled(&w, &printables).await,
+        Some((None, None)),
         "only MakerWorld takes the Bambu token"
+    );
+    w.store_as(&w.ana_id, PRINTABLES_TOKEN, "anas-printables")
+        .await;
+    assert_eq!(
+        scheduled(&w, &printables).await,
+        Some((None, Some("anas-printables".into())))
     );
 }
 
@@ -266,8 +289,173 @@ async fn scheduled_syncs_skip_a_disabled_owner_until_they_are_back() {
         }
     };
     set(true).await;
-    assert_eq!(scheduled_token(state, &mw).await, None);
+    assert_eq!(scheduled(&w, &mw).await, None);
 
     set(false).await;
-    assert_eq!(scheduled_token(state, &mw).await, Some(Some("anas".into())));
+    assert_eq!(scheduled(&w, &mw).await, Some((Some("anas".into()), None)));
+}
+
+fn expired_jwt() -> String {
+    use base64::Engine;
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"exp":1600000000}"#);
+    format!("eyJhbGciOiJIUzI1NiJ9.{payload}.sig")
+}
+
+#[tokio::test]
+async fn the_profile_lists_which_tokens_are_kept_and_never_their_values() {
+    let w = World::new().await;
+    let (status, none) = w.call(&w.ana, Method::GET, "/api/integrations", None).await;
+    assert_eq!(status, StatusCode::OK);
+    for provider in ["bambu", "thingiverse", "printables"] {
+        assert_eq!(none[provider]["configured"], json!(false), "{provider}");
+    }
+
+    w.store_as(&w.ana_id, PRINTABLES_TOKEN, "printables-secret-token")
+        .await;
+    w.store(&w.ben_id, "bens").await;
+    let (_, mine) = w.call(&w.ana, Method::GET, "/api/integrations", None).await;
+    assert_eq!(mine["printables"]["configured"], json!(true));
+    assert_eq!(mine["printables"]["hint"], json!("oken"));
+    assert_eq!(
+        mine["bambu"]["configured"],
+        json!(false),
+        "ben's isn't ana's"
+    );
+    assert!(
+        !mine.to_string().contains("printables-secret-token"),
+        "{mine}"
+    );
+}
+
+#[tokio::test]
+async fn a_printables_token_is_saved_for_the_caller_only() {
+    let w = World::new().await;
+    let uri = "/api/integrations/printables/token";
+
+    let (status, saved) = w
+        .call(
+            &w.ana,
+            Method::PUT,
+            uri,
+            Some(json!({ "token": "  Bearer printables-token-1234 " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["configured"], json!(true));
+    assert_eq!(
+        w.stored_as(&w.ana_id, PRINTABLES_TOKEN).await.as_deref(),
+        Some("printables-token-1234")
+    );
+    assert_eq!(w.stored_as(&w.ben_id, PRINTABLES_TOKEN).await, None);
+
+    for (token, code) in [
+        ("has a space", "invalid_token"),
+        ("", "invalid_token"),
+        (expired_jwt().as_str(), "printables_token_expired"),
+    ] {
+        let (status, body) = w
+            .call(&w.ana, Method::PUT, uri, Some(json!({ "token": token })))
+            .await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (StatusCode::BAD_REQUEST, Some(code)),
+            "{token:?}"
+        );
+    }
+    assert_eq!(
+        w.stored_as(&w.ana_id, PRINTABLES_TOKEN).await.as_deref(),
+        Some("printables-token-1234"),
+        "a refused token leaves the saved one alone"
+    );
+
+    let (status, _) = w.call(&w.ana, Method::DELETE, uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(w.stored_as(&w.ana_id, PRINTABLES_TOKEN).await, None);
+}
+
+#[tokio::test]
+async fn removing_a_token_removes_only_yours() {
+    let w = World::new().await;
+    for (provider, name) in [("thingiverse", THINGIVERSE_TOKEN), ("bambu", BAMBU_TOKEN)] {
+        w.store_as(&w.ana_id, name, "anas").await;
+        w.store_as(&w.ben_id, name, "bens").await;
+        let (status, _) = w
+            .call(
+                &w.ana,
+                Method::DELETE,
+                &format!("/api/integrations/{provider}/token"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{provider}");
+        assert_eq!(w.stored_as(&w.ana_id, name).await, None, "{provider}");
+        assert_eq!(
+            w.stored_as(&w.ben_id, name).await.as_deref(),
+            Some("bens"),
+            "{provider}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_thingiverse_token_must_look_like_one() {
+    let w = World::new().await;
+    let (status, body) = w
+        .call(
+            &w.ana,
+            Method::PUT,
+            "/api/integrations/thingiverse/token",
+            Some(json!({ "token": "no good" })),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_token"))
+    );
+    assert_eq!(w.stored_as(&w.ana_id, THINGIVERSE_TOKEN).await, None);
+}
+
+#[tokio::test]
+async fn saving_a_bambu_login_needs_one_in_this_browser() {
+    let w = World::new().await;
+    let (status, body) = w
+        .call(&w.ana, Method::POST, "/api/integrations/bambu/save", None)
+        .await;
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("bambu_login_required"))
+    );
+    assert_eq!(w.stored(&w.ana_id).await, None);
+}
+
+#[tokio::test]
+async fn thingiverse_needs_your_own_token_not_the_servers() {
+    let w = World::new().await;
+    w.store_as(&w.ben_id, THINGIVERSE_TOKEN, "bens").await;
+
+    for uri in ["/api/imports/preview", "/api/imports"] {
+        let (status, body) = w
+            .call(
+                &w.ana,
+                Method::POST,
+                uri,
+                Some(json!({ "url": "https://www.thingiverse.com/thing:9001", "file_ids": [] })),
+            )
+            .await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (
+                StatusCode::PRECONDITION_FAILED,
+                Some("thingiverse_token_missing")
+            ),
+            "{uri}: ben's token is not ana's"
+        );
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Profile"),
+            "{body}"
+        );
+    }
 }

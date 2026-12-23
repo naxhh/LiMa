@@ -88,7 +88,6 @@ impl TestApp {
             collection_sync_hours: 0,
             auto_backup: None,
             backup_keep: 7,
-            thingiverse_token: None,
             watcher: false,
             upload_max_bytes: crate::uploads::DEFAULT_MAX_BYTES,
         };
