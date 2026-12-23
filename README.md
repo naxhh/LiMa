@@ -225,6 +225,37 @@ runs as the collection's owner.
 When upgrading, existing collections and favourites go to the `admin` user: collections stay
 shared, Favourites become admin's private ones.
 
+## Use LiMa from an AI assistant (MCP)
+
+`lima-mcp` is a small, read-only [MCP](https://modelcontextprotocol.io) server. It lets an
+assistant such as Claude search your library, read a project's files, tags and source, and browse
+collections, tags and duplicates. It never changes anything.
+
+Build it with `cargo build --release -p lima-mcp` (the program is `target/release/lima-mcp`),
+create an [API token](#api-tokens) and add the server to your assistant's MCP settings:
+
+```json
+{
+  "mcpServers": {
+    "lima": {
+      "command": "/path/to/lima-mcp",
+      "env": { "LIMA_URL": "http://localhost:6767", "LIMA_TOKEN": "lima_..." }
+    }
+  }
+}
+```
+
+| Tool | What it does |
+|------|--------------|
+| `search_projects` | Search with the library's search language (`#pla in:desk format:3mf from:printables`), 20 per page |
+| `get_project` | One project's description, source, tags, collections and files |
+| `list_tags`, `list_collections`, `get_collection` | Browse tags and collections |
+| `library_stats` | Totals |
+| `list_duplicates` | Projects with the same models (needs a member or admin token) |
+
+The assistant sees what the token's user sees, including their private collections. To keep it
+to the shared library, give it its own `viewer` user and a token from that account.
+
 ## Metadata backup and restore
 
 Files on disk are the source of truth. Names, descriptions, covers, tags, collections and
