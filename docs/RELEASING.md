@@ -9,7 +9,7 @@ what was tested.** Nothing is rebuilt between the two.
 | `v0.5.0-rc.1` (any `v*` tag with a `-`) | [`release.yml`](../.github/workflows/release.yml) | The whole test suite, then the image `0.5.0-rc.1` and `sha-<short>` on `ghcr.io/naxhh/lima`, and a GitHub **pre-release** with generated notes |
 | `v0.5.0` on the **same commit** | `release.yml` | The rc's image (same digest, no rebuild) tagged `0.5.0`, `0.5` and `latest`; the GitHub release, marked latest |
 | `extension-v0.3.1-rc.1` | [`extension-release.yml`](../.github/workflows/extension-release.yml) | The whole extension suite, then a GitHub **pre-release** with the Chrome, Firefox and sources zips. **Never** submits to addons.mozilla.org |
-| `extension-v0.3.1` on the **same commit** | `extension-release.yml` | The rc's zips (the tested bytes) submitted to addons.mozilla.org, and the GitHub release (never the repository's `latest`) |
+| `extension-v0.3.1` on the **same commit** | `extension-release.yml` | The rc's zips (the tested bytes) submitted to addons.mozilla.org and the Chrome Web Store, and the GitHub release (never the repository's `latest`) |
 
 `latest` always means the newest stable server release: a patch for an older line (`v0.3.5` after
 `v0.4.0`) gets its `0.3.5` and `0.3` tags but leaves `latest` alone.
@@ -88,9 +88,10 @@ accounts is not.
 5. Tag the same commit: `git tag extension-v0.3.1 extension-v0.3.1-rc.1^{commit} && git push origin extension-v0.3.1`.
    It refuses without a green candidate run on that commit, takes the zips from the candidate's
    pre-release, submits the Firefox build and the `-sources.zip` to addons.mozilla.org exactly as before
-   (`AMO_JWT_ISSUER` and `AMO_JWT_SECRET`; without them it only says so and skips that step), and
-   publishes the GitHub release without marking it the repository's latest. Mozilla then reviews it;
-   Firefox updates itself once it is approved.
+   (`AMO_JWT_ISSUER` and `AMO_JWT_SECRET`; without them it only says so and skips that step), uploads
+   the Chrome zip to the Chrome Web Store and sends it for review (the four `CWS_*` secrets; same
+   skip without them), and publishes the GitHub release without marking it the repository's latest.
+   Mozilla and Google then review it; both browsers update themselves once it is approved.
 
 ## Manual checklist
 
@@ -130,6 +131,7 @@ previous-stable selection, the "green candidate exists" gate, the retag script a
 | Name | Used by | Required |
 |------|---------|----------|
 | `AMO_JWT_ISSUER`, `AMO_JWT_SECRET` | `extension-release.yml`, final tag | To submit to addons.mozilla.org |
+| `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN`, `CWS_PUBLISHER_ID` | `extension-release.yml`, final tag | To submit to the Chrome Web Store. The OAuth client lives in a Google Cloud project with the Chrome Web Store API enabled and the consent screen **In production** (in Testing the refresh token expires after 7 days); the refresh token is for the `chromewebstore` scope |
 | `THINGIVERSE_TOKEN` | `canary.yml` (as `LIMA_THINGIVERSE_TOKEN`) | Optional; without it the Thingiverse canary is skipped |
 | `GITHUB_TOKEN` | Everything else | Provided. Images need the repository's package write access |
 

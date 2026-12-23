@@ -110,11 +110,17 @@ fn load_mesh(env: &Env) -> Vec<model_thumbs::Tri> {
 
 fn preview_mesh_build(env: &Env) -> Run {
     let tris = load_mesh(env);
-    Box::new(move || Box::new(preview_mesh::build(&tris, preview_mesh::TARGET_TRIANGLES)))
+    Box::new(move || {
+        Box::new(preview_mesh::build(
+            &tris,
+            None,
+            preview_mesh::TARGET_TRIANGLES,
+        ))
+    })
 }
 
 fn preview_mesh_encode(env: &Env) -> Run {
-    let built = preview_mesh::build(&load_mesh(env), preview_mesh::TARGET_TRIANGLES);
+    let built = preview_mesh::build(&load_mesh(env), None, preview_mesh::TARGET_TRIANGLES);
     Box::new(move || Box::new(preview_mesh::encode(&built)))
 }
 

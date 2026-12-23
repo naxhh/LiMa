@@ -8,8 +8,8 @@ name: Extension release
 #                          It NEVER submits to addons.mozilla.org.
 #   extension-v0.3.1       on the SAME commit is the owner's approval. It refuses unless a green rc run
 #                          exists for that exact commit, then takes the zips from the rc's pre-release
-#                          (the bytes that were tested), submits the Firefox build to AMO and publishes
-#                          the release. An extension release is never the repository's `latest`.
+#                          (the bytes that were tested), submits the Firefox build to AMO and the Chrome
+#                          build to the Chrome Web Store, and publishes the release. An extension release is never the repository's `latest`.
 #
 # The tag must match `version` in extension/package.json (without the -rc.N).
 #
@@ -157,6 +157,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
       AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+      CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+      CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+      CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -206,6 +210,39 @@ jobs:
           npx --yes web-ext@8 sign --channel=listed --source-dir=.output/firefox-mv3 \
             --amo-metadata=store/amo-metadata.json --upload-source-code=.output/lima-extension-${VERSION}-sources.zip \
             --approval-timeout=0 --artifacts-dir=.output/signed --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"
+      - name: Submit the Chrome build to the Chrome Web Store
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            echo "DRY RUN: would upload the rc's Chrome zip to the Chrome Web Store and publish it for review"
+            exit 0
+          fi
+          if [ -z "$CWS_CLIENT_ID" ] || [ -z "$CWS_CLIENT_SECRET" ] || [ -z "$CWS_REFRESH_TOKEN" ] || [ -z "$CWS_PUBLISHER_ID" ]; then
+            echo "A CWS_* secret is not set: not submitting to the Chrome Web Store."
+            exit 0
+          fi
+          item="publishers/$CWS_PUBLISHER_ID/items/eoakcjopngjkamibaecopbcaigafclib"
+          token=$(curl -sS --fail-with-body https://oauth2.googleapis.com/token \
+            -d client_id="$CWS_CLIENT_ID" -d client_secret="$CWS_CLIENT_SECRET" \
+            -d refresh_token="$CWS_REFRESH_TOKEN" -d grant_type=refresh_token | jq -r .access_token)
+          echo "::add-mask::$token"
+          zip=$(ls extension/.output/lima-extension-*-chrome.zip)
+          up=$(curl -sS --fail-with-body -X POST -H "Authorization: Bearer $token" -T "$zip" \
+            "https://chromewebstore.googleapis.com/upload/v2/$item:upload")
+          echo "$up"
+          state=$(echo "$up" | jq -r '.uploadState // empty')
+          for _ in $(seq 1 30); do
+            [ "$state" = IN_PROGRESS ] || break
+            sleep 10
+            state=$(curl -sS --fail-with-body -H "Authorization: Bearer $token" \
+              "https://chromewebstore.googleapis.com/v2/$item:fetchStatus" | jq -r '.lastAsyncUploadState // empty')
+          done
+          if [ "$state" != SUCCESS ]; then
+            echo "::error::The Chrome Web Store upload ended in state '$state'." >&2
+            exit 1
+          fi
+          # Sends the new version to Google's review; it goes live when approved.
+          curl -sS --fail-with-body -X POST -H "Authorization: Bearer $token" \
+            "https://chromewebstore.googleapis.com/v2/$item:publish"
       - name: Publish the release
         env:
           RC_TAG: ${{ steps.gate.outputs.rc_tag }}

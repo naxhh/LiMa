@@ -72,8 +72,8 @@ function duplicateFromJob(job: ImportJob): DuplicateInfo | null {
   return d ? { projectId: d.project_id, name: d.name, coverAssetId: d.cover_asset_id ?? null, resumeJobId: job.id } : null;
 }
 
-/** The browser extension's releases (it is released on its own `extension-v*` tags). */
-const EXTENSION_RELEASES_URL = "https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true";
+/** Where the README lists every place to get the browser extension (the Chrome and Firefox stores). */
+const EXTENSION_URL = "https://github.com/naxhh/LiMa#importing-from-the-browser";
 
 export function ImportUrlDialog({
   open,
@@ -299,7 +299,7 @@ export function ImportUrlDialog({
         </form>
         <p className="-mt-2 text-xs text-muted-foreground">
           You can also import through{" "}
-          <a href={EXTENSION_RELEASES_URL} target="_blank" rel="noopener noreferrer" className="text-signal underline-offset-4 hover:underline">
+          <a href={EXTENSION_URL} target="_blank" rel="noopener noreferrer" className="text-signal underline-offset-4 hover:underline">
             the extension
           </a>
           .

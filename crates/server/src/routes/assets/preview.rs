@@ -8,10 +8,12 @@ use std::path::Path as FsPath;
 
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, header},
     response::Response,
 };
+
+use serde::Deserialize;
 
 use crate::models::http_error::ApiErrorResponse;
 use crate::state::AppState;
@@ -27,9 +29,29 @@ fn not_found() -> ApiErrorResponse {
 }
 
 /// Cached file name for a content hash; `None` when the hash isn't a plain hex string.
+/// `v2`: meshes can carry colours (the older `.mesh` files never do).
 fn cache_key(hash: Option<&str>) -> Option<String> {
     hash.filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(|h| format!("{h}.mesh"))
+        .map(|h| format!("{h}.v2.mesh"))
+}
+
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    /// Only answer when the model has colours; `204 No Content` otherwise.
+    #[serde(default)]
+    colour: bool,
+}
+
+fn no_colours() -> Response {
+    Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::empty())
+        .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+fn has_colours(bytes: &[u8]) -> bool {
+    bytes.starts_with(&lima_indexer::preview_mesh::MAGIC_COLOUR)
 }
 
 fn binary(bytes: Vec<u8>, immutable: bool) -> Response {
@@ -50,9 +72,14 @@ fn binary(bytes: Vec<u8>, immutable: bool) -> Response {
     get,
     path = "/api/projects/{project_id}/assets/{asset_id}/preview",
     tag = "Assets",
-    params(("project_id" = String, Path), ("asset_id" = String, Path)),
+    params(
+        ("project_id" = String, Path),
+        ("asset_id" = String, Path),
+        ("colour" = Option<bool>, Query, description = "Only answer when the model has colours"),
+    ),
     responses(
-        (status = 200, description = "Decimated binary mesh: `LMP1`, vertex count (u32 LE), index count (u32 LE), positions (f32x3), normals (f32x3), indices (u32)."),
+        (status = 200, description = "Decimated binary mesh: `LMP1`, vertex count (u32 LE), index count (u32 LE), positions (f32x3), normals (f32x3), indices (u32). A coloured model is `LMP2`: the same, with a colour per vertex (u8x4, RGBA) between the normals and the indices."),
+        (status = 204, description = "`colour=true` and the model has no colours"),
         (status = 400, description = "Not a model file"),
         (status = 404, description = "Model not found in the specified project"),
         (status = 422, description = "The model could not be read"),
@@ -61,6 +88,7 @@ fn binary(bytes: Vec<u8>, immutable: bool) -> Response {
 pub async fn asset_preview(
     State(state): State<AppState>,
     Path((project_id, asset_id)): Path<(String, String)>,
+    Query(query): Query<PreviewQuery>,
 ) -> Result<Response, ApiErrorResponse> {
     let pool = state.db.pool();
     let db = |e: sqlx::Error| {
@@ -92,14 +120,18 @@ pub async fn asset_preview(
     if let Some(path) = &cached
         && let Ok(bytes) = tokio::fs::read(path).await
     {
+        if query.colour && !has_colours(&bytes) {
+            return Ok(no_colours());
+        }
         return Ok(binary(bytes, true));
     }
 
     let source = state.paths.project_dir(&folder).join(&file);
     let cache_path = cached.clone();
     let built = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let tris = lima_indexer::model_thumbs::mesh(&source)?;
-        let mesh = lima_indexer::preview_mesh::build(&tris, MAX_TRIANGLES);
+        let model = lima_indexer::model_colour::mesh(&source)?;
+        let mesh =
+            lima_indexer::preview_mesh::build(&model.tris, model.colours.as_deref(), MAX_TRIANGLES);
         if mesh.indices.is_empty() {
             return Err("the model has no triangles".to_string());
         }
@@ -137,5 +169,8 @@ pub async fn asset_preview(
         .with_cause(&e)
     })?;
 
+    if query.colour && !has_colours(&built) {
+        return Ok(no_colours());
+    }
     Ok(binary(built, cached.is_some()))
 }
