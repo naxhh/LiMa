@@ -131,7 +131,7 @@ pnpm zip            # and zip:firefox: store-ready archives in .output
 - **Chrome:** `chrome://extensions`, enable developer mode, **Load unpacked**, pick `.output/chrome-mv3`.
 - **Firefox:** `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on**, pick
   `.output/firefox-mv3/manifest.json`. A permanent install needs the build signed by Mozilla: take
-  the `.xpi` from a [release](https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true).
+  the `.xpi` from a [release](https://github.com/naxhh/LiMa/releases?q=%22Lima+extension%22&expanded=true).
 
 On first install the options page opens: enter your Lima address (for example
 `http://lima.local:6767`) and press **Save**.
