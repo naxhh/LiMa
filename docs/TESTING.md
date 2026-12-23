@@ -336,11 +336,16 @@ matched anywhere in the id. Today the cases cover:
   projects with 5 small files each, into an empty database, and a rescan of it with nothing changed.
   The models are STEP files, which have no preview to render, so the scan is not dominated by what
   the `indexer/preview` cases already measure. Each run copies an empty migrated database and opens
-  it, which is part of what is measured;
-- the library queries, in `common/db.rs` (`db/query/...`): `list_projects` (a plain page, and
-  filtered by a tag and a collection) and `search_projects` (a text search), over a database of
-  10,000 projects with tags and collections. The setup opens a copy and warms the connection, so a
-  run is just the query.
+  it, which is part of what is measured. `indexer/scan/library-8x2m-tri-3mf` scans 8 projects that
+  each hold a dense 3MF (2M triangles), so the previews of many big models are rendered at once: it
+  is the one that shows how much memory a scan needs;
+- the library queries, in `common/db.rs` (`db/query/...`), over a database of 10,000 projects with
+  tags and collections: `list_projects` (a plain page, filtered by a tag and a collection, and one
+  page per sort: created, name, modified, size, files), `search_projects` (a text search), the
+  library totals, the duplicates report, the "is this already in the library" check of an import
+  and the metadata export. The last three use a copy of the database with every file hashed and
+  1,000 pairs of duplicate projects. The setup opens a copy and warms the connection, so a run is
+  just the query.
 
 **Fixtures** are generated the first time they are needed, deterministically (fixed seed), into
 `target/bench-fixtures/` (about 400 MB) and reused afterwards. A fixture is a file, or a folder (the
