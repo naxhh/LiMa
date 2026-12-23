@@ -6711,11 +6711,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only answer when the model has colours",
+            "in": "query",
+            "name": "colour",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Decimated binary mesh: `LMP1`, vertex count (u32 LE), index count (u32 LE), positions (f32x3), normals (f32x3), indices (u32)."
+            "description": "Decimated binary mesh: `LMP1`, vertex count (u32 LE), index count (u32 LE), positions (f32x3), normals (f32x3), indices (u32). A coloured model is `LMP2`: the same, with a colour per vertex (u8x4, RGBA) between the normals and the indices."
+          },
+          "204": {
+            "description": "`colour=true` and the model has no colours"
           },
           "400": {
             "description": "Not a model file"

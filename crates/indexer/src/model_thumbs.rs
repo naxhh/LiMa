@@ -12,7 +12,7 @@ use image::{DynamicImage, Rgb, RgbImage, imageops};
 pub const MODEL_EXTENSIONS: &[&str] = &["3mf", "stl", "obj"];
 
 /// Meshes bigger than this aren't rendered (memory and time); embedded 3MF thumbnails still work.
-const MAX_RENDER_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_RENDER_BYTES: u64 = 256 * 1024 * 1024;
 /// Rendering more triangles than this samples them; the preview is a thumbnail anyway.
 const MAX_TRIANGLES: usize = 3_000_000;
 
@@ -27,7 +27,7 @@ pub fn is_model(path: &Path) -> bool {
     extension(path).is_some_and(|e| MODEL_EXTENSIONS.contains(&e.as_str()))
 }
 
-fn extension(path: &Path) -> Option<String> {
+pub(crate) fn extension(path: &Path) -> Option<String> {
     path.extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
@@ -78,12 +78,12 @@ const THUMBNAIL_NAMES: &[&str] = &[
     "auxiliaries/.thumbnails/thumbnail_3mf.png",
 ];
 
-fn open_zip(source: &Path) -> Result<zip::ZipArchive<fs::File>, String> {
+pub(crate) fn open_zip(source: &Path) -> Result<zip::ZipArchive<fs::File>, String> {
     zip::ZipArchive::new(fs::File::open(source).map_err(|e| e.to_string())?)
         .map_err(|e| format!("not a valid 3MF: {e}"))
 }
 
-fn entry_names(zip: &zip::ZipArchive<fs::File>) -> Vec<String> {
+pub(crate) fn entry_names(zip: &zip::ZipArchive<fs::File>) -> Vec<String> {
     zip.file_names()
         .filter_map(|n| n.ok())
         .map(|n| n.to_string())

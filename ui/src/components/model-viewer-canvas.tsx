@@ -11,9 +11,10 @@ import { Box as BoxIcon, Loader2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { ModelPoster } from "@/components/model-poster";
+import { parsePreviewMesh } from "@/lib/preview-mesh";
 import type { ViewerFormat } from "@/lib/viewer";
 
-type Stats = { size: [number, number, number]; triangles: number };
+type Stats = { size: [number, number, number]; triangles: number; decimated: boolean };
 
 /** Neutral body colour the accent is mixed into (see `--signal` in index.css). */
 const NEUTRAL = new THREE.Color(0x9fb4c7);
@@ -99,14 +100,19 @@ async function loadObject(url: string, format: ViewerFormat, onProgress: (p: num
   return group;
 }
 
-/** `LMP1` mesh from the server: header, positions, normals, indices (all little-endian). */
+/**
+ * The decimated mesh from the server (`LMP1`, or `LMP2` with a colour per vertex).
+ * With `optional`, a `204` (the model has no colours) gives `null` instead of a mesh.
+ */
 async function loadPreview(
   url: string,
   signal: AbortSignal,
   onProgress: (p: number) => void,
   material: () => THREE.MeshStandardMaterial,
-): Promise<THREE.Object3D> {
+  optional = false,
+): Promise<THREE.Object3D | null> {
   const response = await fetch(url, { signal });
+  if (optional && response.status === 204) return null;
   if (!response.ok) throw new Error(`Preview request failed (${response.status})`);
   const total = Number(response.headers.get("content-length")) || 0;
   const chunks: Uint8Array[] = [];
@@ -132,22 +138,25 @@ async function loadPreview(
     bytes.set(chunk, offset);
     offset += chunk.length;
   }
-  if (bytes.length < 12 || String.fromCharCode(...bytes.subarray(0, 4)) !== "LMP1") {
-    throw new Error("Unrecognised preview mesh");
-  }
-  const view = new DataView(bytes.buffer);
-  const vertexCount = view.getUint32(4, true);
-  const indexCount = view.getUint32(8, true);
-  const positionsAt = 12;
-  const normalsAt = positionsAt + vertexCount * 12;
-  const indicesAt = normalsAt + vertexCount * 12;
-  if (indicesAt + indexCount * 4 > bytes.length) throw new Error("Truncated preview mesh");
+  const data = parsePreviewMesh(bytes);
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(bytes.buffer, positionsAt, vertexCount * 3), 3));
-  geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(bytes.buffer, normalsAt, vertexCount * 3), 3));
-  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(bytes.buffer, indicesAt, indexCount), 1));
-  return new THREE.Mesh(geometry, material());
+  geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+  geometry.setAttribute("normal", new THREE.BufferAttribute(data.normals, 3));
+  geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
+  let mesh: THREE.Mesh;
+  if (data.colours) {
+    geometry.setAttribute("color", new THREE.BufferAttribute(data.colours, 3));
+    // Not a `limaBody` material: the tint leaves the model's own colours alone.
+    const coloured = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.08 });
+    coloured.userData.limaColour = true;
+    mesh = new THREE.Mesh(geometry, coloured);
+  } else {
+    mesh = new THREE.Mesh(geometry, material());
+  }
+  mesh.userData.decimated = true;
+  mesh.userData.palette = data.palette;
+  return mesh;
 }
 
 function countTriangles(obj: THREE.Object3D): number {
@@ -174,20 +183,32 @@ export default function ModelViewerCanvas({
   url,
   format,
   previewUrl,
+  colourUrl,
   posterUrl,
 }: {
   url: string;
   format: ViewerFormat;
+  /** Server mesh to show instead of the file. */
   previewUrl?: string;
+  /** Server mesh to show instead of the file, but only if the model has colours (else the file is loaded). */
+  colourUrl?: string;
   posterUrl?: string;
 }) {
   const mountRef = React.useRef<HTMLDivElement | null>(null);
-  const api = React.useRef<{ reset: () => void; wireframe: (on: boolean) => void; tint: (params: TintParams) => void } | null>(null);
+  const api = React.useRef<{
+    reset: () => void;
+    wireframe: (on: boolean) => void;
+    tint: (params: TintParams) => void;
+    colours: (on: boolean) => void;
+  } | null>(null);
   const [progress, setProgress] = React.useState(0);
   const [loaded, setLoaded] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [wire, setWire] = React.useState(false);
+  // The model's own colours (when it has any) and whether they are shown instead of the tint.
+  const [palette, setPalette] = React.useState<string[]>([]);
+  const [showColours, setShowColours] = React.useState(true);
   const [tint, setTint] = React.useState<Tint>(readTint);
   const [signal, setSignal] = React.useState(readSignal);
   const tintRef = React.useRef(tint);
@@ -253,24 +274,32 @@ export default function ModelViewerCanvas({
 
     let object: THREE.Object3D | null = null;
     let grid: THREE.GridHelper | null = null;
-    const controller = previewUrl ? new AbortController() : null;
+    const serverUrl = previewUrl ?? colourUrl;
+    const controller = serverUrl ? new AbortController() : null;
 
-    const loading = previewUrl
-      ? loadPreview(previewUrl, controller!.signal, setProgress, bodyMaterial)
-      : loadObject(url, format, setProgress, bodyMaterial);
+    const loading: Promise<THREE.Object3D> = previewUrl
+      ? loadPreview(previewUrl, controller!.signal, setProgress, bodyMaterial).then((o) => o!)
+      : colourUrl
+        ? // A server mesh when the model has colours the browser can't read; otherwise the file itself.
+          loadPreview(colourUrl, controller!.signal, setProgress, bodyMaterial, true).then(
+            (o) => o ?? loadObject(url, format, setProgress, bodyMaterial),
+          )
+        : loadObject(url, format, setProgress, bodyMaterial);
     loading
       .then((obj) => {
         if (disposed) return disposeObject(obj);
         object = obj;
+        const fromServer = obj.userData.decimated === true;
 
         // Model size before reorienting (printing files are in mm, Z up).
         const raw = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
         const triangles = countTriangles(obj);
-        setStats({ size: [raw.x, raw.y, raw.z], triangles });
+        setStats({ size: [raw.x, raw.y, raw.z], triangles, decimated: fromServer });
+        setPalette(Array.isArray(obj.userData.palette) ? (obj.userData.palette as string[]) : []);
         setQuality(triangles);
 
         // STL and 3MF are Z-up; three.js is Y-up. Server previews are always Z-up.
-        if (previewUrl || format !== "obj") obj.rotation.x = -Math.PI / 2;
+        if (fromServer || format !== "obj") obj.rotation.x = -Math.PI / 2;
         obj.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(obj);
         const center = box.getCenter(new THREE.Vector3());
@@ -319,6 +348,26 @@ export default function ModelViewerCanvas({
             });
             dirty = true;
           },
+          colours: (on) => {
+            obj.traverse((o) => {
+              if (!(o instanceof THREE.Mesh)) return;
+              for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+                if (m instanceof THREE.MeshStandardMaterial && m.userData.limaColour) {
+                  m.vertexColors = on;
+                  // Off: the body is painted with the tint like any other model.
+                  m.userData.limaBody = !on;
+                  if (on) {
+                    m.color.set(0xffffff);
+                    m.emissive.set(0x000000);
+                    m.emissiveIntensity = 0;
+                  }
+                  m.needsUpdate = true;
+                }
+              }
+            });
+            if (!on) api.current?.tint(tintParams(signalRef.current, tintRef.current));
+            dirty = true;
+          },
         };
         // Paint with the current tint/theme before showing (loading may have overlapped a change).
         api.current.tint(tintParams(signalRef.current, tintRef.current));
@@ -340,7 +389,7 @@ export default function ModelViewerCanvas({
       renderer.domElement.remove();
       api.current = null;
     };
-  }, [url, format, previewUrl]);
+  }, [url, format, previewUrl, colourUrl]);
 
   // Persist the choice and repaint the loaded model when it changes.
   React.useEffect(() => {
@@ -392,7 +441,29 @@ export default function ModelViewerCanvas({
       {loaded ? (
         <>
           <div className="absolute right-4 bottom-4 z-[3] flex items-center gap-1.5">
-            <div className="flex items-center gap-1 rounded-full border border-white/15 bg-black/55 p-1 backdrop-blur">
+            {palette.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowColours(!showColours);
+                  api.current?.colours(!showColours);
+                }}
+                aria-pressed={showColours}
+                title="Show the colours the model was made with"
+                className={cn(
+                  "rounded-full border border-white/15 bg-black/55 px-3 py-1.5 font-mono text-[11px] text-white backdrop-blur hover:bg-black/75",
+                  showColours && "border-signal text-signal",
+                )}
+              >
+                colours
+              </button>
+            ) : null}
+            <div
+              className={cn(
+                "items-center gap-1 rounded-full border border-white/15 bg-black/55 p-1 backdrop-blur",
+                palette.length > 0 && showColours ? "hidden" : "flex",
+              )}
+            >
               {TINTS.map((t) => (
                 <button
                   key={t.id}
@@ -435,7 +506,14 @@ export default function ModelViewerCanvas({
           {stats ? (
             <div className="absolute bottom-4 left-4 z-[3] rounded bg-black/60 px-2 py-0.5 font-mono text-[11px] text-white/80">
               {stats.size.map((v) => v.toFixed(1)).join(" × ")} mm · {stats.triangles.toLocaleString()} tris
-              {previewUrl ? " · preview" : ""}
+              {stats.decimated ? " · preview" : ""}
+              {palette.length > 0 && showColours ? (
+                <span className="ml-2 inline-flex translate-y-px gap-1" aria-label="Colours in this model">
+                  {palette.map((hex) => (
+                    <span key={hex} title={hex} className="inline-block size-2.5 rounded-full border border-white/25" style={{ background: hex }} />
+                  ))}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </>

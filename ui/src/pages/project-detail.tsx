@@ -529,6 +529,12 @@ function Gallery({
             sizeBytes={current.size_bytes}
             posterUrl={thumbUrl(project.id, current.id)}
             previewUrl={current.size_bytes > 8 * 1024 * 1024 ? previewMeshUrl(project.id, current.id) : undefined}
+            // Painted and per-object colours in a 3MF aren't read by the browser loader; the server's are.
+            colourUrl={
+              format === "3mf" && current.size_bytes <= 8 * 1024 * 1024
+                ? previewMeshUrl(project.id, current.id, { colourOnly: true })
+                : undefined
+            }
           />
         ) : current ? (
           <img
