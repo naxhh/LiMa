@@ -366,6 +366,24 @@ pub fn library_1000_projects(path: &Path) {
     }
 }
 
+/// Projects in [`library_mesh_heavy`]: more than the scan has thumbnail workers on most machines.
+pub const MESH_LIBRARY_PROJECTS: usize = 16;
+
+/// A library of 16 projects that each hold one dense 3MF (1M triangles, the way a slicer writes
+/// it), so the scan renders many big meshes at the same time. The projects share one file by
+/// hard link, so the folder costs 16 MB, not 256.
+pub fn library_mesh_heavy(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+    // Hidden, so the scan does not take it for a project.
+    let source = path.join(".source.3mf");
+    threemf(&source, 1_000_000);
+    for i in 0..MESH_LIBRARY_PROJECTS {
+        let dir = path.join(format!("dense model {i:02}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::hard_link(&source, dir.join("dense.3mf")).unwrap();
+    }
+}
+
 pub const DB_PROJECTS: usize = 10_000;
 
 /// A deterministic id, so the database is the same on every machine.
@@ -376,10 +394,25 @@ fn id(kind: u8, n: usize) -> String {
 /// A database (migrated) of 10,000 projects, each with 4 files, 1 to 4 tags out of 40 (`PLA` on
 /// every third project) and 0 to 2 of 20 shared collections (`desk` among them).
 pub fn projects_db_10k(path: &Path) {
-    super::runtime().block_on(seed_projects(path));
+    super::runtime().block_on(seed_projects(path, false));
 }
 
-async fn seed_projects(path: &Path) {
+/// The same database with every file hashed, as after a scan. The last 1,000 projects have the
+/// very same model files as the first 1,000 (so there are 1,000 duplicate pairs to find); every
+/// other file is unique.
+pub fn projects_db_10k_hashed(path: &Path) {
+    super::runtime().block_on(seed_projects(path, true));
+}
+
+/// A file hash for `content`: 64 hex digits, as the blake3 ones are.
+fn hash_of(content: usize) -> String {
+    format!("{content:064x}")
+}
+
+/// Projects `i` and `i + DUPLICATE_STRIDE` have the same models in the hashed database.
+const DUPLICATE_STRIDE: usize = DB_PROJECTS - 1_000;
+
+async fn seed_projects(path: &Path, hashed: bool) {
     let db = lima_db::Db::connect(&format!("sqlite:{}?mode=rwc", path.display()))
         .await
         .unwrap();
@@ -457,13 +490,19 @@ async fn seed_projects(path: &Path) {
             ("README.md", "other"),
         ];
         for (f, (file, kind)) in files.into_iter().enumerate() {
-            sqlx::query("INSERT INTO assets (id, project_id, file_path, kind, size_bytes, mtime, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)")
+            // Models repeat every DUPLICATE_STRIDE projects; the rest is unique to the project.
+            let content = match kind {
+                "model" => (f * 1_000_000) + i % DUPLICATE_STRIDE,
+                _ => (f * 1_000_000) + 100_000_000 + i,
+            };
+            sqlx::query("INSERT INTO assets (id, project_id, file_path, kind, size_bytes, mtime, file_hash, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?6)")
                 .bind(id(4, i * 4 + f))
                 .bind(&project)
                 .bind(file)
                 .bind(kind)
                 .bind(1_000 + (rng.next_u64() % 5_000_000) as i64)
                 .bind(&stamp)
+                .bind(hashed.then(|| hash_of(content)))
                 .execute(&mut *tx)
                 .await
                 .unwrap();
