@@ -80,7 +80,7 @@ The [browser extension](./extension/README.md) (Chrome and Firefox) sends the mo
 you are looking at to your LiMa. It offers a popup with the same preview, a **Send to LiMa** button on the
 model page, a right-click menu on links, and a notification when an import ends. It also offers **Update
 existing project** for models you already have. Download the zips from the
-[extension releases](https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true) and see its README
+[extension releases](https://github.com/naxhh/LiMa/releases?q=%22Lima+extension%22&expanded=true) and see its README
 to install them. It needs a LiMa that reports the `printables_token_header` feature in `/api/health`.
 Since LiMa has accounts, the extension signs in with an **API token**: create one on your **Profile**
 page and paste it in the extension's options (see [API tokens](#api-tokens)).

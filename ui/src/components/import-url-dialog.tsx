@@ -73,7 +73,7 @@ function duplicateFromJob(job: ImportJob): DuplicateInfo | null {
 }
 
 /** The browser extension's releases (it is released on its own `extension-v*` tags). */
-const EXTENSION_RELEASES_URL = "https://github.com/naxhh/LiMa/releases?q=extension-v&expanded=true";
+const EXTENSION_RELEASES_URL = "https://github.com/naxhh/LiMa/releases?q=%22Lima+extension%22&expanded=true";
 
 export function ImportUrlDialog({
   open,
