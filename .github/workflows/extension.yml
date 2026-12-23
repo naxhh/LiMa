@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A PR that changes extension/** must say a person tried the login-dependent flows (MakerWorld and
+  # A PR that changes the extension's code (see scripts/ci/extension-checklist.py) must say a person tried the login-dependent flows (MakerWorld and
   # Printables downloads need a real login, so CI cannot). It always runs and passes on anything
   # else, including pushes: a skipped required check blocks merges.
   extension-pr-checklist:
