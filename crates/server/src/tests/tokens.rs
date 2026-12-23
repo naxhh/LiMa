@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::TestApp;
 
 /// A request with `Authorization: Bearer`, and optionally an `Origin` (an extension's). No cookie.
-async fn bearer(
+pub(super) async fn bearer(
     app: &TestApp,
     token: &str,
     method: Method,
@@ -44,7 +44,7 @@ async fn bearer(
 const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 
 /// Creates a token for the user behind `cookie`: `(token, id)`.
-async fn make_token(app: &TestApp, cookie: &str, name: &str) -> (String, String) {
+pub(super) async fn make_token(app: &TestApp, cookie: &str, name: &str) -> (String, String) {
     let (status, body) = app
         .request_as(
             cookie,

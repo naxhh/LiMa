@@ -21,7 +21,7 @@ enum Access {
     Open,
     /// `/api/auth/me`: answers for a signed-in user, and 401 otherwise by itself.
     Optional,
-    /// Everything else under `/api`, `/media`, `/docs` and `/openapi.json`.
+    /// Everything else under `/api`, `/media`, `/docs`, `/openapi.json` and `/mcp`.
     Required,
 }
 
@@ -32,7 +32,8 @@ fn access(path: &str) -> Access {
         _ if is_under(path, "/api")
             || is_under(path, "/media")
             || is_under(path, "/docs")
-            || path == "/openapi.json" =>
+            || path == "/openapi.json"
+            || path == "/mcp" =>
         {
             Access::Required
         }
@@ -176,11 +177,7 @@ fn same_origin(method: &Method, headers: &HeaderMap) -> bool {
             let origin_host = origin
                 .split_once("://")
                 .map(|(_, rest)| rest.split('/').next().unwrap_or(""));
-            // Behind a proxy the original host may arrive as X-Forwarded-Host.
-            let host = text("x-forwarded-host")
-                .and_then(|v| v.split(',').next())
-                .or_else(|| headers.get(HOST).and_then(|v| v.to_str().ok()));
-            matches!((origin_host, host), (Some(o), Some(h)) if !o.is_empty() && o.eq_ignore_ascii_case(h.trim()))
+            matches!((origin_host, request_host(headers)), (Some(o), Some(h)) if !o.is_empty() && o.eq_ignore_ascii_case(h))
         }
         Some(None) => false,
         None => {
@@ -188,6 +185,15 @@ fn same_origin(method: &Method, headers: &HeaderMap) -> bool {
                 || matches!(text("sec-fetch-site"), Some("same-origin" | "none"))
         }
     }
+}
+
+/// The host the client asked for. Behind a proxy it may arrive as `X-Forwarded-Host`.
+pub fn request_host(headers: &HeaderMap) -> Option<&str> {
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    text("x-forwarded-host")
+        .and_then(|v| v.split(',').next())
+        .or_else(|| text(HOST.as_str()))
+        .map(str::trim)
 }
 
 #[cfg(test)]

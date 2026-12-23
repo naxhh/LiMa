@@ -233,23 +233,32 @@ shared, Favourites become admin's private ones.
 
 ## Use LiMa from an AI assistant (MCP)
 
-`lima-mcp` is a small, read-only [MCP](https://modelcontextprotocol.io) server. It lets an
+LiMa has a read-only [MCP](https://modelcontextprotocol.io) server at `/mcp`. It lets an
 assistant such as Claude search your library, read a project's files, tags and source, and browse
 collections, tags and duplicates. It never changes anything.
 
-Build it with `cargo build --release -p lima-mcp` (the program is `target/release/lima-mcp`),
-create an [API token](#api-tokens) and add the server to your assistant's MCP settings:
+Create an [API token](#api-tokens) and give the assistant LiMa's address and the token. In Claude
+Code:
+
+```bash
+claude mcp add --transport http lima http://localhost:6767/mcp --header "Authorization: Bearer lima_..."
+```
+
+Other assistants usually take the same in their MCP settings:
 
 ```json
 {
   "mcpServers": {
     "lima": {
-      "command": "/path/to/lima-mcp",
-      "env": { "LIMA_URL": "http://localhost:6767", "LIMA_TOKEN": "lima_..." }
+      "type": "http",
+      "url": "http://localhost:6767/mcp",
+      "headers": { "Authorization": "Bearer lima_..." }
     }
   }
 }
 ```
+
+The assistant has to reach that address and be able to send the header: LiMa has no OAuth sign-in.
 
 | Tool | What it does |
 |------|--------------|
@@ -257,7 +266,7 @@ create an [API token](#api-tokens) and add the server to your assistant's MCP se
 | `get_project` | One project's description, source, tags, collections and files |
 | `list_tags`, `list_collections`, `get_collection` | Browse tags and collections |
 | `library_stats` | Totals |
-| `list_duplicates` | Projects with the same models (needs a member or admin token) |
+| `list_duplicates` | Projects with the same models (needs the member or admin role) |
 
 The assistant sees what the token's user sees, including their private collections. To keep it
 to the shared library, give it its own `viewer` user and a token from that account.
