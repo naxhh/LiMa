@@ -14,9 +14,12 @@ fn main() {
         .measurement_time(Duration::from_secs(2))
         .configure_from_args();
     for case in common::all() {
-        // The closure only runs for cases the filter selects, so setup is paid only for those.
+        // Criterion calls the closure once per batch (warm-up, then every sample), and only for
+        // cases the filter selects. The setup runs on the first call, so it is paid once, and only
+        // for those cases.
+        let mut started = None;
         criterion.bench_function(&case.id, |b| {
-            let mut started = case.start();
+            let started = started.get_or_insert_with(|| case.start());
             b.iter_with_large_drop(|| (started.run)());
         });
     }

@@ -340,7 +340,7 @@ matched anywhere in the id. Today the cases cover:
   run is just the query.
 
 **Fixtures** are generated the first time they are needed, deterministically (fixed seed), into
-`target/bench-fixtures/` (about 450 MB) and reused afterwards. A fixture is a file, or a folder (the
+`target/bench-fixtures/` (about 400 MB) and reused afterwards. A fixture is a file, or a folder (the
 library). Nothing large is committed. Delete the folder to regenerate; bump `VERSION` in
 `crates/bench/benches/common/fixtures.rs` when a generator changes, or when a migration changes the
 tables the database fixture fills (its schema is the one that was current when it was generated).
