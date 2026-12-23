@@ -176,9 +176,15 @@ start_container() {
   fail "/api/health did not answer in 60s"
 }
 
+# Stops the container and checks that lima-server shut down on SIGTERM: it exits with 0 well
+# before the engine's timeout, instead of being killed (exit 137) when it runs out.
 stop_container() {
-  # lima-server is PID 1 and ignores SIGTERM, so the engine kills it after the timeout.
-  "$ENGINE" stop -t 3 "$NAME" >/dev/null 2>&1
+  local started=$SECONDS code
+  "$ENGINE" stop -t 8 "$NAME" >/dev/null 2>&1
+  code="$("$ENGINE" inspect -f '{{.State.ExitCode}}' "$NAME")"
+  [ "$code" = 0 ] || fail "lima-server did not shut down on SIGTERM (exit code $code)"
+  [ $((SECONDS - started)) -le 5 ] || fail "stopping the container took $((SECONDS - started))s"
+  ok "stopped on SIGTERM in $((SECONDS - started))s"
   "$ENGINE" rm "$NAME" >/dev/null
 }
 
