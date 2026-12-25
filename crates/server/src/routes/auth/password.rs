@@ -18,6 +18,7 @@ use super::{UserResponse, db_error};
 use crate::auth::{ClientIp, CurrentUser, password, session};
 use crate::backups::now;
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
+use crate::routes::preferences;
 use crate::state::AppState;
 
 const AUTH_METHOD: &str = "password";
@@ -131,7 +132,9 @@ pub async fn login(
     .await
     .map_err(db_error)?;
 
-    let response = UserResponse::from(&user);
+    let preferences = preferences::load(&state, &user.id).await?;
+    let user = session::current_user(user, session::token_id(&token));
+    let response = UserResponse::new(&user, preferences);
     let cookie =
         HeaderValue::from_str(&session::set_cookie(&token, session::is_https(&headers))).unwrap();
     Ok(([(SET_COOKIE, cookie)], Json(response)).into_response())

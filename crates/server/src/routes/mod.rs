@@ -26,6 +26,7 @@ pub mod import_lookup;
 pub mod imports;
 pub mod integrations;
 pub mod metadata;
+pub mod preferences;
 pub mod project_bulk;
 pub mod project_download;
 pub mod project_favourite;

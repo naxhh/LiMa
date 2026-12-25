@@ -17,6 +17,7 @@ pub mod duplicates;
 pub mod ignored_folders;
 pub mod library_index;
 pub mod metadata;
+pub mod preferences;
 pub mod projects;
 pub mod projects_create;
 pub mod projects_delete;

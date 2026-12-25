@@ -17,6 +17,7 @@ const ROUTES: &[(&str, &str, Role)] = &[
     ("GET", "/api/tokens", Viewer), // your own API tokens, from a browser session: see tests/tokens.rs
     ("POST", "/api/tokens", Viewer),
     ("DELETE", "/api/tokens/{token_id}", Viewer), // yours; admins can revoke any
+    ("PATCH", "/api/preferences", Viewer),        // your own
     ("GET", "/api/stats", Viewer),
     ("GET", "/api/projects", Viewer),
     ("GET", "/api/projects/ids", Viewer),

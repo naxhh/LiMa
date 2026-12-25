@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { AuthUserContext, type AuthUser } from "@/lib/auth";
 
 export const user = (role: AuthUser["role"] = "member"): AuthUser =>
-  ({ id: "u1", username: "ada", role, must_change_password: false }) as AuthUser;
+  ({ id: "u1", username: "ada", role, must_change_password: false, preferences: {} }) as AuthUser;
 
 export function newQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } });
