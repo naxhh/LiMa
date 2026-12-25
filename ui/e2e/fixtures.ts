@@ -366,6 +366,7 @@ export const me: S["UserResponse"] = {
   email: null,
   role: "admin",
   must_change_password: false,
+  preferences: {},
 };
 
 const user = (u: Pick<S["UserSummaryResponse"], "id" | "username" | "role"> & Partial<S["UserSummaryResponse"]>): S["UserSummaryResponse"] => ({

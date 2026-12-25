@@ -60,6 +60,10 @@ pub fn router(state: AppState) -> Router {
             get(routes::tokens::list_tokens).post(routes::tokens::create_token),
         )
         .route("/tokens/{token_id}", delete(routes::tokens::revoke_token)) // your own; admins can revoke any
+        .route(
+            "/preferences",
+            patch(routes::preferences::update_preferences),
+        )
         .route("/stats", get(routes::stats::library_stats))
         .route("/projects", get(routes::project::list_projects))
         .route("/projects/ids", get(routes::project::list_project_ids))

@@ -2604,6 +2604,36 @@
         },
         "type": "object"
       },
+      "Preferences": {
+        "description": "A field that is missing was never chosen: the client uses its own default.",
+        "properties": {
+          "collection_sort": {
+            "description": "The sort of collection pages, as the UI names it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "library_sort": {
+            "description": "The library's sort, as the UI names it (for example `size-desc`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "theme": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Theme"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ProjectAssetResponse": {
         "properties": {
           "file_hash": {
@@ -3646,6 +3676,13 @@
         ],
         "type": "object"
       },
+      "Theme": {
+        "enum": [
+          "light",
+          "dark"
+        ],
+        "type": "string"
+      },
       "TokenResponse": {
         "properties": {
           "created_at": {
@@ -3814,6 +3851,9 @@
             "description": "The user must change their password before using anything else.",
             "type": "boolean"
           },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -3825,7 +3865,8 @@
           "id",
           "username",
           "role",
-          "must_change_password"
+          "must_change_password",
+          "preferences"
         ],
         "type": "object"
       },
@@ -6324,6 +6365,46 @@
         },
         "tags": [
           "Metadata"
+        ]
+      }
+    },
+    "/api/preferences": {
+      "patch": {
+        "operationId": "update_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            },
+            "description": "Saved: all your preferences. Fields left out of the request keep their value."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "A sort that isn't 1 to 32 lowercase letters and dashes (code invalid_sort)"
+          }
+        },
+        "tags": [
+          "Auth"
         ]
       }
     },

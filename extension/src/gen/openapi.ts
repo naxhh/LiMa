@@ -709,6 +709,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_preferences"];
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -2022,6 +2038,14 @@ export interface components {
             /** @description New name. Trimmed, 1 to 64 characters, unique ignoring case. */
             name?: string | null;
         };
+        /** @description A field that is missing was never chosen: the client uses its own default. */
+        Preferences: {
+            /** @description The sort of collection pages, as the UI names it. */
+            collection_sort?: string | null;
+            /** @description The library's sort, as the UI names it (for example `size-desc`). */
+            library_sort?: string | null;
+            theme?: null | components["schemas"]["Theme"];
+        };
         ProjectAssetResponse: {
             /** @description blake3 hex digest; null until the indexer has hashed the file. */
             file_hash?: string | null;
@@ -2358,6 +2382,8 @@ export interface components {
             project_count: number;
             updated_at: string;
         };
+        /** @enum {string} */
+        Theme: "light" | "dark";
         TokenResponse: {
             created_at: string;
             /** @description Past its expiry: it no longer works, and stays listed until revoked. */
@@ -2408,6 +2434,7 @@ export interface components {
             id: string;
             /** @description The user must change their password before using anything else. */
             must_change_password: boolean;
+            preferences: components["schemas"]["Preferences"];
             role: components["schemas"]["Role"];
             username: string;
         };
@@ -4493,6 +4520,39 @@ export interface operations {
             };
             /** @description Database failure */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    update_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preferences"];
+            };
+        };
+        responses: {
+            /** @description Saved: all your preferences. Fields left out of the request keep their value. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description A sort that isn't 1 to 32 lowercase letters and dashes (code invalid_sort) */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

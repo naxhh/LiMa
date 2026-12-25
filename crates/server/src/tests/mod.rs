@@ -12,6 +12,7 @@ mod integration_tokens;
 mod library;
 mod mcp;
 mod openapi;
+mod preferences;
 mod preview;
 mod projects;
 mod roles;

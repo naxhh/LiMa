@@ -9,10 +9,10 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header::SET_COOKIE},
     response::{IntoResponse, Response},
 };
-use lima_db::queries::users::UserRow;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::preferences::{self, Preferences};
 use crate::auth::{CurrentUser, Role, session, unauthenticated};
 use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
 use crate::state::AppState;
@@ -34,28 +34,18 @@ pub struct UserResponse {
     pub role: Role,
     /// The user must change their password before using anything else.
     pub must_change_password: bool,
+    pub preferences: Preferences,
 }
 
-impl From<&CurrentUser> for UserResponse {
-    fn from(u: &CurrentUser) -> Self {
+impl UserResponse {
+    pub fn new(u: &CurrentUser, preferences: Preferences) -> Self {
         Self {
             id: u.id.clone(),
             username: u.username.clone(),
             email: u.email.clone(),
             role: u.role,
             must_change_password: u.must_change_password,
-        }
-    }
-}
-
-impl From<&UserRow> for UserResponse {
-    fn from(u: &UserRow) -> Self {
-        Self {
-            id: u.id.clone(),
-            username: u.username.clone(),
-            email: u.email.clone(),
-            role: Role::from_db(&u.role),
-            must_change_password: u.must_change_password,
+            preferences,
         }
     }
 }
@@ -70,10 +60,12 @@ impl From<&UserRow> for UserResponse {
     )
 )]
 pub async fn me(
+    State(state): State<AppState>,
     user: Result<CurrentUser, ApiErrorResponse>,
 ) -> Result<Json<UserResponse>, ApiErrorResponse> {
     let user = user.map_err(|_| unauthenticated())?;
-    Ok(Json(UserResponse::from(&user)))
+    let preferences = preferences::load(&state, &user.id).await?;
+    Ok(Json(UserResponse::new(&user, preferences)))
 }
 
 #[utoipa::path(

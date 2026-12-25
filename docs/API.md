@@ -82,7 +82,7 @@ request. A request that needs a higher role gets `403` with code `insufficient_r
 
 | Role needed | Routes |
 |-------------|--------|
-| any signed-in user | `GET /health`, `/auth/*`, `/tokens*` (from a session), `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`, `/mcp` (each tool needs the role of the route it reads). `POST /projects/bulk` with `favourite` or `unfavourite` |
+| any signed-in user | `GET /health`, `/auth/*`, `/tokens*` (from a session), `PATCH /preferences` (your own), `GET /stats`, `GET /projects`, `/projects/ids`, `/projects/{id}`, project and asset downloads (`GET /projects/{id}/download`, `POST /projects/download`), zip listing and preview, `GET /tags`, `GET /collections`, `GET /collections/{id}`, `PUT`/`DELETE /projects/{id}/favourite`, `/media/*`, `/mcp` (each tool needs the role of the route it reads). `POST /projects/bulk` with `favourite` or `unfavourite` |
 | member | Everything that changes content: `POST /projects`, `PATCH`/`DELETE /projects/{id}`, `POST /projects/{id}/import`, `DELETE /projects/{id}/assets/{asset_id}`, `POST /projects/bulk` (other actions), tags `POST` and `PATCH`, collections `POST`/`PATCH`/`DELETE` and their membership routes, `/collections/{id}/source` (`GET`, `PATCH`, `POST .../sync`), `/bundles`, `/uploads`, `/imports*`, `/integrations*` (the caller's own site logins: they set or clear the caller's browser cookie or their own stored tokens), `GET /trash`, `POST /trash/{id}/restore`, `GET /duplicates`, `/duplicates/resolve`, `/duplicates/dismiss`, `DELETE /duplicates/dismissed` |
 | admin | `/users*` (including `GET /users/{id}/tokens`), `DELETE /trash`, `DELETE /trash/{id}`, `POST /tags/delete`, `DELETE /tags/{id}`, `POST /tags/{id}/merge`, `/sync/*`, `/collection-syncs*`, `/ignored-folders`, `/metadata/*`, `/docs`, `/openapi.json` |
 
@@ -101,8 +101,9 @@ the owner of its collection.
 |--------|------|---------|
 | POST | `/auth/login` | `{ username, password }`: sets the session cookie, returns the user. Usernames are case-insensitive. `401` `invalid_credentials` (also for a username over 128 characters); `413` for a body over 8 KiB; `429` `too_many_attempts` (with `Retry-After`) after 5 failures from the same username and address |
 | POST | `/auth/logout` | Ends the session and clears the cookie (`204`) |
-| GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password }`, or `401` |
+| GET | `/auth/me` | The signed-in user: `{ id, username, email, role, must_change_password, preferences }`, or `401` |
 | POST | `/auth/change-password` | `{ current_password, new_password }` (10+ characters): clears `must_change_password` and signs out the user's other sessions (`204`) |
+| PATCH | `/preferences` | Your own interface choices: `{ theme?, library_sort?, collection_sort? }`. Fields left out keep their value. Returns all of them, the same object as `preferences` in `/auth/me` and the login response; a field that was never chosen is missing. `theme` is `light` or `dark`; sorts are the UI's names, such as `size-desc` (`400` `invalid_sort`) |
 
 ### API tokens
 

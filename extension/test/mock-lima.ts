@@ -77,7 +77,7 @@ export function createLimaMock(options: LimaMockOptions = {}) {
     }
 
     if (req.method === 'GET' && req.path === '/auth/me') {
-      return { status: 200, body: { id: 'u1', username, role, email: null, must_change_password: false } satisfies Me };
+      return { status: 200, body: { id: 'u1', username, role, email: null, must_change_password: false, preferences: {} } satisfies Me };
     }
     if (req.path.startsWith('/imports') && req.method !== 'GET' && accounts && role === 'viewer') {
       return error(403, 'insufficient_role', 'This needs the member role or higher');
