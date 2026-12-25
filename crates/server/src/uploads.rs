@@ -4,6 +4,7 @@
 //! When the last byte arrives the `.part` is moved into the bundle and listed in its
 //! `meta.json`; the JSON is removed.
 
+use std::collections::HashSet;
 use std::io::Error;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -130,15 +131,17 @@ pub async fn find(paths: &Paths, id: &str) -> std::io::Result<Option<(UploadFile
     Ok(files.read().await?.map(|info| (files, info)))
 }
 
-/// Deletes uploads created more than [`MAX_AGE_HOURS`] ago. Returns how many went.
-pub async fn cleanup(paths: &Paths) -> std::io::Result<usize> {
+/// Deletes uploads created more than [`MAX_AGE_HOURS`] ago. Returns how many went, and the
+/// bundles the remaining ones will finish into.
+pub async fn cleanup(paths: &Paths) -> std::io::Result<(usize, HashSet<String>)> {
+    let mut removed = 0;
+    let mut bundles = HashSet::new();
     let mut entries = match fs::read_dir(paths.uploads()).await {
         Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((removed, bundles)),
         Err(e) => return Err(e),
     };
     let now = OffsetDateTime::now_utc();
-    let mut removed = 0;
     while let Some(entry) = entries.next_entry().await? {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
@@ -150,30 +153,52 @@ pub async fn cleanup(paths: &Paths) -> std::io::Result<usize> {
         let Some(files) = UploadFiles::of(paths, id) else {
             continue;
         };
-        let Some(info) = files.read().await? else {
-            continue;
+        // An unreadable JSON (a full disk can leave one) must not stop the cleanup: it goes by
+        // the file's own date.
+        let info = files.read().await.ok().flatten();
+        let created = info
+            .as_ref()
+            .and_then(|info| OffsetDateTime::parse(&info.created_at, &Rfc3339).ok());
+        let created = match created {
+            Some(created) => created,
+            None => match entry.metadata().await.and_then(|m| m.modified()) {
+                Ok(modified) => modified.into(),
+                Err(_) => continue,
+            },
         };
-        let old = OffsetDateTime::parse(&info.created_at, &Rfc3339)
-            .map(|created| (now - created).whole_hours() >= MAX_AGE_HOURS)
-            .unwrap_or(false);
-        if old {
-            files.remove().await?;
+        if (now - created).whole_hours() < MAX_AGE_HOURS {
+            bundles.extend(info.map(|info| info.bundle_id));
+        } else if let Err(e) = files.remove().await {
+            tracing::warn!("Could not remove the abandoned upload {id}: {e}");
+        } else {
             removed += 1;
         }
     }
-    Ok(removed)
+    Ok((removed, bundles))
 }
 
-/// Runs [`cleanup`] now, then every hour.
+/// Deletes abandoned uploads, then abandoned bundles. Runs now, then every hour.
 pub fn spawn_cleanup(state: AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            match cleanup(&state.paths).await {
+            let in_use = match cleanup(&state.paths).await {
+                Ok((removed, in_use)) => {
+                    if removed > 0 {
+                        tracing::info!("Removed {removed} abandoned upload(s)");
+                    }
+                    in_use
+                }
+                Err(e) => {
+                    tracing::warn!("Cleaning up abandoned uploads failed: {e}");
+                    continue;
+                }
+            };
+            match crate::bundles::cleanup(&state.paths, &in_use).await {
                 Ok(0) => {}
-                Ok(n) => tracing::info!("Removed {n} abandoned upload(s)"),
-                Err(e) => tracing::warn!("Cleaning up abandoned uploads failed: {e}"),
+                Ok(n) => tracing::info!("Removed {n} bundle(s) that were never imported"),
+                Err(e) => tracing::warn!("Cleaning up bundles failed: {e}"),
             }
         }
     });

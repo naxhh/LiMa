@@ -296,3 +296,71 @@ async fn terminating_drops_the_partial_bytes() {
         .unwrap();
     assert_eq!(app.send_response(req).await.0, StatusCode::NOT_FOUND);
 }
+
+/// Makes a file or folder look last changed `hours` ago.
+fn age(path: &std::path::Path, hours: u64) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+    std::fs::File::open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn bundles_nobody_imported_are_deleted_after_a_day() {
+    let app = TestApp::new().await;
+    let paths = &app.state.paths;
+    let dir = |id: &str| paths.bundle(id).unwrap();
+
+    let abandoned = app.upload(&[("a.stl", b"abc")]).await;
+    age(&dir(&abandoned), 25);
+    let recent = app.upload(&[("a.stl", b"abc")]).await;
+    age(&dir(&recent), 23);
+    // Nothing joined it for a day, but a file is still on its way.
+    let uploading = new_bundle(&app).await;
+    create_upload(&app, &uploading, "big.stl", 3, 0).await;
+    age(&dir(&uploading), 25);
+    // Not something LiMa put there.
+    let other = paths.bundles().join("notes");
+    std::fs::create_dir(&other).unwrap();
+    age(&other, 25);
+
+    let (uploads, in_use) = crate::uploads::cleanup(paths).await.unwrap();
+    assert_eq!(uploads, 0);
+    assert_eq!(crate::bundles::cleanup(paths, &in_use).await.unwrap(), 1);
+    assert!(!dir(&abandoned).exists());
+    assert!(dir(&recent).join("a.stl").exists());
+    assert!(dir(&uploading).exists() && other.exists());
+}
+
+#[tokio::test]
+async fn an_unreadable_upload_does_not_stop_the_cleanup() {
+    let app = TestApp::new().await;
+    let uploads = app.state.paths.uploads();
+    let bundle_id = new_bundle(&app).await;
+    let file = |url: &str, extension: &str| {
+        uploads.join(format!("{}.{extension}", url.rsplit('/').next().unwrap()))
+    };
+
+    // As a full disk leaves them: the JSON was truncated and never written again.
+    let old = create_upload(&app, &bundle_id, "old.stl", 3, 0).await;
+    std::fs::write(file(&old, "json"), "").unwrap();
+    age(&file(&old, "json"), 25);
+    let new = create_upload(&app, &bundle_id, "new.stl", 3, 0).await;
+    std::fs::write(file(&new, "json"), "").unwrap();
+    // And a plain expired one.
+    let expired = create_upload(&app, &bundle_id, "expired.stl", 3, 0).await;
+    let json = std::fs::read_to_string(file(&expired, "json")).unwrap();
+    let mut info: serde_json::Value = serde_json::from_str(&json).unwrap();
+    info["created_at"] = "2026-01-01T00:00:00Z".into();
+    std::fs::write(file(&expired, "json"), info.to_string()).unwrap();
+
+    assert_eq!(
+        crate::uploads::cleanup(&app.state.paths).await.unwrap().0,
+        2
+    );
+    for gone in [&old, &expired] {
+        assert!(!file(gone, "json").exists() && !file(gone, "part").exists());
+    }
+    assert!(file(&new, "part").exists());
+}

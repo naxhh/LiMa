@@ -1,8 +1,10 @@
 //! Bundles: files staged under `<state>/bundles/<id>/` with a `meta.json`, before they're
 //! imported into a project (uploads, URL imports, extracted zips).
 
+use std::collections::HashSet;
 use std::io::Error;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use lima_domain::config::Paths;
 use lima_domain::models::asset::asset_kind;
@@ -18,6 +20,38 @@ pub async fn create(paths: &Paths) -> std::io::Result<String> {
     fs::create_dir_all(&dir).await?;
     write_bundle_meta(&dir, Vec::new()).await?;
     Ok(id)
+}
+
+/// Deletes bundles nobody imported: nothing was added to them for
+/// [`MAX_AGE_HOURS`](crate::uploads::MAX_AGE_HOURS), and no upload in `in_use` will still finish
+/// into them. Returns how many went.
+pub async fn cleanup(paths: &Paths, in_use: &HashSet<String>) -> std::io::Result<usize> {
+    let mut entries = match fs::read_dir(paths.bundles()).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let max_age = Duration::from_secs(crate::uploads::MAX_AGE_HOURS as u64 * 3600);
+    let mut removed = 0;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(dir) = paths.bundle(&name).filter(|_| !in_use.contains(&name)) else {
+            continue;
+        };
+        // A folder's date changes whenever a file joins or leaves it.
+        let idle = match entry.metadata().await.and_then(|m| m.modified()) {
+            Ok(modified) => modified.elapsed().unwrap_or_default(),
+            Err(_) => continue,
+        };
+        if idle < max_age {
+            continue;
+        }
+        match fs::remove_dir_all(&dir).await {
+            Ok(()) => removed += 1,
+            Err(e) => tracing::warn!("Could not remove the abandoned bundle {name}: {e}"),
+        }
+    }
+    Ok(removed)
 }
 
 /// A plain file name: no paths, no `..`.

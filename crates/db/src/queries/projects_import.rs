@@ -171,7 +171,7 @@ pub async fn import_assets_from_bundle(
         return Err(ImportFromBundleError::DatabaseError(e));
     }
 
-    // Ignore the error. Files have been imported correctly and the cron job will take care of cleaning up if needed.
+    // Ignore the error. Files have been imported correctly and the hourly cleanup removes what is left.
     let _ = fs::remove_dir_all(&bundle_folder).await.ok();
 
     Ok(built_assets)
