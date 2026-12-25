@@ -8447,6 +8447,16 @@
               }
             },
             "description": "Failed creating the upload files"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)"
           }
         },
         "tags": [
@@ -8652,6 +8662,16 @@
               }
             },
             "description": "Failed writing the chunk"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)"
           }
         },
         "tags": [

@@ -6,6 +6,7 @@ mod auth;
 mod collection_cleanup;
 mod collections;
 mod delivery;
+mod disk;
 mod duplicates;
 mod import_lookup;
 mod integration_tokens;
@@ -31,6 +32,7 @@ use axum::{
     body::Body,
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode},
 };
+use lima_domain::disk::DiskGuard;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -57,11 +59,17 @@ impl TestApp {
     /// An app whose trash keeps deleted projects for `trash_days` (0 = off: deletes are final).
     pub async fn with_trash_days(trash_days: u64) -> Self {
         let dir = std::env::temp_dir().join(format!("lima-api-test-{}", uuid::Uuid::new_v4()));
-        Self::at(dir, trash_days).await
+        Self::at(dir, trash_days, DiskGuard::new(0)).await
+    }
+
+    /// An app that thinks its disks have the free space `disk` says.
+    pub async fn with_disk(disk: DiskGuard) -> Self {
+        let dir = std::env::temp_dir().join(format!("lima-api-test-{}", uuid::Uuid::new_v4()));
+        Self::at(dir, 30, disk).await
     }
 
     /// An app over `dir/library` with its own state in `dir/<random>`.
-    async fn at(dir: PathBuf, trash_days: u64) -> Self {
+    async fn at(dir: PathBuf, trash_days: u64, disk: DiskGuard) -> Self {
         let state_dir = dir.join(format!("state-{}", uuid::Uuid::new_v4()));
         let lookup = |key: &str| match key {
             "LIMA_LIBRARY_DIR" => Some(dir.join("library").display().to_string()),
@@ -92,6 +100,7 @@ impl TestApp {
             backup_keep: 7,
             watcher: false,
             upload_max_bytes: crate::uploads::DEFAULT_MAX_BYTES,
+            disk,
         };
 
         let state = AppState::new(db, paths, &settings).await.unwrap();
@@ -192,7 +201,7 @@ impl TestApp {
     /// A fresh database over the same library, as after losing the database.
     pub async fn rebuilt(mut self) -> Self {
         self.keep_dir = true;
-        Self::at(self.dir.clone(), 30).await
+        Self::at(self.dir.clone(), 30, DiskGuard::new(0)).await
     }
 
     pub fn library(&self) -> PathBuf {

@@ -15,6 +15,7 @@ use axum::{
 };
 use base64::Engine;
 use futures_util::StreamExt;
+use lima_domain::disk::DiskFull;
 use tokio::fs;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 
@@ -127,6 +128,7 @@ pub async fn upload_capabilities(State(state): State<AppState>) -> Response {
         (status = 412, description = "Tus-Resumable is missing or not 1.0.0", body = ApiErrorBody),
         (status = 413, description = "The upload is larger than Tus-Max-Size", body = ApiErrorBody),
         (status = 500, description = "Failed creating the upload files", body = ApiErrorBody),
+        (status = 507, description = "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)", body = ApiErrorBody),
     )
 )]
 pub async fn create_upload(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -221,6 +223,10 @@ pub async fn create_upload(State(state): State<AppState>, headers: HeaderMap) ->
         ));
     }
 
+    if let Err(e) = state.disk.check(&state.paths.state, length as u64) {
+        return error_response(e.into());
+    }
+
     match crate::uploads::create(&state.paths, length, bundle_id, filename, mtime).await {
         Ok((id, _, _)) => {
             let mut response = empty_response(StatusCode::CREATED);
@@ -290,6 +296,7 @@ pub async fn upload_status(
         (status = 412, description = "Tus-Resumable is missing or not 1.0.0", body = ApiErrorBody),
         (status = 415, description = "Content-Type is not application/offset+octet-stream", body = ApiErrorBody),
         (status = 500, description = "Failed writing the chunk", body = ApiErrorBody),
+        (status = 507, description = "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)", body = ApiErrorBody),
     )
 )]
 pub async fn upload_patch(
@@ -369,6 +376,12 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
         );
     }
 
+    // The rest must still fit: other uploads may have used the space since this one was created.
+    let remaining = (info.length - info.offset).max(0) as u64;
+    if let Err(e) = state.disk.check(&state.paths.state, remaining) {
+        return error_response(e.into());
+    }
+
     let mut file = match fs::OpenOptions::new().write(true).open(&files.part).await {
         Ok(file) => file,
         Err(e) => {
@@ -397,6 +410,7 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
     // offset is stored as chunks land, so a broken stream leaves a resumable upload.
     let mut offset = info.offset;
     let mut failure: Option<ApiErrorResponse> = None;
+    let mut meter = state.disk.meter(&state.paths.state);
     let mut stream = body.into_data_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = match chunk {
@@ -419,6 +433,11 @@ async fn patch_upload(state: &AppState, upload_id: &str, requested: i64, body: B
                 "upload_exceeds_length",
                 "The body is longer than Upload-Length.",
             ));
+            break;
+        }
+        if let Err(e) = meter.before_write(chunk.len() as u64) {
+            let needed = (info.length - offset) as u64;
+            failure = Some(DiskFull { needed, ..e }.into());
             break;
         }
         if let Err(e) = file.write_all(&chunk).await {

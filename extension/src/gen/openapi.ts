@@ -6151,6 +6151,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes) */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     upload_capabilities: {
@@ -6318,6 +6327,15 @@ export interface operations {
             };
             /** @description Failed writing the chunk */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes) */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };

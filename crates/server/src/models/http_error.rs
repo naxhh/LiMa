@@ -1,4 +1,5 @@
 use axum::{Json, http::StatusCode, response::IntoResponse, response::Response};
+use lima_domain::disk::DiskFull;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -41,6 +42,22 @@ impl ApiErrorResponse {
     pub fn with_details(mut self, details: serde_json::Value) -> Self {
         self.details = Some(details);
         self
+    }
+}
+
+/// A write that would leave too little space free on its disk.
+impl From<DiskFull> for ApiErrorResponse {
+    fn from(e: DiskFull) -> Self {
+        tracing::warn!("Refused a write: {e}. LIMA_MIN_FREE_BYTES sets how much is kept free");
+        Self::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "insufficient_storage",
+            "Not enough disk space on the server. Ask an admin to free some space.",
+        )
+        .with_details(serde_json::json!({
+            "needed_bytes": e.needed,
+            "available_bytes": e.available,
+        }))
     }
 }
 

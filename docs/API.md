@@ -229,6 +229,10 @@ Every response carries `Tus-Resumable: 1.0.0`. The largest upload is
 `LIMA_UPLOAD_MAX_BYTES` (default 20 GiB), and unfinished uploads are deleted after 24 hours. So is a bundle
 that was not imported within 24 hours of its last file.
 
+An upload that would leave less than `LIMA_MIN_FREE_BYTES` (default 1 GiB) free on the disk is refused
+with `507 insufficient_storage` and `details: {needed_bytes, available_bytes}`, when it is created or
+at a later `PATCH`. What was stored stays, so it can go on once there is space.
+
 | Method | Path | Purpose |
 |--------|------|---------|
 | OPTIONS | `/uploads` | Capabilities: `Tus-Version`, `Tus-Extension`, `Tus-Max-Size` |

@@ -13,7 +13,7 @@ fn base64(text: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(text)
 }
 
-fn metadata(bundle_id: &str, filename: &str, mtime: u64) -> String {
+pub fn metadata(bundle_id: &str, filename: &str, mtime: u64) -> String {
     format!(
         "bundle_id {},filename {},mtime {}",
         base64(bundle_id),
@@ -70,7 +70,7 @@ pub async fn patch(
     (status, headers)
 }
 
-async fn head(app: &TestApp, url: &str) -> (StatusCode, axum::http::HeaderMap) {
+pub async fn head(app: &TestApp, url: &str) -> (StatusCode, axum::http::HeaderMap) {
     let req = Request::head(url)
         .header("tus-resumable", "1.0.0")
         .body(Body::empty())
