@@ -68,22 +68,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/bundles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["create_bundle"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/bundles/new": {
         parameters: {
             query?: never;
@@ -1612,11 +1596,6 @@ export interface components {
             /** @description Synced collections first, soonest due first; then the others by name. */
             items: components["schemas"]["CollectionSyncItem"][];
         };
-        CreateBundleResponse: {
-            failed_files: string[];
-            files: string[];
-            id: string;
-        };
         CreateCollectionRequest: {
             /** @description Up to 2000 characters. */
             description?: string | null;
@@ -2625,49 +2604,6 @@ export interface operations {
             };
             /** @description Not signed in */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorBody"];
-                };
-            };
-        };
-    };
-    create_bundle: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Set of files to upload using files or files[] fields. */
-        requestBody?: {
-            content: {
-                "multipart/form-data": unknown;
-            };
-        };
-        responses: {
-            /** @description Bundle created. Some files may have failed check payload */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CreateBundleResponse"];
-                };
-            };
-            /** @description Errors on the received files */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorBody"];
-                };
-            };
-            /** @description Failed creating files or folders */
-            500: {
                 headers: {
                     [name: string]: unknown;
                 };

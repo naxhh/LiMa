@@ -23,14 +23,14 @@ fn metadata(bundle_id: &str, filename: &str, mtime: u64) -> String {
 }
 
 /// An empty bundle ready for resumable uploads.
-async fn new_bundle(app: &TestApp) -> String {
+pub async fn new_bundle(app: &TestApp) -> String {
     let (status, body) = app.request(Method::POST, "/api/bundles/new", None).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     body["id"].as_str().unwrap().to_string()
 }
 
 /// Starts uploading one file; returns its URL from the Location header.
-async fn create_upload(
+pub async fn create_upload(
     app: &TestApp,
     bundle_id: &str,
     filename: &str,
@@ -54,7 +54,7 @@ async fn create_upload(
         .to_string()
 }
 
-async fn patch(
+pub async fn patch(
     app: &TestApp,
     url: &str,
     offset: i64,
@@ -153,7 +153,7 @@ async fn a_large_file_resumes_and_imports() {
     );
     assert_eq!(std::fs::read(bundle_dir.join("model.stl")).unwrap(), data);
 
-    // And the bundle imports into a project like a multipart one.
+    // And the bundle imports into a project.
     let id = app.project("Resumable").await;
     let imported = app
         .post(

@@ -217,7 +217,6 @@ A collection has an `owner_id` and `owner` (username), a `visibility` (`shared` 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/bundles` | Create a new bundle and upload files (multipart) |
 | POST | `/bundles/new` | Create an empty bundle (`{id}`) for resumable uploads |
 | DELETE | `/bundles/{bundle_id}` | Delete bundle and staged files |
 

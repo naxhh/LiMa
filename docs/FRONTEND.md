@@ -83,7 +83,7 @@ The frontend is intentionally secondary to the backend; it should *work well*, n
 Single modal dialog orchestrating multiple API calls:
 
 1. **Upload files**
-   - `POST /bundles` (multipart)
+   - `POST /bundles/new`, then one resumable upload per file (`/uploads`)
 2. **Create project metadata**
    - `POST /projects`
 3. **Import bundle**

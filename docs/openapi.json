@@ -1179,31 +1179,6 @@
         ],
         "type": "object"
       },
-      "CreateBundleResponse": {
-        "properties": {
-          "failed_files": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "files": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "files",
-          "failed_files"
-        ],
-        "type": "object"
-      },
       "CreateCollectionRequest": {
         "properties": {
           "description": {
@@ -4185,52 +4160,6 @@
         },
         "tags": [
           "Auth"
-        ]
-      }
-    },
-    "/api/bundles": {
-      "post": {
-        "operationId": "create_bundle",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {}
-          },
-          "description": "Set of files to upload using files or files[] fields."
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreateBundleResponse"
-                }
-              }
-            },
-            "description": "Bundle created. Some files may have failed check payload"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "Errors on the received files"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "Failed creating files or folders"
-          }
-        },
-        "tags": [
-          "routes::bundle_create"
         ]
       }
     },

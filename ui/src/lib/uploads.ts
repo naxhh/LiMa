@@ -7,7 +7,6 @@ const CHUNK_SIZE = 50 * 1024 * 1024;
 const MAX_PARALLEL = 3;
 const RETRY_DELAYS = [0, 1000, 3000, 5000, 10000];
 
-/** Same shape as `POST /api/bundles`. */
 export type UploadBundleResponse = {
   id: string;
   files: string[];
