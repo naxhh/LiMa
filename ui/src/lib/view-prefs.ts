@@ -1,8 +1,8 @@
 /**
  * Sort order for project grids.
- * The URL wins (bookmarkable views); otherwise the last explicit choice from localStorage.
+ * The URL wins (bookmarkable views); otherwise the user's last choice, kept in their account.
  */
-import * as React from "react";
+import { usePreferences } from "@/lib/preferences";
 
 export type SortOption = { id: string; label: string; sort: string; order: "asc" | "desc" };
 
@@ -34,47 +34,26 @@ export const COLLECTION_SORTS: SortOption[] = [
 /** Projects loaded per infinite-scroll batch. */
 export const PAGE_SIZE = 48;
 
-type Stored = { sortId?: string };
-
-function read<T>(key: string): T | null {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? "null") as T | null;
-  } catch {
-    return null;
-  }
-}
-
-function write(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Not available (private mode etc.): the URL still works.
-  }
-}
-
 /**
- * The current sort for one kind of page (`storageKey`), from the URL params `sort` and
- * `order`, else the stored choice, else the default. `chooseSort` returns the URL changes
- * to apply and remembers the choice.
+ * The current sort for one kind of page: from the URL params `sort` and `order`, else the
+ * user's last choice (`preference`), else the default. `chooseSort` returns the URL changes to
+ * apply and remembers the choice.
  */
-export function useViewPrefs(storageKey: string, options: SortOption[], params: URLSearchParams) {
-  const [stored] = React.useState(() => read<Stored>(storageKey) ?? {});
-  const fallbackSort = options.find((o) => o.id === stored.sortId) ?? options[0];
+export function useViewPrefs(preference: "library_sort" | "collection_sort", options: SortOption[], params: URLSearchParams) {
+  const [preferences, savePreferences] = usePreferences();
+  const fallbackSort = options.find((o) => o.id === preferences[preference]) ?? options[0];
   const sortParam = params.get("sort");
   const orderParam = params.get("order");
   const sort =
     options.find((o) => o.sort === sortParam && o.order === orderParam) ?? (sortParam ? options[0] : fallbackSort);
 
-  const remember = (change: Stored) => write(storageKey, { ...read<Stored>(storageKey), ...change });
-
   return {
     sort,
-    /** URL changes for picking a sort (the default clears the params). */
-    chooseSort(id: string): Record<string, string | null> {
+    /** URL changes for picking a sort. */
+    chooseSort(id: string): Record<string, string> {
       const o = options.find((x) => x.id === id) ?? options[0];
-      remember({ sortId: o.id });
-      const isDefault = o.id === options[0].id;
-      return { sort: isDefault ? null : o.sort, order: isDefault ? null : o.order };
+      savePreferences({ [preference]: o.id });
+      return { sort: o.sort, order: o.order };
     },
   };
 }

@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 
 import { cn } from "@/lib/utils";
 import { useAuthUser, useCan, useLogout } from "@/lib/auth";
+import { usePreferences } from "@/lib/preferences";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,7 +38,13 @@ export function UserMenu() {
   const isAdmin = useCan()("admin");
   const logout = useLogout();
   const { resolvedTheme, setTheme } = useTheme();
+  const [, savePreferences] = usePreferences();
   const dark = resolvedTheme !== "light";
+  const switchTheme = () => {
+    const theme = dark ? "light" : "dark";
+    setTheme(theme);
+    savePreferences({ theme });
+  };
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -72,7 +79,7 @@ export function UserMenu() {
             </Link>
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem onSelect={() => setTheme(dark ? "light" : "dark")}>
+        <DropdownMenuItem onSelect={switchTheme}>
           {dark ? <Sun /> : <Moon />}
           {dark ? "Switch to light theme" : "Switch to dark theme"}
         </DropdownMenuItem>

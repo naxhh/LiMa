@@ -90,7 +90,7 @@ export function ProjectsPage() {
   }, [searchParams, tagsQ.data, setSearchParams]);
 
   // Sort: from the URL, else the last choice, else the default.
-  const view = useViewPrefs("lima.projects.view", LIBRARY_SORTS, searchParams);
+  const view = useViewPrefs("library_sort", LIBRARY_SORTS, searchParams);
   const sortOption = view.sort;
   const searching = hasFreeWords(debouncedQ);
   const hasQuery = query.trim().length > 0;
