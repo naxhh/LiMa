@@ -3,9 +3,10 @@ import { Link, useNavigate } from "react-router-dom";
 import { Lock, Plus, Star } from "lucide-react";
 
 import { useAuthUser, useCan } from "@/lib/auth";
-import { useCollections } from "@/lib/collections";
+import { useCollections, useMineOnly } from "@/lib/collections";
 import { timeAgo } from "@/lib/format";
 import { apiErrorMessage } from "@/lib/tags";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PageBody, PageHero } from "@/components/layout";
 import { CollectionMosaic } from "@/components/collection-mosaic";
@@ -17,7 +18,10 @@ export function CollectionsPage() {
   const canEdit = useCan()("edit");
   const me = useAuthUser();
   const [creating, setCreating] = React.useState(false);
-  const collections = collectionsQ.data ?? [];
+  const [mineOnly, setMineOnly] = useMineOnly();
+  const all = collectionsQ.data ?? [];
+  const mine = all.filter((c) => c.owner_id === me.id);
+  const collections = mineOnly ? mine : all;
 
   return (
     <div>
@@ -33,7 +37,7 @@ export function CollectionsPage() {
           <div className="text-sm text-destructive">Failed to load collections: {apiErrorMessage(collectionsQ.error)}</div>
         ) : null}
 
-        {!collectionsQ.isLoading && !collectionsQ.isError && collections.length === 0 ? (
+        {!collectionsQ.isLoading && !collectionsQ.isError && all.length === 0 ? (
           <div className="bg-dots rounded-xl border border-dashed p-10 text-center">
             <div className="font-display text-xl font-semibold">No collections yet</div>
             <p className="mt-2 text-sm text-muted-foreground">
@@ -45,6 +49,28 @@ export function CollectionsPage() {
                 Create your first collection
               </Button>
             ) : null}
+          </div>
+        ) : null}
+
+        {mine.length < all.length ? (
+          <div role="group" aria-label="Show collections" className="mb-5 flex gap-2">
+            {[
+              { label: "All", value: false },
+              { label: "Mine", value: true },
+            ].map((o) => (
+              <button
+                key={o.label}
+                type="button"
+                aria-pressed={mineOnly === o.value}
+                onClick={() => setMineOnly(o.value)}
+                className={cn(
+                  "h-8 cursor-pointer rounded-full border px-3 text-[13px] transition-colors",
+                  mineOnly === o.value ? "border-signal bg-signal-soft" : "border-input bg-card hover:border-dim",
+                )}
+              >
+                {o.label}
+              </button>
+            ))}
           </div>
         ) : null}
 

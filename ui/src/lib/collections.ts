@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import type { components } from "@/gen/openapi";
@@ -14,6 +15,28 @@ export function useCollections() {
     queryKey: COLLECTIONS_QUERY_KEY,
     queryFn: async () => (await apiGet<ListCollectionsResponse>("/collections")).items,
   });
+}
+
+const MINE_KEY = "lima.collections.mine";
+
+/** Whether the collections page shows only the user's own collections, remembered per browser. Off by default. */
+export function useMineOnly(): [boolean, (next: boolean) => void] {
+  const [mineOnly, setMineOnly] = React.useState(() => {
+    try {
+      return localStorage.getItem(MINE_KEY) === "1";
+    } catch {
+      return false; // storage unavailable
+    }
+  });
+  const update = (next: boolean) => {
+    setMineOnly(next);
+    try {
+      localStorage.setItem(MINE_KEY, next ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  return [mineOnly, update];
 }
 
 /** A collection and its projects, optionally sorted (`sort`/`order` as the API takes them). */
