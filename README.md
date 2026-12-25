@@ -184,7 +184,7 @@ Sign-in attempts are throttled per username and address; behind a proxy the addr
 
 ## Users and roles
 
-Everyone has an account menu next to the **+ New** button (profile, light and dark theme, sign out); the **Profile** page also changes your password. Admins manage people on the **Users** tab of the Admin area (`/admin/users`, also in the account menu). A new user gets a random
+Everyone has an account menu next to the **+ New** button (profile, light and dark theme, sign out); the **Profile** page also changes your password. Your theme and the sort you last picked for the library and for collections follow your account to other browsers. Admins manage people on the **Users** tab of the Admin area (`/admin/users`, also in the account menu). A new user gets a random
 temporary password, shown to the admin once; they choose their own at first sign in. Users are
 never deleted, only disabled, which signs them out at once. The last active admin can't be
 disabled or demoted, and an admin can't disable or demote themselves.

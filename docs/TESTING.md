@@ -149,7 +149,7 @@ running (`LIMA_URL`, no `webServer`) and assert behaviour, not pixels. They sign
 through the API where that is faster, and name everything with a random suffix, so they run in
 parallel and against a server that keeps its data. The flows: `01-sign-in` (with the forced password
 change), `02-create-project`, `03-upload-files` (tus), `04-viewer` (WebGL canvas is not blank),
-`05-tag-and-search`, `06-collection`, `07-delete-restore`, `08-command-palette`, `09-phone`. Chromium
+`05-tag-and-search`, `06-collection`, `07-delete-restore`, `08-command-palette`, `09-phone`, `10-preferences`. Chromium
 runs with software GL (`--use-angle=swiftshader`), so the viewer works without a GPU.
 `FLOWS_MODE=release pnpm test:flows` (`pnpm test:flows:release`) also runs Firefox (the viewer flow
 skips itself in a Firefox without WebGL) and widths 1440, 1024, 768 and 390.

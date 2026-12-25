@@ -44,7 +44,7 @@ The frontend is intentionally secondary to the backend; it should *work well*, n
 ### Theming
 - **next-themes**
   - Light / Dark / System theme support
-  - Stored in `localStorage`
+  - Stored in the user's account (`PATCH /api/preferences`); `localStorage` keeps a copy for the first paint and the login screen
   - Minimal setup, no custom theme logic
 
 ### API Integration

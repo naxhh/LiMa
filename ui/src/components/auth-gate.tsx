@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useTheme } from "next-themes";
 
 import { AuthUserContext, useAuthInvalidation, useMe } from "@/lib/auth";
 import { ChangePasswordScreen, LoginScreen } from "@/components/auth-screens";
@@ -10,6 +11,15 @@ import { ChangePasswordScreen, LoginScreen } from "@/components/auth-screens";
 export function AuthGate({ children }: { children: React.ReactNode }) {
   useAuthInvalidation();
   const me = useMe();
+
+  // The account's theme wins over the one this browser last used.
+  // Only when the account's changes: `setTheme` is new after every switch, and running then would undo it.
+  const { setTheme } = useTheme();
+  const applyTheme = React.useEffectEvent(setTheme);
+  const theme = me.data?.preferences.theme;
+  React.useEffect(() => {
+    if (theme) applyTheme(theme);
+  }, [theme]);
 
   if (me.isPending) return null;
   if (me.isError) {

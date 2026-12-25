@@ -47,7 +47,7 @@ function CollectionDetailInner({ id }: { id: string }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const view = useViewPrefs("lima.collection.view", COLLECTION_SORTS, searchParams);
+  const view = useViewPrefs("collection_sort", COLLECTION_SORTS, searchParams);
   const collectionQ = useCollection(id, view.sort.id === COLLECTION_SORTS[0].id ? undefined : view.sort);
   const c = collectionQ.data;
   const selection = useSelection(c?.projects.map((p) => p.id) ?? []);
