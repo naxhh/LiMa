@@ -9,27 +9,38 @@ import { ImportAssetsDialog } from "./import-assets-dialog";
 
 /** What the server answers per file name: an error body, or null for no answer at all. Others upload fine. */
 const refused = vi.hoisted(() => new Map<string, string | null>());
+/** Uploads told to delete what they had stored. */
+const terminated = vi.hoisted(() => [] as string[]);
 
 vi.mock("tus-js-client", () => {
   class DetailedError extends Error {
     originalResponse: unknown;
+    aborted = false;
     constructor(body: string | null) {
       super("tus");
-      this.originalResponse = body === null ? null : { getBody: () => body, getStatus: () => 413 };
+      this.originalResponse =
+        body === null ? null : { getBody: () => (this.aborted ? "" : body), getStatus: () => (this.aborted ? 0 : 413) };
     }
   }
   class Upload {
     file: File;
+    error?: DetailedError;
     options: { onSuccess: () => void; onError: (e: Error) => void };
     constructor(file: File, options: Upload["options"]) {
       this.file = file;
       this.options = options;
     }
+    /** Like the real one, it takes the response away with the request. */
+    abort(terminate: boolean) {
+      if (this.error) this.error.aborted = true;
+      if (terminate) terminated.push(this.file.name);
+      return Promise.resolve();
+    }
     findPreviousUploads = () => Promise.resolve([]);
     start() {
       const answer = refused.get(this.file.name);
       if (answer === undefined) this.options.onSuccess();
-      else this.options.onError(new DetailedError(answer));
+      else this.options.onError((this.error = new DetailedError(answer)));
     }
   }
   return { DetailedError, Upload };
@@ -44,6 +55,7 @@ async function pick(...names: string[]) {
 
 beforeEach(() => {
   refused.clear();
+  terminated.length = 0;
   mockApi({ "POST /api/bundles/new": { id: "b1" }, "GET /api/tags": { items: [] } });
 });
 
@@ -70,6 +82,15 @@ describe("failed uploads", () => {
     await pick("big.stl");
     expect(await screen.findByRole("alert")).toHaveTextContent("Upload failed:");
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
+  });
+
+  it("says how much is missing on a full disk, and drops the partial upload", async () => {
+    const error = { code: "insufficient_storage", message: "Full.", details: { needed_bytes: 4 * 1024 ** 3, available_bytes: 1024 ** 3 } };
+    refused.set("big.stl", JSON.stringify({ error }));
+    renderApp(<ImportAssetsDialog projectId="p1" onImported={() => {}} open />);
+    await pick("big.stl");
+    expect(await screen.findByRole("alert")).toHaveTextContent("this needs 4.0 GB and 1.0 GB is available");
+    expect(terminated).toEqual(["big.stl"]);
   });
 
   it("doesn't create a project when nothing arrived", async () => {

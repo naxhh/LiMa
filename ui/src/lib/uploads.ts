@@ -1,6 +1,7 @@
 import * as tus from "tus-js-client";
 
 import { apiJson } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
 
 const ENDPOINT = "/api/uploads";
 const CHUNK_SIZE = 50 * 1024 * 1024;
@@ -20,12 +21,24 @@ function failureReason(error: unknown): string {
   const response = error instanceof tus.DetailedError ? error.originalResponse : null;
   if (!response) return "The connection failed.";
   try {
-    const message = (JSON.parse(response.getBody()) as { error?: { message?: string } }).error?.message;
-    if (message) return message;
+    const { error: refusal } = JSON.parse(response.getBody()) as {
+      error?: { code?: string; message?: string; details?: { needed_bytes: number; available_bytes: number } };
+    };
+    if (refusal?.code === "insufficient_storage" && refusal.details) {
+      const { needed_bytes, available_bytes } = refusal.details;
+      return `Not enough disk space on the server: this needs ${formatBytes(needed_bytes)} and ${formatBytes(available_bytes)} is available. Ask an admin to free some space.`;
+    }
+    if (refusal?.message) return refusal.message;
   } catch {
     // Not from LiMa: a proxy in front of it, for instance.
   }
   return `Request failed (${response.getStatus()})`;
+}
+
+/** As tus does by default (0 is no answer), but a full disk won't have room a few seconds later either. */
+export function shouldRetry(status: number): boolean {
+  if (status === 507) return false;
+  return status < 400 || status >= 500 || status === 409 || status === 423;
 }
 
 function uploadFile(bundleId: string, file: File, onProgress: (sent: number) => void): Promise<void> {
@@ -40,7 +53,14 @@ function uploadFile(bundleId: string, file: File, onProgress: (sent: number) => 
         filename: file.name,
         mtime: String(file.lastModified),
       },
-      onError: (error) => reject(error),
+      onShouldRetry: (error) => shouldRetry(error.originalResponse?.getStatus() ?? 0) && navigator.onLine,
+      onError: (error) => {
+        // Read before `abort`, which clears the response.
+        const reason = failureReason(error);
+        // Nothing resumes it after this, and its bytes would take up space for a day.
+        void upload.abort(true).catch(() => {});
+        reject(new Error(reason));
+      },
       onProgress: (sent) => onProgress(sent),
       onSuccess: () => resolve(),
     });
@@ -53,7 +73,7 @@ function uploadFile(bundleId: string, file: File, onProgress: (sent: number) => 
         if (same) upload.resumeFromPreviousUpload(same);
         upload.start();
       },
-      (error: unknown) => reject(error),
+      (error: unknown) => reject(new Error(failureReason(error))),
     );
   });
 }
@@ -88,7 +108,7 @@ export async function uploadToBundle(
         });
         uploaded.push(file.name);
       } catch (error) {
-        failed.push({ name: file.name, reason: failureReason(error) });
+        failed.push({ name: file.name, reason: (error as Error).message });
       }
       report();
     }
