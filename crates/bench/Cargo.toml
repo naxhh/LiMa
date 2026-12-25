@@ -20,6 +20,7 @@ criterion = { version = "0.8", default-features = false, features = ["cargo_benc
 image = "0.25.9"
 jpeg-encoder = "0.7"
 lima-db = { version = "0.1.0", path = "../db" }
+lima-domain = { version = "0.1.0", path = "../domain" }
 lima-indexer = { version = "0.1.0", path = "../indexer" }
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio-rustls"] }
 tokio = { version = "1.49.0", features = ["rt", "time"] }

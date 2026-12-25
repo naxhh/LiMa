@@ -180,7 +180,7 @@ async fn start_background_tasks(state: &state::AppState, settings: &state::Setti
     match settings.disk.min_free() {
         0 => tracing::info!("Free disk space is not checked (LIMA_MIN_FREE_BYTES=0)"),
         bytes => tracing::info!(
-            "Uploads are refused when they would leave less than {} MiB free",
+            "Uploads and imports are refused when they would leave less than {} MiB free",
             bytes / (1024 * 1024)
         ),
     }

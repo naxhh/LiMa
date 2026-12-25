@@ -22,6 +22,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
+use crate::models::http_error::DISK_FULL_MESSAGE;
 use crate::routes::imports::{ModelImportError, import_model_now, now_rfc3339};
 use crate::routes::integrations::{self, TokenSet};
 use crate::state::AppState;
@@ -502,6 +503,9 @@ async fn run(
                     "makerworld_captcha",
                     "MakerWorld wants a captcha. Open the model page in a browser and pass it, then sync again.",
                 ));
+            }
+            Err(ModelImportError::DiskFull) => {
+                return Err(RunError::new("insufficient_storage", DISK_FULL_MESSAGE));
             }
             Err(ModelImportError::Other(e)) => {
                 tracing::warn!(

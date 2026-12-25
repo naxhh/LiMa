@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use futures_util::StreamExt;
+use lima_domain::disk::DiskGuard;
 use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 
@@ -129,6 +130,13 @@ pub enum ImportError {
     Io(#[from] std::io::Error),
 }
 
+impl ImportError {
+    /// The disk has no room for the file (or would be left with too little).
+    pub fn is_disk_full(&self) -> bool {
+        matches!(self, ImportError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull)
+    }
+}
+
 pub type Result<T> = std::result::Result<T, ImportError>;
 
 /// HTTP client shared by all importers.
@@ -213,6 +221,7 @@ pub async fn download_file(
     file: &RemoteFile,
     tokens: Tokens<'_>,
     dir: &Path,
+    disk: &DiskGuard,
 ) -> Result<PathBuf> {
     let dest = dir.join(&file.name);
     let url = match model.source {
@@ -233,11 +242,12 @@ pub async fn download_file(
                 file,
                 tokens.thingiverse.ok_or(ImportError::TokenMissing)?,
                 &dest,
+                disk,
             )
             .await;
         }
     };
-    download_to(client, &url, &dest).await
+    download_to(client, &url, &dest, disk).await
 }
 
 /// Downloads one of `model`'s images into `dir` under `image.name`.
@@ -246,23 +256,30 @@ pub async fn download_image(
     model: &RemoteModel,
     image: &RemoteImage,
     dir: &Path,
+    disk: &DiskGuard,
 ) -> Result<PathBuf> {
     let dest = dir.join(&image.name);
     match model.source {
-        Source::Thingiverse => thingiverse::download_image(client, &image.url, &dest).await,
-        _ => download_to(client, &image.url, &dest).await,
+        Source::Thingiverse => thingiverse::download_image(client, &image.url, &dest, disk).await,
+        _ => download_to(client, &image.url, &dest, disk).await,
     }
 }
 
 /// Downloads a public URL (images) into `dest`.
-pub async fn download_to(client: &reqwest::Client, url: &str, dest: &Path) -> Result<PathBuf> {
-    download_with(client.get(url), dest).await
+pub async fn download_to(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    disk: &DiskGuard,
+) -> Result<PathBuf> {
+    download_with(client.get(url), dest, disk).await
 }
 
-/// Sends `request` and streams the response body into `dest`.
+/// Sends `request` and streams the response body into `dest`, as long as `disk` has room for it.
 pub(crate) async fn download_with(
     request: reqwest::RequestBuilder,
     dest: &Path,
+    disk: &DiskGuard,
 ) -> Result<PathBuf> {
     let res = request.send().await?;
     if res.status() == reqwest::StatusCode::IM_A_TEAPOT {
@@ -284,11 +301,20 @@ pub(crate) async fn download_with(
         .get(reqwest::header::LAST_MODIFIED)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| httpdate::parse_http_date(v).ok());
+    let dir = dest.parent().unwrap_or(dest);
+    if let Some(size) = res.content_length() {
+        disk.check(dir, size).map_err(std::io::Error::from)?;
+    }
+    let mut meter = disk.meter(dir);
     let mut out = tokio::fs::File::create(dest).await?;
     let mut stream = res.bytes_stream();
     let written: std::result::Result<(), ImportError> = async {
         while let Some(chunk) = stream.next().await {
-            out.write_all(&chunk?).await?;
+            let chunk = chunk?;
+            meter
+                .before_write(chunk.len() as u64)
+                .map_err(std::io::Error::from)?;
+            out.write_all(&chunk).await?;
         }
         out.flush().await?;
         Ok(())
@@ -444,6 +470,8 @@ mod download_tests {
     use std::io::{Read, Write};
     use std::time::{Duration, UNIX_EPOCH};
 
+    use lima_domain::disk::DiskGuard;
+
     /// Serves one canned HTTP response on a random local port.
     fn serve_once(response: &'static str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -466,13 +494,37 @@ mod download_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dest = dir.join("file.stl");
 
-        super::download_to(&reqwest::Client::new(), &url, &dest)
+        super::download_to(&reqwest::Client::new(), &url, &dest, &DiskGuard::new(0))
             .await
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "solid");
         let modified = std::fs::metadata(&dest).unwrap().modified().unwrap();
         assert_eq!(modified, UNIX_EPOCH + Duration::from_secs(1_445_412_480));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn stops_when_the_disk_has_no_room() {
+        let dir = std::env::temp_dir().join(format!("lima-dl-full-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("file.stl");
+        // With and without the server saying how big the file is.
+        for (response, free) in [
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsolid",
+                104,
+            ),
+            ("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nsolid", 100),
+        ] {
+            let disk = DiskGuard::with_free_space(100, move |_| Some(free));
+            let url = serve_once(response);
+            let err = super::download_to(&reqwest::Client::new(), &url, &dest, &disk)
+                .await
+                .unwrap_err();
+            assert!(err.is_disk_full(), "{err}");
+            assert!(!dest.exists(), "nothing is left behind");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

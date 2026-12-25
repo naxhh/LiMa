@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use lima_db::queries::projects_detail::{self, ProjectAssetRow, ProjectDetailRow};
+use lima_domain::disk::DiskFull;
 use lima_domain::models::bundle::FileMeta;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -30,6 +31,7 @@ pub enum MergeError {
     BundleNotFound,
     EmptyBundle,
     MissingFile(String),
+    DiskFull(DiskFull),
     Io(String),
     Db(sqlx::Error),
 }
@@ -41,6 +43,7 @@ impl std::fmt::Display for MergeError {
             MergeError::BundleNotFound => write!(f, "bundle not found"),
             MergeError::EmptyBundle => write!(f, "the import has no files"),
             MergeError::MissingFile(name) => write!(f, "missing file in the import: {name}"),
+            MergeError::DiskFull(e) => write!(f, "{e}"),
             MergeError::Io(e) => write!(f, "filesystem error: {e}"),
             MergeError::Db(e) => write!(f, "database error: {e}"),
         }
@@ -50,6 +53,12 @@ impl std::fmt::Display for MergeError {
 impl From<sqlx::Error> for MergeError {
     fn from(e: sqlx::Error) -> Self {
         MergeError::Db(e)
+    }
+}
+
+impl From<DiskFull> for MergeError {
+    fn from(e: DiskFull) -> Self {
+        MergeError::DiskFull(e)
     }
 }
 
@@ -101,6 +110,9 @@ pub async fn update_from_bundle(
     }
 
     let project_dir = state.paths.project_dir(&project.folder_path);
+    // Before the first file is replaced, so a refusal leaves the project as it was.
+    let sizes: Vec<u64> = meta.files.iter().map(|f| f.size.max(0) as u64).collect();
+    state.disk.check_move(&bundle_dir, &project_dir, &sizes)?;
     let existing = projects_detail::get_project_assets(state.db.pool(), project_id).await?;
     let mut by_path: HashMap<String, ProjectAssetRow> = existing
         .into_iter()
@@ -252,7 +264,21 @@ pub async fn update_from_project(
     let keep_cover = keep.main_image_id.clone();
     let mut replaced_cover: Option<String> = None;
 
-    for asset in projects_detail::get_project_assets(state.db.pool(), source_id).await? {
+    let copied = projects_detail::get_project_assets(state.db.pool(), source_id).await?;
+    let needed = copied
+        .iter()
+        .filter(|a| {
+            let kept = by_path.get(&a.file_path);
+            !same_content(
+                kept.and_then(|k| k.file_hash.as_deref()),
+                a.file_hash.as_deref(),
+            )
+        })
+        .map(|a| a.size_bytes.max(0) as u64)
+        .sum();
+    state.disk.check(&state.paths.library, needed)?;
+
+    for asset in copied {
         let from = source_dir.join(&asset.file_path);
         if tokio::fs::metadata(&from).await.is_err() {
             continue;

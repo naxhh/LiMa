@@ -1764,7 +1764,7 @@ export interface components {
             done: number;
             duplicate?: null | components["schemas"]["DuplicateImport"];
             error?: string | null;
-            /** @description e.g. `bambu_login_required` or `makerworld_captcha`. */
+            /** @description e.g. `bambu_login_required`, `makerworld_captcha` or `insufficient_storage`. */
             error_code?: string | null;
             id: string;
             project_id: string;
@@ -3378,6 +3378,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes) */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     health_check: {
@@ -3535,6 +3544,15 @@ export interface operations {
             };
             /** @description The site answered unexpectedly */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes) */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5281,6 +5299,15 @@ export interface operations {
             };
             /** @description Service unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes) */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };

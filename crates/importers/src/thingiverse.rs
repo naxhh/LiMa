@@ -6,6 +6,7 @@
 //! look like one, so these requests say who they are instead of reusing the
 //! browser-like user agent.
 
+use lima_domain::disk::DiskGuard;
 use reqwest::header::{AUTHORIZATION, USER_AGENT};
 use serde::Deserialize;
 
@@ -149,8 +150,9 @@ pub async fn download_image(
     client: &reqwest::Client,
     url: &str,
     dest: &std::path::Path,
+    disk: &DiskGuard,
 ) -> Result<std::path::PathBuf> {
-    crate::download_with(client.get(url).header(USER_AGENT, AGENT), dest).await
+    crate::download_with(client.get(url).header(USER_AGENT, AGENT), dest, disk).await
 }
 
 pub(crate) fn to_model(t: Thing, files: Vec<File>, images: Vec<Image>) -> RemoteModel {
@@ -216,6 +218,7 @@ pub async fn download(
     file: &RemoteFile,
     token: &str,
     dest: &std::path::Path,
+    disk: &DiskGuard,
 ) -> Result<std::path::PathBuf> {
     let url = format!("{API}/files/{}/download", file.id);
     crate::download_with(
@@ -224,6 +227,7 @@ pub async fn download(
             .header(USER_AGENT, AGENT)
             .header(AUTHORIZATION, format!("Bearer {token}")),
         dest,
+        disk,
     )
     .await
 }
