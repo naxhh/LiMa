@@ -14,6 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { FailedUploads } from "@/components/failed-uploads";
 import { FileDropzone } from "@/components/file-dropzone";
 import { ZipExtractOptions } from "@/components/zip-extract-options";
 import { useZipPrefs, zipFields } from "@/lib/zip-prefs";
@@ -62,7 +63,9 @@ export function ImportAssetsDialog({
       return uploadToBundle(currentFiles, (sent, total) => setUploadProgress({ sent, total }));
     },
     onSuccess: (b) => {
-      setBundleId(b.id);
+      // With nothing uploaded there is nothing to import.
+      setBundleId(b.files.length > 0 ? b.id : null);
+      setMainImageName((name) => (b.failed.some((f) => f.name === name) ? "" : name));
     },
     onError: () => {
       setBundleId(null);
@@ -165,6 +168,8 @@ export function ImportAssetsDialog({
               </select>
             </div>
           ) : null}
+
+          <FailedUploads upload={createBundleM.data} />
 
           {createBundleM.isError ? (
             <div className="text-sm text-destructive">
