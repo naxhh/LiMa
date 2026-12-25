@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ZipExtractOptions } from "@/components/zip-extract-options";
 import { useZipPrefs, zipFields } from "@/lib/zip-prefs";
+import { FailedUploads } from "@/components/failed-uploads";
 import { FileDropzone } from "@/components/file-dropzone";
 import { TagChipInput } from "@/components/tag-chip-input";
 import {
@@ -88,7 +89,9 @@ export function CreateProjectDialog({
       return uploadToBundle(currentFiles, (sent, total) => setUploadProgress({ sent, total }));
     },
     onSuccess: (bundle: UploadBundleResponse) => {
-      setBundleId(bundle.id);
+      // With nothing uploaded there is nothing to import.
+      setBundleId(bundle.files.length > 0 ? bundle.id : null);
+      setMainImageName((name) => (bundle.failed.some((f) => f.name === name) ? "" : name));
       setBundleError(null);
     },
     onError: (e) => {
@@ -244,6 +247,8 @@ export function CreateProjectDialog({
                     : "Add files to create a bundle."}
               </div>
             )}
+
+            <FailedUploads upload={createBundleM.data} />
 
             {bundleError ? (
               <div className="text-sm text-destructive">

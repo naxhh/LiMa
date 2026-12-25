@@ -10,8 +10,23 @@ const RETRY_DELAYS = [0, 1000, 3000, 5000, 10000];
 export type UploadBundleResponse = {
   id: string;
   files: string[];
-  failed_files: string[];
+  failed: FailedUpload[];
 };
+
+export type FailedUpload = { name: string; reason: string };
+
+/** Why the server (or the network) refused an upload, in words for the user. */
+function failureReason(error: unknown): string {
+  const response = error instanceof tus.DetailedError ? error.originalResponse : null;
+  if (!response) return "The connection failed.";
+  try {
+    const message = (JSON.parse(response.getBody()) as { error?: { message?: string } }).error?.message;
+    if (message) return message;
+  } catch {
+    // Not from LiMa: a proxy in front of it, for instance.
+  }
+  return `Request failed (${response.getStatus()})`;
+}
 
 function uploadFile(bundleId: string, file: File, onProgress: (sent: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -46,7 +61,7 @@ function uploadFile(bundleId: string, file: File, onProgress: (sent: number) => 
 /**
  * Creates an empty bundle and uploads every file into it with tus, resuming partial
  * uploads from earlier attempts. Three files at a time; `onProgress` is the total across
- * all of them. Files that still fail land in `failed_files`.
+ * all of them. Files that still fail land in `failed`.
  */
 export async function uploadToBundle(
   files: File[],
@@ -59,7 +74,7 @@ export async function uploadToBundle(
   report();
 
   const uploaded: string[] = [];
-  const failed: string[] = [];
+  const failed: FailedUpload[] = [];
   let next = 0;
 
   const worker = async () => {
@@ -72,8 +87,8 @@ export async function uploadToBundle(
           report();
         });
         uploaded.push(file.name);
-      } catch {
-        failed.push(file.name);
+      } catch (error) {
+        failed.push({ name: file.name, reason: failureReason(error) });
       }
       report();
     }
@@ -81,5 +96,5 @@ export async function uploadToBundle(
 
   await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL, files.length) }, worker));
 
-  return { id: bundle.id, files: uploaded, failed_files: failed };
+  return { id: bundle.id, files: uploaded, failed };
 }
