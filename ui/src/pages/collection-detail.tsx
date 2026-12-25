@@ -167,8 +167,7 @@ function CollectionDetailInner({ id }: { id: string }) {
               ) : null}
               {c ? (
                 <span className="font-mono text-[13px] text-muted-foreground">
-                  {c.owner_id === me.id ? "" : `by ${c.owner} · `}
-                  {c.project_count} project{c.project_count === 1 ? "" : "s"} · {totalFiles} files · {formatBytes(totalBytes)}
+                  by {c.owner_id === me.id ? "me" : c.owner} · {c.project_count} project{c.project_count === 1 ? "" : "s"} · {totalFiles} files · {formatBytes(totalBytes)}
                 </span>
               ) : null}
               {c && !c.is_favourites && canEdit ? <CollectionSourceBar collectionId={id} /> : null}
