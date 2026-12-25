@@ -217,7 +217,7 @@ A collection has an `owner_id` and `owner` (username), a `visibility` (`shared` 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/bundles/new` | Create an empty bundle (`{id}`) for resumable uploads |
+| POST | `/bundles/new` | Create an empty bundle (`{id}`) for resumable uploads. Deleted if not imported within 24 hours of its last file |
 | DELETE | `/bundles/{bundle_id}` | Delete bundle and staged files |
 
 ### Resumable uploads (tus)
@@ -226,7 +226,8 @@ A [tus 1.0.0](https://tus.io/protocols/resumable-upload) subset (`creation` and 
 for large files: create a bundle, upload each file to `/uploads` (resume with `HEAD` after a
 reload), then import the bundle into a project with `POST /projects/{project_id}/import`.
 Every response carries `Tus-Resumable: 1.0.0`. The largest upload is
-`LIMA_UPLOAD_MAX_BYTES` (default 20 GiB), and unfinished uploads are deleted after 24 hours.
+`LIMA_UPLOAD_MAX_BYTES` (default 20 GiB), and unfinished uploads are deleted after 24 hours. So is a bundle
+that was not imported within 24 hours of its last file.
 
 | Method | Path | Purpose |
 |--------|------|---------|
