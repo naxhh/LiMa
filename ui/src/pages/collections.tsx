@@ -103,7 +103,9 @@ export function CollectionsPage() {
                       </p>
                     ) : null}
                     <span className="mt-auto pt-2 font-mono text-[11px] text-dim">
-                      {c.owner_id === me.id ? "" : `by ${c.owner} · `}updated {timeAgo(c.updated_at)}
+                      {/* Two columns on phones: no room for the owner, the collection's page has it. */}
+                      <span className="hidden sm:inline">by {c.owner_id === me.id ? "me" : c.owner} · </span>
+                      updated {timeAgo(c.updated_at)}
                     </span>
                   </div>
                 </Link>
