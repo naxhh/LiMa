@@ -163,10 +163,6 @@ pub fn router(state: AppState) -> Router {
             post(routes::collection_import::sync_collection_now),
         )
         .route(
-            "/bundles",
-            post(routes::bundle_create::create_bundle).route_layer(DefaultBodyLimit::disable()),
-        )
-        .route(
             "/bundles/new",
             post(routes::bundle_create::create_empty_bundle),
         )

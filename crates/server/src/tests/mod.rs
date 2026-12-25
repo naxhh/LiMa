@@ -275,26 +275,15 @@ impl TestApp {
         json
     }
 
-    /// Uploads files as a bundle (multipart, like the browser) and returns its id.
+    /// Uploads files as a bundle (tus, like the browser) and returns its id.
     pub async fn upload(&self, files: &[(&str, &[u8])]) -> String {
-        let boundary = "lima-test-boundary";
-        let mut body = Vec::new();
+        let bundle_id = tus::new_bundle(self).await;
         for (name, data) in files {
-            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"files[]\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
-            body.extend_from_slice(data);
-            body.extend_from_slice(b"\r\n");
+            let url = tus::create_upload(self, &bundle_id, name, data.len(), 0).await;
+            let (status, headers) = tus::patch(self, &url, 0, data).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{headers:?}");
         }
-        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-        let req = Request::post("/api/bundles")
-            .header(
-                "content-type",
-                format!("multipart/form-data; boundary={boundary}"),
-            )
-            .body(Body::from(body))
-            .unwrap();
-        let (status, json) = self.send(req).await;
-        assert_eq!(status, StatusCode::CREATED, "{json}");
-        json["id"].as_str().unwrap().to_string()
+        bundle_id
     }
 
     /// Runs a sync and waits for it. Returns the run (with its stats).

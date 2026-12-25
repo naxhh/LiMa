@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mockApi, json } from "@/test/api";
-import { ApiError, AUTH_INVALID_EVENT, apiGet, apiJson, apiNoBody, bundleForm } from "./api";
+import { ApiError, AUTH_INVALID_EVENT, apiGet, apiJson, apiNoBody } from "./api";
 
 function listenForAuthInvalid() {
   const handler = vi.fn();
@@ -84,16 +84,5 @@ describe("api client", () => {
     await apiNoBody("PUT", "/x", { a: 1 });
     expect(api.calls[0].body).toBeUndefined();
     expect(api.calls[1].body).toEqual({ a: 1 });
-  });
-});
-
-describe("bundleForm", () => {
-  it("sends each file with its original date first, so the date is kept", () => {
-    const a = new File(["a"], "a.stl", { lastModified: 1000 });
-    const b = new File(["b"], "b.stl", { lastModified: 0 });
-    const form = bundleForm([a, b]);
-    expect(form.getAll("mtime")).toEqual(["1000"]);
-    expect(form.getAll("files[]").map((f) => (f as File).name)).toEqual(["a.stl", "b.stl"]);
-    expect([...form.keys()]).toEqual(["mtime", "files[]", "files[]"]);
   });
 });

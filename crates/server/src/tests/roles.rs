@@ -73,7 +73,6 @@ const ROUTES: &[(&str, &str, Role)] = &[
         "/api/collections/{collection_id}/source/sync",
         Member,
     ),
-    ("POST", "/api/bundles", Member),
     ("POST", "/api/bundles/new", Member),
     ("DELETE", "/api/bundles/{bundle_id}", Member),
     ("OPTIONS", "/api/uploads", Member),

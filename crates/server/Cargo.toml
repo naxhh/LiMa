@@ -4,7 +4,7 @@ version = "0.5.0"
 edition = "2024"
 
 [dependencies]
-axum = { version = "0.8.8", features = ["multipart"] }
+axum = "0.8.8"
 base64 = "0.22.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 lima-db = { version = "0.1.0", path = "../db" }
