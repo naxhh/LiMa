@@ -87,7 +87,7 @@ you are looking at to your LiMa. It offers a popup with the same preview, a **Se
 model page, a right-click menu on links, and a notification when an import ends. It also offers **Update
 existing project** for models you already have. Install it from the
 [Chrome Web Store](https://chromewebstore.google.com/detail/lima-importer/eoakcjopngjkamibaecopbcaigafclib) or from
-[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/b9e809d23eb94a6a97d0/). The [extension releases](https://github.com/naxhh/LiMa/releases?q=%22Lima+extension%22&expanded=true)
+[Firefox Add-ons](https://addons.mozilla.org/firefox/addon/lima-importer/). The [extension releases](https://github.com/naxhh/LiMa/releases?q=%22Lima+extension%22&expanded=true)
 also carry the zips, and its README shows how to load them by hand. It needs a LiMa that reports the `printables_token_header` feature in `/api/health`.
 Since LiMa has accounts, the extension signs in with an **API token**: create one on your **Profile**
 page and paste it in the extension's options (see [API tokens](#api-tokens)).
