@@ -1693,7 +1693,7 @@
             ]
           },
           "error_code": {
-            "description": "e.g. `bambu_login_required` or `makerworld_captcha`.",
+            "description": "e.g. `bambu_login_required`, `makerworld_captcha` or `insufficient_storage`.",
             "type": [
               "string",
               "null"
@@ -5065,6 +5065,16 @@
               }
             },
             "description": "Database failure"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)"
           }
         },
         "tags": [
@@ -5240,6 +5250,16 @@
               }
             },
             "description": "The site answered unexpectedly"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)"
           }
         },
         "tags": [
@@ -7364,6 +7384,16 @@
               }
             },
             "description": "Service unavailable"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)"
           }
         },
         "tags": [

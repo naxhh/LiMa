@@ -108,6 +108,22 @@ impl DiskGuard {
         Ok(())
     }
 
+    /// Whether files of these sizes, one by one, can be copied into `to` and deleted from `from`.
+    /// On one disk (two mounts of it, as Docker makes them) that needs room for the largest file,
+    /// and only for a moment, so the minimum doesn't count.
+    pub fn check_move(&self, from: &Path, to: &Path, sizes: &[u64]) -> Result<(), DiskFull> {
+        if !same_disk(from, to) {
+            return self.check(to, sizes.iter().sum());
+        }
+        let needed = sizes.iter().copied().max().unwrap_or(0);
+        match (self.free_space)(to) {
+            Some(available) if self.min_free > 0 && needed > available => {
+                Err(DiskFull { needed, available })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// For a write to the disk that holds `path` whose size isn't known or can't be trusted, or
     /// that others may be competing with.
     pub fn meter(&self, path: &Path) -> DiskMeter {
@@ -117,6 +133,20 @@ impl DiskGuard {
             until_check: 0,
         }
     }
+}
+
+#[cfg(unix)]
+fn same_disk(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_disk(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// Follows one long write, checking the free space as it grows.
@@ -196,6 +226,22 @@ mod tests {
             .take_while(|_| meter.before_write(MIB).is_ok())
             .count();
         assert_eq!(written, 15);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_move_needs_room_for_every_file_only_on_another_disk() {
+        let (here, there) = (std::env::temp_dir(), Path::new("/proc"));
+        let full = |needed, available| Err(DiskFull { needed, available });
+        // 60 free, 50 of them to be kept.
+        let guard = DiskGuard::with_free_space(50, |_| Some(60));
+        assert_eq!(guard.check_move(&here, &here, &[30, 60, 40]), Ok(()));
+        assert_eq!(guard.check_move(&here, &here, &[30, 61]), full(61, 60));
+        assert_eq!(guard.check_move(&here, there, &[4, 6]), Ok(()));
+        assert_eq!(guard.check_move(&here, there, &[5, 6]), full(11, 10));
+        let off = DiskGuard::with_free_space(0, |_| Some(0));
+        assert_eq!(off.check_move(&here, &here, &[1]), Ok(()));
+        assert_eq!(off.check_move(&here, there, &[1]), Ok(()));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use lima_domain::disk::{DiskGuard, DiskMeter};
 use zip::ZipArchive;
 
 /// Entries listed for one archive; bigger archives are cut off (`truncated`).
@@ -201,6 +202,23 @@ pub struct Extracted {
     pub skipped: Vec<String>,
 }
 
+/// Writes to `out` while there is room on the disk.
+struct Metered<'a> {
+    out: &'a mut File,
+    meter: &'a mut DiskMeter,
+}
+
+impl Write for Metered<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.meter.before_write(buf.len() as u64)?;
+        self.out.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
 /// First name that's free under `dest` and not already taken in `taken`: `a.stl`, `a (2).stl`, ...
 fn free_name(dest: &Path, wanted: &str, taken: &std::collections::HashSet<String>) -> String {
     let free = |n: &str| !taken.contains(&n.to_ascii_lowercase()) && !dest.join(n).exists();
@@ -223,15 +241,22 @@ fn free_name(dest: &Path, wanted: &str, taken: &std::collections::HashSet<String
 
 /// Extracts every file into `dest`, keeping the archive's folders. Never overwrites: a taken
 /// name gets a ` (2)` suffix. `taken` holds names (lowercase) already claimed by other files
-/// going to the same place. Rejects `../` paths and links, and stops at `limits`.
+/// going to the same place. Rejects `../` paths and links, and stops at `limits` or when `disk`
+/// has no room (an `Io` error of kind `StorageFull`).
 /// On error, files written so far are removed.
 pub fn extract(
     archive_path: &Path,
     dest: &Path,
     limits: Limits,
     taken: &mut std::collections::HashSet<String>,
+    disk: &DiskGuard,
 ) -> Result<Extracted, ArchiveError> {
     let mut archive = open(archive_path)?;
+    // What the headers say, to refuse early. They can lie, so the writes are counted too.
+    let size = archive.decompressed_size().unwrap_or(0);
+    disk.check(dest, size.min(limits.max_bytes.into()) as u64)
+        .map_err(io::Error::from)?;
+    let mut meter = disk.meter(dest);
     let mut out = Extracted::default();
     let mut written_paths: Vec<PathBuf> = Vec::new();
     let mut budget = limits.max_bytes;
@@ -269,7 +294,11 @@ pub fn extract(
             let modified = file.last_modified().and_then(zip_time);
             let mut f = File::create_new(&target)?;
             written_paths.push(target.clone());
-            let n = io::copy(&mut file.take(budget.saturating_add(1)), &mut f)?;
+            let mut metered = Metered {
+                out: &mut f,
+                meter: &mut meter,
+            };
+            let n = io::copy(&mut file.take(budget.saturating_add(1)), &mut metered)?;
             if n > budget {
                 return Err(ArchiveError::TooLarge);
             }
@@ -357,7 +386,14 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("b.stl"), "already here").unwrap();
         let mut taken = HashSet::new();
-        let got = extract(&zip, &dest, Limits::default(), &mut taken).unwrap();
+        let got = extract(
+            &zip,
+            &dest,
+            Limits::default(),
+            &mut taken,
+            &DiskGuard::new(0),
+        )
+        .unwrap();
         assert_eq!(got.files, vec!["parts/a.stl", "b (2).stl"]);
         assert_eq!(
             std::fs::read_to_string(dest.join("b.stl")).unwrap(),
@@ -384,6 +420,7 @@ mod tests {
                 max_bytes: 15_000,
             },
             &mut HashSet::new(),
+            &DiskGuard::new(0),
         )
         .unwrap_err();
         assert!(matches!(err, ArchiveError::TooLarge));
@@ -396,9 +433,40 @@ mod tests {
                 max_bytes: u64::MAX,
             },
             &mut HashSet::new(),
+            &DiskGuard::new(0),
         )
         .unwrap_err();
         assert!(matches!(err, ArchiveError::TooLarge));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stops_when_the_disk_has_no_room() {
+        let dir = temp();
+        let zip = dir.join("pack.zip");
+        let big = vec![0u8; 10_000];
+        make_zip(&zip, &[("a.bin", &big), ("b.bin", &big)]);
+        let dest = dir.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        // Refused from the sizes in its headers, then while it is written (had they lied).
+        for looks_with_room in [0, 1] {
+            let looks = std::sync::atomic::AtomicU64::new(0);
+            let disk = DiskGuard::with_free_space(100, move |_| {
+                let look = looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(if look < looks_with_room {
+                    u64::MAX
+                } else {
+                    200
+                })
+            });
+            let err =
+                extract(&zip, &dest, Limits::default(), &mut HashSet::new(), &disk).unwrap_err();
+            assert!(
+                matches!(&err, ArchiveError::Io(e) if e.kind() == io::ErrorKind::StorageFull),
+                "{err}"
+            );
+            assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

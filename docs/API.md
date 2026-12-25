@@ -231,7 +231,10 @@ that was not imported within 24 hours of its last file.
 
 An upload that would leave less than `LIMA_MIN_FREE_BYTES` (default 1 GiB) free on the disk is refused
 with `507 insufficient_storage` and `details: {needed_bytes, available_bytes}`, when it is created or
-at a later `PATCH`. What was stored stays, so it can go on once there is space.
+at a later `PATCH`. What was stored stays, so it can go on once there is space. Importing a bundle, extracting
+its zips, resolving duplicates with an update and starting an URL import answer the same way, and leave the
+bundle and the project as they were. An URL import that runs out of space later fails with
+`error_code: insufficient_storage`, and a collection import or sync stops there.
 
 | Method | Path | Purpose |
 |--------|------|---------|

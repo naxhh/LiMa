@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use lima_domain::disk::DiskGuard;
 use lima_domain::models::bundle::BundleMeta;
 use lima_indexer::archive::{self, ArchiveError, Limits};
 
@@ -33,6 +34,7 @@ pub async fn extract_bundle_zips(
     bundle_dir: &Path,
     existing: &[String],
     keep_zips: bool,
+    disk: &DiskGuard,
 ) -> Result<ExtractSummary, ExtractError> {
     let meta_path = bundle_dir.join("meta.json");
     let raw = tokio::fs::read_to_string(&meta_path)
@@ -67,8 +69,9 @@ pub async fn extract_bundle_zips(
         let dest = bundle_dir.to_path_buf();
         let limits = budget;
         let mut claimed = std::mem::take(&mut taken);
+        let disk = disk.clone();
         let (result, claimed) = tokio::task::spawn_blocking(move || {
-            let r = archive::extract(&path, &dest, limits, &mut claimed);
+            let r = archive::extract(&path, &dest, limits, &mut claimed, &disk);
             (r, claimed)
         })
         .await

@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use lima_domain::disk::DiskGuard;
 use lima_indexer::{archive, hash, model_thumbs, preview_mesh, thumbnails};
 
 use super::fixtures as fx;
@@ -154,6 +155,7 @@ fn archive_extract(env: &Env) -> Run {
             &dest,
             archive::Limits::default(),
             &mut HashSet::new(),
+            &DiskGuard::new(0),
         );
         check(strict, result);
         Box::new(Extracted(dest))

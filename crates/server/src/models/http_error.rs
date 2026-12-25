@@ -45,6 +45,9 @@ impl ApiErrorResponse {
     }
 }
 
+pub const DISK_FULL_MESSAGE: &str =
+    "Not enough disk space on the server. Ask an admin to free some space.";
+
 /// A write that would leave too little space free on its disk.
 impl From<DiskFull> for ApiErrorResponse {
     fn from(e: DiskFull) -> Self {
@@ -52,12 +55,30 @@ impl From<DiskFull> for ApiErrorResponse {
         Self::new(
             StatusCode::INSUFFICIENT_STORAGE,
             "insufficient_storage",
-            "Not enough disk space on the server. Ask an admin to free some space.",
+            DISK_FULL_MESSAGE,
         )
         .with_details(serde_json::json!({
             "needed_bytes": e.needed,
             "available_bytes": e.available,
         }))
+    }
+}
+
+impl ApiErrorResponse {
+    /// `e` as a 507 when the disk is full or a `DiskGuard` refused the write, else `None`.
+    pub fn disk_full(e: &std::io::Error) -> Option<Self> {
+        if e.kind() != std::io::ErrorKind::StorageFull {
+            return None;
+        }
+        let refused = e.get_ref().and_then(|e| e.downcast_ref::<DiskFull>());
+        Some(match refused {
+            Some(refused) => (*refused).into(),
+            None => Self::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "insufficient_storage",
+                DISK_FULL_MESSAGE,
+            ),
+        })
     }
 }
 

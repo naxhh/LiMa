@@ -17,6 +17,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use lima_db::queries::projects_import::ImportFromBundleError;
 use lima_domain::models::bundle::FileMeta;
 use lima_importers::{ImportError, RemoteFile, RemoteImage, RemoteModel};
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use utoipa::ToSchema;
 
 use crate::auth::CurrentUser;
 use crate::collection_sync::BAMBU_TOKEN;
-use crate::models::http_error::{ApiErrorBody, ApiErrorResponse};
+use crate::models::http_error::{ApiErrorBody, ApiErrorResponse, DISK_FULL_MESSAGE};
 use crate::routes::bambu;
 use crate::routes::integrations::{self, TokenSet};
 use crate::state::AppState;
@@ -135,7 +136,7 @@ pub struct ImportJobResponse {
     /// Files that could not be downloaded (the rest were imported).
     pub warnings: Vec<String>,
     pub error: Option<String>,
-    /// e.g. `bambu_login_required` or `makerworld_captcha`.
+    /// e.g. `bambu_login_required`, `makerworld_captcha` or `insufficient_storage`.
     pub error_code: Option<String>,
     /// Set when the import stopped because the library already has the same files.
     pub duplicate: Option<DuplicateImport>,
@@ -320,6 +321,7 @@ pub(crate) fn source_name(m: &RemoteModel) -> &'static str {
         (status = 404, description = "Model not found", body = ApiErrorBody),
         (status = 409, description = "A project with that name already exists", body = ApiErrorBody),
         (status = 502, description = "The site answered unexpectedly", body = ApiErrorBody),
+        (status = 507, description = "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)", body = ApiErrorBody),
     )
 )]
 pub async fn start_import(
@@ -391,6 +393,12 @@ async fn start_inner(
     } else {
         vec![]
     };
+
+    // Same for the space, as far as the site says how big the files are.
+    let size = files.iter().filter_map(|f| f.size).sum::<i64>().max(0) as u64;
+    if let Err(e) = state.disk.check(&state.paths.state, size) {
+        return Err(ApiErrorResponse::from(e).into_response());
+    }
 
     // Check the token before creating anything, so the UI can ask for a login and retry.
     let token = if model.source.downloads_need_login() && !files.is_empty() {
@@ -996,6 +1004,7 @@ pub(crate) async fn import_model_now(
             Err(match fatal.code {
                 "bambu_login_required" => ModelImportError::LoginRequired,
                 "makerworld_captcha" => ModelImportError::CaptchaRequired,
+                "insufficient_storage" => ModelImportError::DiskFull,
                 _ => ModelImportError::Other(fatal.message),
             })
         }
@@ -1008,12 +1017,23 @@ pub(crate) enum ModelImportError {
     LoginRequired,
     /// MakerWorld wants a captcha: stop, every other download will hit it too.
     CaptchaRequired,
+    /// The disk is full: stop, there is no room for the next ones either.
+    DiskFull,
     Other(String),
 }
 
 struct Fatal {
     code: &'static str,
     message: String,
+}
+
+impl Fatal {
+    fn disk_full() -> Self {
+        Fatal {
+            code: "insufficient_storage",
+            message: DISK_FULL_MESSAGE.into(),
+        }
+    }
 }
 
 impl ImportTask {
@@ -1122,12 +1142,13 @@ impl ImportTask {
 
         if self.resume_bundle.is_none() {
             let http = &self.state.http;
+            let disk = &self.state.disk;
             let mut metas: Vec<FileMeta> = Vec::new();
             let mut files_ok = 0;
 
             for img in &self.images {
                 self.update(|j| j.current = Some(img.name.clone()));
-                let res = lima_importers::download_image(http, &self.model, img, dir).await;
+                let res = lima_importers::download_image(http, &self.model, img, dir, disk).await;
                 self.collect(&img.name, res, &mut metas).await?;
             }
             for file in &self.files {
@@ -1137,7 +1158,8 @@ impl ImportTask {
                     printables: self.printables_token.as_deref(),
                     thingiverse: self.thingiverse_token.as_deref(),
                 };
-                let res = lima_importers::download_file(http, &self.model, file, tokens, dir).await;
+                let res =
+                    lima_importers::download_file(http, &self.model, file, tokens, dir, disk).await;
                 if self.collect(&file.name, res, &mut metas).await? {
                     files_ok += 1;
                 }
@@ -1166,7 +1188,7 @@ impl ImportTask {
 
             if self.extract_zips {
                 // A zip that can't be extracted is imported as it is.
-                match crate::archive::extract_bundle_zips(dir, &[], self.keep_zips).await {
+                match crate::archive::extract_bundle_zips(dir, &[], self.keep_zips, disk).await {
                     Ok(summary) => {
                         if !summary.skipped.is_empty() {
                             let n = summary.skipped.len();
@@ -1225,19 +1247,26 @@ impl ImportTask {
                 &self.state.paths,
                 &self.project_id,
                 bundle_id,
+                &self.state.disk,
             )
             .await
-            .map_err(|e| Fatal {
-                code: "import_failed",
-                message: e.to_string(),
+            .map_err(|e| match e {
+                ImportFromBundleError::DiskFull(_) => Fatal::disk_full(),
+                e => Fatal {
+                    code: "import_failed",
+                    message: e.to_string(),
+                },
             })?
         } else {
             let (assets, _outcome) =
                 crate::update::update_from_bundle(&self.state, &self.project_id, bundle_id)
                     .await
-                    .map_err(|e| Fatal {
-                        code: "update_failed",
-                        message: e.to_string(),
+                    .map_err(|e| match e {
+                        crate::update::MergeError::DiskFull(_) => Fatal::disk_full(),
+                        e => Fatal {
+                            code: "update_failed",
+                            message: e.to_string(),
+                        },
                     })?;
             crate::update::apply_import_metadata(
                 &self.state,
@@ -1346,6 +1375,11 @@ impl ImportTask {
                     code: "makerworld_captcha",
                     message: "MakerWorld wants a captcha. Open the model page in a browser, pass it, and retry.".into(),
                 });
+            }
+            // The next files won't fit either, and part of a model is worse than none.
+            Err(e) if e.is_disk_full() => {
+                tracing::warn!("Import job {}: {name}: {e}", self.job_id);
+                return Err(Fatal::disk_full());
             }
             Err(e) => {
                 tracing::warn!("Import job {}: {name} failed: {e}", self.job_id);

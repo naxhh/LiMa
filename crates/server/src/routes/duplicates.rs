@@ -287,6 +287,7 @@ pub async fn list_duplicates(
         (status = 403, description = "Removing for good (the trash is off, or `keep_files`) needs the admin role", body = ApiErrorBody),
         (status = 404, description = "The project to keep doesn't exist", body = ApiErrorBody),
         (status = 503, description = "Database failure", body = ApiErrorBody),
+        (status = 507, description = "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)", body = ApiErrorBody),
     )
 )]
 pub async fn resolve_duplicates(
@@ -370,6 +371,7 @@ fn update_error(e: crate::update::MergeError) -> ApiErrorResponse {
             "A project to update doesn't exist",
         ),
         crate::update::MergeError::Db(e) => db_error(e),
+        crate::update::MergeError::DiskFull(e) => e.into(),
         other => ApiErrorResponse::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "update_failed",

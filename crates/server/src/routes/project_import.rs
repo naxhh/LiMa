@@ -60,7 +60,7 @@ pub(crate) async fn extract_zips(
             .into_iter()
             .map(|a| a.file_path)
             .collect();
-    crate::archive::extract_bundle_zips(&dir, &existing, keep_zips)
+    crate::archive::extract_bundle_zips(&dir, &existing, keep_zips, &state.disk)
         .await
         .map_err(|e| match e {
             crate::archive::ExtractError::Archive {
@@ -75,12 +75,14 @@ pub(crate) async fn extract_zips(
             crate::archive::ExtractError::Archive {
                 name,
                 error: lima_indexer::archive::ArchiveError::Io(e),
-            } => ApiErrorResponse::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "filesystem_error",
-                "Extracting a zip file failed.",
-            )
-            .with_cause(&format!("{name}: {e}")),
+            } => ApiErrorResponse::disk_full(&e).unwrap_or_else(|| {
+                ApiErrorResponse::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "filesystem_error",
+                    "Extracting a zip file failed.",
+                )
+                .with_cause(&format!("{name}: {e}"))
+            }),
             crate::archive::ExtractError::Archive { name, error } => ApiErrorResponse::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_zip",
@@ -112,6 +114,7 @@ pub(crate) async fn extract_zips(
         (status = 412, description = "Precondition failed", body = ApiErrorBody),
         (status = 500, description = "Internal server error", body = ApiErrorBody),
         (status = 503, description = "Service unavailable", body = ApiErrorBody),
+        (status = 507, description = "Not enough disk space (code insufficient_storage, with needed_bytes and available_bytes)", body = ApiErrorBody),
     )
 )]
 pub async fn project_import(
@@ -168,9 +171,11 @@ pub async fn project_import(
         &app_state.paths,
         &project.id,
         &payload.bundle_id,
+        &app_state.disk,
     )
     .await
     .map_err(|e| match e {
+        ImportFromBundleError::DiskFull(e) => e.into(),
         ImportFromBundleError::BundleNotFound => ApiErrorResponse::new(
             StatusCode::NOT_FOUND,
             "bundle_not_found",
